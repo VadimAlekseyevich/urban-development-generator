@@ -458,3 +458,24 @@ def test_school_reservation_excludes_buildings_without_changing_site_denominator
         control.output.area_metrics.summary.site_area_m2
     )
     assert result.fingerprint != control.fingerprint
+
+
+def test_coherent_grid_stage_retains_coverage_and_deterministic_selection() -> None:
+    snapshot, context = _snapshot(), _context()
+    stage_input = BuildingStageInput(blocks=_blocks_output(snapshot, context))
+    stage = BuildingStage()
+    control = stage.execute(
+        snapshot=snapshot, context=context, stage_input=stage_input, config=_config(),
+    )
+    config = replace(_config(), coherent_block_grid=True)
+    result = stage.execute(
+        snapshot=snapshot, context=context, stage_input=stage_input, config=config,
+    )
+    assert len(result.output.accepted_proposals) == len(control.output.accepted_proposals)
+    assert result.output.area_metrics.summary.coverage_ratio == 0.16
+    assert result.output.area_metrics.summary.far == 0.32
+    assert result.output.sources[0].coherent_grid
+    assert any(item.code == "buildings.coherent_grid" for item in result.diagnostics)
+    assert result.fingerprint == stage.execute(
+        snapshot=snapshot, context=context, stage_input=stage_input, config=config,
+    ).fingerprint
