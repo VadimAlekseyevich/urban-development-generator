@@ -6,8 +6,8 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from geoalchemy2.elements import WKTElement
-from sqlalchemy import text
 from shapely.geometry import MultiLineString
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from backend.app.adapters.fixed_road_source_reader import (
