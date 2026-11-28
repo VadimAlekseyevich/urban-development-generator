@@ -54,6 +54,7 @@ from core.urban_generator.domain import (
 from core.urban_generator.domain.errors import TransientError, UrbanGeneratorError
 from core.urban_generator.stages import StageRegistry
 from core.urban_generator.stages.registry import StageAny
+from scripts.generation_console import read_report, terminal_run_ids
 from worker.tasks import (
     GenerationTaskConfigurationError,
     GenerationTaskFailed,
@@ -400,6 +401,16 @@ def test_worker_success_commits_dag_progress_and_is_idempotent(tmp_path: Path) -
         persisted_run = session.get(GenerationRun, run_id)
         assert persisted_run is not None
         assert tuple(version.id for version in persisted_run.dataset_versions) == (version_id,)
+
+    report = read_report(run_id)
+    assert report is not None
+    assert run_id in terminal_run_ids()
+    assert report["status"] == "succeeded"
+    assert report["partial_results"] is False
+    assert report["dataset_version_ids"] == [str(version_id)]
+    assert report["commit_sha"] == COMMIT_SHA
+    assert report["counts"]["buildings"] == 0
+    assert {stage["name"] for stage in report["stages"]} == set(TOPOLOGICAL_NAMES)
 
     second = _invoke(run_id, factory)
     assert second == {

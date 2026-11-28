@@ -65,6 +65,11 @@ docker compose ps
 echo Application: http://localhost:5173/
 echo To stop it: docker compose stop
 start "" "http://localhost:5173/"
+echo.
+echo Automatic generation reports will appear below. Copy the block between BEGIN and END.
+echo Ctrl+C stops the console monitor only; the application remains running.
+docker compose exec api /app/.venv/bin/python -u -m scripts.generation_console
+echo Console monitor stopped. Application services remain running.
 exit /b 0
 
 :compose_failed
