@@ -22,10 +22,14 @@ if errorlevel 1 (
     echo Git is required to identify the generation build revision.
     goto :failed
 )
+set "CURRENT_BRANCH="
+for /f "delims=" %%G in ('git branch --show-current 2^>nul') do set "CURRENT_BRANCH=%%G"
+if not defined CURRENT_BRANCH set "CURRENT_BRANCH=(detached HEAD or unknown)"
+echo Git branch: %CURRENT_BRANCH%
 if /i not "%~1"=="--no-update" (
-    git symbolic-ref --quiet --short HEAD | findstr /x /c:"main" >nul
-    if errorlevel 1 (
-        echo Automatic update is only supported on main. For local development use --no-update.
+    if not "%CURRENT_BRANCH%"=="main" (
+        echo Automatic update requires the main branch. Run git branch --show-current to verify.
+        echo For local development use build_and_run.bat --no-update.
         goto :failed
     )
     echo [1/4] Updating project from GitHub...
