@@ -1,0 +1,49 @@
+name: Coursework CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  coursework:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Clean runtime install and dependency smoke
+        run: |
+          python -m venv /tmp/coursework-runtime
+          /tmp/coursework-runtime/bin/python -m pip install --only-binary=:all: --no-deps -r coursework/requirements.lock
+          /tmp/coursework-runtime/bin/python -m pip check
+          /tmp/coursework-runtime/bin/python -c "import osmium, shapely, pyproj; assert osmium.SimpleHandler"
+      - name: Runtime startup and static smoke
+        run: |
+          /tmp/coursework-runtime/bin/python -m coursework &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
+          for i in {1..30}; do
+            kill -0 "$pid"
+            if curl -fsS http://127.0.0.1:8000/api/health; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8000/api/health
+          curl -fsS http://127.0.0.1:8000/
+          curl -fsS http://127.0.0.1:8000/style.css
+          curl -fsS http://127.0.0.1:8000/app.js
+      - name: Clean development install
+        run: |
+          python -m venv /tmp/coursework-dev
+          /tmp/coursework-dev/bin/python -m pip install --only-binary=:all: --no-deps -r coursework/requirements-dev.lock
+          /tmp/coursework-dev/bin/python -m pip check
+      - name: Lint and tests
+        run: |
+          /tmp/coursework-dev/bin/python -m ruff check coursework
+          /tmp/coursework-dev/bin/python -m pytest coursework/tests
