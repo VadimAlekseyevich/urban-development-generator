@@ -9,6 +9,7 @@ import {
   type RunState,
 } from './runApi'
 import { useRunPolling } from './runPolling'
+import { showDevelopmentLayers } from './layerVisibility'
 import { buildPlanningConfig, initialPlanningValues, PlanningConfigPanel } from './PlanningConfigPanel'
 import { fetchDatasetVersions, type DatasetVersionInfo, type DatasetVersionPage } from './uploadApi'
 import './runs.css'
@@ -50,6 +51,7 @@ export function RunsPanel({
   const [refreshKey, setRefreshKey] = useState(0)
   const { runs, truncated, loading, error } = useRunPolling(apiBase, projectId, refreshKey)
   const [selectedRunId, setSelectedRunId] = useState('')
+  const autoShowRun = useRef<string | null>(null)
   const [mode, setMode] = useState<RunState['mode']>('EXPANSION')
   const [seed, setSeed] = useState('42')
   const configVersion = 'canonical-stage-configs-v5'
@@ -144,6 +146,17 @@ export function RunsPanel({
     [runs, selectedRunId],
   )
 
+  // Pin only a run created/retried here, never an unrelated historical run.
+  useEffect(() => {
+    const run = runs.find((item) => item.id === autoShowRun.current)
+    if (!run || run.status === 'queued' || run.status === 'running') return
+    autoShowRun.current = null
+    if (run.status !== 'succeeded' || selectedRunId !== run.id) return
+    showDevelopmentLayers()
+    onMapRunChange(run.id)
+    setActionMessage(`Запуск ${shortId(run.id)} завершён и показан на карте.`)
+  }, [runs, selectedRunId, onMapRunChange])
+
   async function importConfig(file: File): Promise<void> {
     setConfigFileError(null)
     if (file.size > 1024 * 1024) {
@@ -226,6 +239,7 @@ export function RunsPanel({
         config_schema_version: configVersion,
         commit_sha: commitSha.trim(),
       })
+      autoShowRun.current = run.id
       setSelectedRunId(run.id)
       setActionMessage(`Запуск ${shortId(run.id)} поставлен в очередь.`)
       refresh()
@@ -245,6 +259,7 @@ export function RunsPanel({
       const result = kind === 'cancel'
         ? await cancelRun(apiBase, projectId, selected.id)
         : await retryRun(apiBase, projectId, selected.id)
+      if (kind === 'retry') autoShowRun.current = result.id
       setSelectedRunId(result.id)
       setActionMessage(
         kind === 'cancel'
@@ -374,7 +389,10 @@ export function RunsPanel({
       <label className="run-selector">
         Выбранный запуск
         <select value={selected?.id ?? ''} disabled={runs.length === 0}
-          onChange={(event) => setSelectedRunId(event.target.value)}>
+          onChange={(event) => {
+            autoShowRun.current = null
+            setSelectedRunId(event.target.value)
+          }}>
           {runs.length === 0 && <option value="">Нет запусков</option>}
           {runs.map((run) => <option value={run.id} key={run.id}>{runOption(run)}</option>)}
         </select>
@@ -406,7 +424,11 @@ export function RunsPanel({
             <button className="button" type="button"
               disabled={!['succeeded', 'failed'].includes(selected.status)}
               aria-pressed={mapRunId === selected.id}
-              onClick={() => onMapRunChange(mapRunId === selected.id ? null : selected.id)}>
+              onClick={() => {
+                autoShowRun.current = null
+                if (mapRunId !== selected.id && selected.status === 'succeeded') showDevelopmentLayers()
+                onMapRunChange(mapRunId === selected.id ? null : selected.id)
+              }}>
               {mapRunId === selected.id ? 'Открепить от карты'
                 : selected.status === 'failed' ? 'Показать диагностику на карте' : 'Показать на карте'}
             </button>

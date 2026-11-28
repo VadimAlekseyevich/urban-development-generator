@@ -73,7 +73,7 @@ import {
 } from './layerRegistry'
 import { SOURCE_MAP_LEGEND } from './layerStyles'
 import { installCatalogGeoJson, layerStyleIds } from './mapLayerAdapter'
-import { useLayerVisibilitySnapshot } from './layerVisibility'
+import { resetLayerVisibility, showDevelopmentLayers, useLayerVisibilitySnapshot } from './layerVisibility'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000/api/v1'
 const VIEWPORT_LIMIT = 1500
@@ -839,7 +839,7 @@ function App() {
         <section className="panel" aria-label="Как запустить генерацию">
           <h2>2. Настройте и запустите генерацию</h2>
           <p className="helper-text">Задайте население, этажность и доли зон. Остальные параметры можно оставить без изменений для первого пробного запуска.</p>
-          <p className="helper-text">Выберите режим и готовые исходные данные, затем нажмите «Создать запуск». Конфигурация формируется автоматически. После успешного завершения нажмите «Показать на карте».</p>
+          <p className="helper-text">Выберите режим и готовые исходные данные, затем нажмите «Создать запуск». Конфигурация формируется автоматически. После успешного завершения новый запуск автоматически отображается на карте.</p>
           <button type="button" className="button" onClick={() => changeView('data')}>Вернуться к исходным данным</button>
         </section>
         <RunsPanel
@@ -880,6 +880,23 @@ function App() {
           <span className={`map-state map-state-${loadStatus}`}>
             {mapRunId ? `run ${mapRunId.slice(0, 8)}` : sourceVersions ? 'Выбранные исходные слои' : context?.datasetVersionId?.slice(0, 8) ?? 'no dataset'}
           </span>
+          {mapRunId && <div className="map-result-controls">
+            <div className="button-row">
+              <button type="button" className="button" onClick={showDevelopmentLayers}>Застройка</button>
+              <button type="button" className="button" onClick={resetLayerVisibility}>Обычные слои</button>
+            </div>
+            <div className="map-result-legend">
+              {visibility['source.buildings'] && <span><i style={{ background: '#d97706' }} /> Существующие здания</span>}
+              {visibility['generated.buildings'] && <>
+                <span><i style={{ background: '#f97316' }} /> Точечные</span>
+                <span><i style={{ background: '#2563eb' }} /> Протяжённые</span>
+              </>}
+              {visibility['generated.facilities'] && <>
+                <span><i style={{ background: '#dc2626' }} /> Медицина</span>
+                <span><i style={{ background: '#2563eb' }} /> Образование (площадка)</span>
+              </>}
+            </div>
+          </div>}
         </div>
         <div ref={mapContainer} className="map" />
       </section>

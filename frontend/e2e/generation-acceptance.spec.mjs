@@ -170,6 +170,17 @@ test('real uploads → ingest worker → ' + scenario + ' → all stages → GIS
   expect(result.stages.map((stage) => stage.stage_name).sort()).toEqual([...stages].sort())
   expect(result.stages.every((stage) => stage.status === 'succeeded')).toBe(true)
 
+  if (scenario === 'PLANNING_PROFILE') {
+    await expect(page.locator('.workspace-context-summary')).toContainText(run.id.slice(0, 8))
+    expect(new URL(page.url()).searchParams.get('map_run_id')).toBe(run.id)
+    await expect(page.locator('.map-result-legend')).toContainText('Протяжённые')
+    await page.getByRole('button', { name: 'Карта', exact: true }).click()
+    const buildingPanel = page.locator('.buildings-panel')
+    await expect(buildingPanel.locator('select')).toHaveValue(run.id)
+    await expect(buildingPanel.locator('select')).toBeDisabled()
+    await expect(buildingPanel.locator('.load-state')).toContainText(/В viewport: [1-9]/)
+  }
+
   if (scenario === 'DENSE_PROFILE') {
     const diagnostics = result.stages.find(stage => stage.stage_name === 'infrastructure').diagnostics
     console.log('DENSE_PROFILE infrastructure diagnostics: ' + JSON.stringify(diagnostics))

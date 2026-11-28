@@ -102,7 +102,7 @@ function ensureLayers(map: MapLibreMap): void {
           '#ca8a04',
           '#64748b',
         ],
-        'fill-opacity': 0.48,
+        'fill-opacity': 0.92,
       },
     })
   }

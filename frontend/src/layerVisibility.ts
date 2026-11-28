@@ -34,6 +34,18 @@ export function setLayerVisible(id: LayerId, updater: LayerVisibilityUpdater): v
   for (const listener of listeners) listener()
 }
 
+/** A readable plan; detailed analytical layers remain available in the layer tree. */
+export function showDevelopmentLayers(): void {
+  const shown = new Set<LayerId>([
+    'project.boundary', 'source.buildings', 'source.roads', 'source.water',
+    'generated.buildings', 'generated.roads', 'generated.facilities', 'run.existing_facilities',
+  ])
+  snapshot = Object.freeze(Object.fromEntries(
+    LAYER_REGISTRY.map(({ id }) => [id, shown.has(id)]),
+  ) as Record<LayerId, boolean>)
+  for (const listener of listeners) listener()
+}
+
 export function resetLayerVisibility(): void {
   snapshot = initialVisibility()
   for (const listener of listeners) listener()

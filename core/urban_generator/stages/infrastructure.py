@@ -363,7 +363,7 @@ class InfrastructureStage:
                 state = apply_infrastructure_greedy_selection(
                     state, selection, infrastructure_type=infra_type,
                 )
-            remaining = math.fsum(item.remaining_demand for item in state.remaining_demand)
+            residual_demand = math.fsum(item.remaining_demand for item in state.remaining_demand)
             rejected = Counter(
                 reason.value for item in feasibility for reason in item.rejection_reasons
             )
@@ -371,13 +371,13 @@ class InfrastructureStage:
                 code="infrastructure.type_placement",
                 message=(
                     f"{infra_type.code}: candidates={len(geometry.candidates)}, "
-                    f"placed={len(state.accepted_facilities)}, remaining_demand={remaining:.6g}, "
+                    f"placed={len(state.accepted_facilities)}, remaining_demand={residual_demand:.6g}, "
                     f"stop={stop.value}; last evaluated feasible="
                     f"{sum(item.is_feasible for item in feasibility)}/{len(feasibility)}, "
                     f"rejections={dict(sorted(rejected.items()))}"
                 ),
                 level=(
-                    StageDiagnosticLevel.WARNING if remaining > 1e-9
+                    StageDiagnosticLevel.WARNING if residual_demand > 1e-9
                     else StageDiagnosticLevel.INFO
                 ),
             ))

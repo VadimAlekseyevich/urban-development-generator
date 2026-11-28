@@ -320,3 +320,8 @@ button, input { font: inherit; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.map-result-controls { pointer-events: auto; margin-top: 6px; padding: 8px; background: rgba(255,255,255,.95); border-radius: 8px; color: #0f172a; max-width: 250px; box-shadow: 0 2px 12px #0f172a22; }
+.map-result-legend { display: grid; gap: 4px; margin-top: 6px; font-size: 11px; }
+.map-result-legend span { display: flex; align-items: center; gap: 6px; }
+.map-result-legend i { width: 10px; height: 10px; border-radius: 2px; flex: none; }

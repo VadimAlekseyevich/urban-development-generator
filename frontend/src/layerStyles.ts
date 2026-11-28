@@ -83,7 +83,7 @@ export const MAP_LAYER_STYLES: Readonly<Record<LayerId, readonly LayerStylePart[
     { id: 'parcels-ui-line', type: 'line', paint: { 'line-color': ['case', ['==', ['get', 'has_frontage'], false], '#dc2626', '#15803d'], 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.6, 15, 1.2, 18, 1.8] } },
   ],
   'generated.buildings': [
-    { id: 'generated-buildings-ui-fill', type: 'fill', paint: { 'fill-color': ['match', ['get', 'archetype'], 'detached', '#f59e0b', 'point', '#f97316', 'bar', '#2563eb', 'perimeter', '#7c3aed', 'courtyard', '#0d9488', 'public', '#dc2626', 'commercial', '#ca8a04', '#64748b'], 'fill-opacity': 0.48 } },
+    { id: 'generated-buildings-ui-fill', type: 'fill', paint: { 'fill-color': ['match', ['get', 'archetype'], 'detached', '#f59e0b', 'point', '#f97316', 'bar', '#2563eb', 'perimeter', '#7c3aed', 'courtyard', '#0d9488', 'public', '#dc2626', 'commercial', '#ca8a04', '#64748b'], 'fill-opacity': 0.92 } },
     { id: 'generated-buildings-ui-line', type: 'line', paint: { 'line-color': ['match', ['get', 'building_use'], 'residential', '#166534', 'mixed', '#1d4ed8', 'public', '#b91c1c', 'commercial', '#a16207', '#334155'], 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.6, 15, 1.2, 18, 2] } },
   ],
   'generated.roads': [
