@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
-from math import isclose, isfinite
+from math import isfinite
 
 from shapely import make_valid, normalize
 from shapely.geometry import LineString, Polygon
 from shapely.geometry.base import BaseGeometry
-from shapely.ops import polygonize_full
+from shapely.ops import polygonize_full, unary_union
 from shapely.strtree import STRtree
 
 from core.urban_generator.domain.crs import WorkingCRS, require_working_crs
@@ -61,6 +62,9 @@ class BlockPolygonizationDiagnostics:
     invalid_ring_count: int
     repaired_candidate_count: int = 0
     repaired_part_count: int = 0
+    area_changed_candidate_count: int = 0
+    ambiguous_candidate_count: int = 0
+    ambiguous_candidate_area_removed_m2: float = 0.0
 
     @property
     def non_polygonized_line_count(self) -> int:
@@ -129,8 +133,9 @@ class RoadNetworkBlockPolygonizer:
         polygons, cuts, dangles, invalid_rings = polygonize_full(ordered_lines)
 
         normalized_polygons: list[Polygon] = []
-        repaired_indexes: list[int] = []
+        repaired_part_count = 0
         repaired_count = 0
+        area_changed_count = 0
         for geometry in polygons.geoms:
             if not isinstance(geometry, Polygon):
                 raise BlockPolygonizationError(
@@ -142,13 +147,13 @@ class RoadNetworkBlockPolygonizer:
             if not parts:
                 raise BlockPolygonizationError("candidate block repair yielded no polygonal area")
             if repaired:
-                if not isclose(
-                    sum(part.area for part in parts),
-                    geometry.area,
-                    rel_tol=1e-9,
-                    abs_tol=1e-8,
+                # An invalid polygon's signed ring area is not a reliable surface
+                # measure (crossing/overlapping rings can cancel or double-count).
+                # Keep the change observable, but validate the recovered surfaces.
+                if abs(sum(part.area for part in parts) - geometry.area) > max(
+                    1e-8, abs(geometry.area) * 1e-9
                 ):
-                    raise BlockPolygonizationError("candidate block repair changed polygon area")
+                    area_changed_count += 1
                 repaired_count += 1
             for part in parts:
                 normalized_geometry = normalize(part)
@@ -162,14 +167,16 @@ class RoadNetworkBlockPolygonizer:
                 ):
                     raise BlockPolygonizationError("invalid block after surface repair")
                 if repaired:
-                    repaired_indexes.append(len(normalized_polygons))
+                    repaired_part_count += 1
                 normalized_polygons.append(normalized_geometry)
-        if len(normalized_polygons) > self.max_candidate_blocks:
-            raise BlockPolygonizationError(
-                "candidate block limit exceeded: "
-                f"{len(normalized_polygons)} > {self.max_candidate_blocks}"
-            )
-        _check_repaired_overlaps(normalized_polygons, repaired_indexes)
+                if len(normalized_polygons) > self.max_candidate_blocks:
+                    raise BlockPolygonizationError(
+                        "candidate block limit exceeded: "
+                        f"{len(normalized_polygons)} > {self.max_candidate_blocks}"
+                    )
+        normalized_polygons, ambiguous_count, removed_area = _exclude_ambiguous_surfaces(
+            normalized_polygons, max_parts=self.max_candidate_blocks,
+        )
 
         normalized_polygons.sort(key=lambda geometry: geometry.wkb_hex)
         blocks = tuple(
@@ -185,7 +192,10 @@ class RoadNetworkBlockPolygonizer:
             dangle_edge_count=len(dangles.geoms),
             invalid_ring_count=len(invalid_rings.geoms),
             repaired_candidate_count=repaired_count,
-            repaired_part_count=len(repaired_indexes),
+            repaired_part_count=repaired_part_count,
+            area_changed_candidate_count=area_changed_count,
+            ambiguous_candidate_count=ambiguous_count,
+            ambiguous_candidate_area_removed_m2=removed_area,
         )
         return BlockPolygonizationResult(
             working_crs=self.working_crs,
@@ -202,22 +212,65 @@ def _polygon_parts(geometry: BaseGeometry) -> tuple[Polygon, ...]:
     return ()
 
 
-def _check_repaired_overlaps(polygons: list[Polygon], indexes: list[int]) -> None:
-    """Reject ambiguous repairs rather than publish overlapping blocks."""
-    if not indexes:
+def _overlap_pairs(polygons: list[Polygon]) -> Iterator[tuple[int, int, BaseGeometry]]:
+    """Yield spatially indexed positive-area overlaps once per pair."""
+    if not polygons:
         return
     tree = STRtree(polygons)
     comparisons = 0
-    for index in indexes:
-        polygon = polygons[index]
-        for other in tree.query(polygon, predicate="intersects"):
-            if index == int(other):
+    for index, polygon in enumerate(polygons):
+        for other_index in tree.query(polygon, predicate="intersects"):
+            other = int(other_index)
+            if other <= index:
                 continue
             comparisons += 1
             if comparisons > 1_000_000:
-                raise BlockPolygonizationError("block repair overlap check budget exceeded")
-            if polygon.intersection(polygons[int(other)]).area > 1e-8:
-                raise BlockPolygonizationError("candidate block repair overlaps another face")
+                raise BlockPolygonizationError("block overlap check budget exceeded")
+            overlap = polygon.intersection(polygons[other])
+            if overlap.area > 1e-8:
+                yield index, other, overlap
+
+
+def _exclude_ambiguous_surfaces(
+    polygons: list[Polygon], *, max_parts: int,
+) -> tuple[list[Polygon], int, float]:
+    """Exclude shared area from every claimant, without changing road topology.
+
+    GEOS linework repair preserves edges but cannot infer which overlapping
+    face owns the land at an unresolved crossing. Keep only unambiguous area.
+    No overlap is assigned arbitrarily to a candidate by input order.
+    Report removed candidate area (not unique land area).
+    """
+    masks: dict[int, list[BaseGeometry]] = {}
+    for first, second, overlap in _overlap_pairs(polygons):
+        masks.setdefault(first, []).append(overlap)
+        masks.setdefault(second, []).append(overlap)
+    if not masks:
+        return polygons, 0, 0.0
+
+    output: list[Polygon] = []
+    removed_area = 0.0
+    for index, polygon in enumerate(polygons):
+        if index not in masks:
+            output.append(polygon)
+        else:
+            remainder = polygon.difference(unary_union(masks[index]))
+            parts = _polygon_parts(remainder)
+            for part in parts:
+                candidate = normalize(part)
+                if not isinstance(candidate, Polygon):
+                    raise BlockPolygonizationError("invalid block after overlap exclusion")
+                # Reuse the same validity contract as the final candidates.
+                CandidateBlock(block_id="check", geometry=candidate)
+                output.append(candidate)
+            removed_area += max(0.0, polygon.area - sum(part.area for part in parts))
+        if len(output) > max_parts:
+            raise BlockPolygonizationError("candidate block limit exceeded after overlap exclusion")
+    if polygons and not output:
+        raise BlockPolygonizationError("all candidate block area is ambiguous")
+    if next(_overlap_pairs(output), None) is not None:
+        raise BlockPolygonizationError("candidate blocks still overlap after exclusion")
+    return output, len(masks), removed_area
 
 
 def _canonical_line_key(geometry: LineString) -> tuple[tuple[float, float], ...]:

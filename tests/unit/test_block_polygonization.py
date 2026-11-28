@@ -193,3 +193,25 @@ def test_touching_hole_repair_preserves_area_without_road_graph_changes() -> Non
             working_srid=WORKING_SRID,
             max_candidate_blocks=2,
         ).polygonize(graph)
+
+
+def test_overlapping_holes_recover_unambiguous_area_without_allocating_overlap() -> None:
+    first = ((2, 2), (6, 2), (6, 6), (2, 6), (2, 2))
+    second = ((4, 4), (8, 4), (8, 8), (4, 8), (4, 4))
+    lines = _square_lines() + (first, second)
+    graph = _graph(lines)
+    before = tuple(edge.geometry.wkb for edge in graph.edges)
+    polygonizer = RoadNetworkBlockPolygonizer(working_srid=WORKING_SRID)
+    result = polygonizer.polygonize(graph)
+    assert result.diagnostics.area_changed_candidate_count == 1
+    assert result.diagnostics.ambiguous_candidate_count == 3
+    assert result.diagnostics.ambiguous_candidate_area_removed_m2 == pytest.approx(12)
+    assert sum(block.geometry.area for block in result.blocks) == pytest.approx(96)
+    assert all(block.geometry.is_valid for block in result.blocks)
+    for i, block in enumerate(result.blocks):
+        assert block.geometry.intersection(box(4, 4, 6, 6)).area == 0
+        for other in result.blocks[i + 1:]:
+            assert block.geometry.intersection(other.geometry).area == 0
+    assert tuple(edge.geometry.wkb for edge in graph.edges) == before
+    reversed_graph = _graph(tuple(tuple(reversed(line)) for line in reversed(lines)))
+    assert polygonizer.polygonize(reversed_graph) == result

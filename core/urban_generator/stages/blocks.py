@@ -210,7 +210,8 @@ class BlocksAndParcelsStage:
         )
         level = (
             StageDiagnosticLevel.WARNING
-            if unassociated or polygonization.diagnostics.repaired_candidate_count
+            if (unassociated or polygonization.diagnostics.repaired_candidate_count
+                or polygonization.diagnostics.ambiguous_candidate_count)
             else StageDiagnosticLevel.INFO
         )
         return StageResult(
@@ -230,7 +231,13 @@ class BlocksAndParcelsStage:
                         f"{subdivision.diagnostics.parcel_count} parcels, "
                         f"{unassociated} unassociated blocks; "
                         f"{polygonization.diagnostics.repaired_candidate_count} invalid faces "
-                        f"repaired into {polygonization.diagnostics.repaired_part_count} parts"
+                        f"repaired into {polygonization.diagnostics.repaired_part_count} parts; "
+                        f"{polygonization.diagnostics.area_changed_candidate_count} "
+                        "invalid ring areas changed; "
+                        f"{polygonization.diagnostics.ambiguous_candidate_count} "
+                        "overlapping candidates, "
+                        f"{polygonization.diagnostics.ambiguous_candidate_area_removed_m2:.2f} "
+                        "m² ambiguous candidate area excluded"
                     ),
                     level=level,
                 ),
