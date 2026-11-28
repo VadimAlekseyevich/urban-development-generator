@@ -21,7 +21,7 @@ const roadColors = [
   'collector', '#f59e0b', 'local', '#0ea5e9', '#7c3aed',
 ] as const
 const facilityColors = [
-  'match', ['get', 'facility_class'], 'education', '#2563eb', 'healthcare', '#dc2626',
+  'match', ['get', 'facility_class'], 'education', '#15803d', 'healthcare', '#dc2626',
   'retail', '#ca8a04', 'recreation', '#16a34a', '#7c3aed',
 ] as const
 const existing = ['==', ['get', 'origin'], 'existing'] as const
@@ -57,8 +57,8 @@ export const MAP_LAYER_STYLES: Readonly<Record<LayerId, readonly LayerStylePart[
     { id: 'source-facilities-point', type: 'circle', paint: { 'circle-color': '#475569', 'circle-radius': 5 }, filter: points },
   ],
   'source.buildings': [
-    { id: 'source-buildings-fill', type: 'fill', paint: { 'fill-color': '#d97706', 'fill-opacity': 0.52 } },
-    { id: 'source-buildings-line', type: 'line', paint: { 'line-color': '#92400e', 'line-width': 0.8 } },
+    { id: 'source-buildings-fill', type: 'fill', paint: { 'fill-color': '#94a3b8', 'fill-opacity': 0.65 } },
+    { id: 'source-buildings-line', type: 'line', paint: { 'line-color': '#64748b', 'line-width': 0.8 } },
   ],
   'source.roads': [
     { id: 'source-roads-line', type: 'line', paint: { 'line-color': '#334155', 'line-width': ['interpolate', ['linear'], ['zoom'], 7, 1, 12, 2, 16, 4] } },
@@ -119,7 +119,7 @@ export const SOURCE_MAP_LEGEND: ReadonlyArray<{
 }> = [
   { key: 'boundary', layerId: 'project.boundary', label: 'Граница проекта', color: '#f59e0b' },
   { key: 'roads', layerId: 'source.roads', label: 'Дороги', color: '#334155' },
-  { key: 'buildings', layerId: 'source.buildings', label: 'Здания', color: '#d97706' },
+  { key: 'buildings', layerId: 'source.buildings', label: 'Здания', color: '#94a3b8' },
   { key: 'water', layerId: 'source.water', label: 'Вода', color: '#0ea5e9' },
   { key: 'constraints', layerId: 'source.constraints', label: 'Ограничения', color: '#dc2626' },
   { key: 'facilities', layerId: 'source.facilities', label: 'Исходная инфраструктура', color: '#475569' },

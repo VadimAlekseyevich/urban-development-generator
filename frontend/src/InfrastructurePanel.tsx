@@ -154,7 +154,7 @@ const GENERATED_CATEGORY_COLOR: ExpressionSpecification = [
   'match',
   ['get', 'category'],
   'education',
-  '#2563eb',
+  '#15803d',
   'healthcare',
   '#dc2626',
   'retail',

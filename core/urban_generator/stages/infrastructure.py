@@ -371,7 +371,8 @@ class InfrastructureStage:
                 code="infrastructure.type_placement",
                 message=(
                     f"{infra_type.code}: candidates={len(geometry.candidates)}, "
-                    f"placed={len(state.accepted_facilities)}, remaining_demand={residual_demand:.6g}, "
+                    f"placed={len(state.accepted_facilities)}, "
+                    f"remaining_demand={residual_demand:.6g}, "
                     f"stop={stop.value}; last evaluated feasible="
                     f"{sum(item.is_feasible for item in feasibility)}/{len(feasibility)}, "
                     f"rejections={dict(sorted(rejected.items()))}"

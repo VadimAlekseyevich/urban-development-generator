@@ -886,14 +886,21 @@ function App() {
               <button type="button" className="button" onClick={resetLayerVisibility}>Обычные слои</button>
             </div>
             <div className="map-result-legend">
-              {visibility['source.buildings'] && <span><i style={{ background: '#d97706' }} /> Существующие здания</span>}
+              <strong>Условные обозначения</strong>
+              {visibility['source.buildings'] && <span><i style={{ background: '#94a3b8' }} /> Существующие здания</span>}
               {visibility['generated.buildings'] && <>
-                <span><i style={{ background: '#f97316' }} /> Точечные</span>
-                <span><i style={{ background: '#2563eb' }} /> Протяжённые</span>
+                <span><i className="legend-square" style={{ background: '#f97316' }} /> Новые точечные</span>
+                <span><i className="legend-bar" style={{ background: '#2563eb' }} /> Новые протяжённые</span>
               </>}
               {visibility['generated.facilities'] && <>
-                <span><i style={{ background: '#dc2626' }} /> Медицина</span>
-                <span><i style={{ background: '#2563eb' }} /> Образование (площадка)</span>
+                <span><i className="legend-dot" style={{ background: '#dc2626' }} /> Медицина</span>
+                <span><i className="legend-site" /> Территория школы</span>
+              </>}
+              {visibility['source.roads'] && <span><i className="legend-road" style={{ background: '#334155' }} /> Существующие дороги</span>}
+              {visibility['generated.roads'] && <>
+                <span><i className="legend-road" style={{ background: '#dc2626' }} /> Магистральные</span>
+                <span><i className="legend-road" style={{ background: '#f59e0b' }} /> Коллекторные</span>
+                <span><i className="legend-road" style={{ background: '#0ea5e9' }} /> Местные</span>
               </>}
             </div>
           </div>}

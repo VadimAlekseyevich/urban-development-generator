@@ -36,7 +36,7 @@ export function setLayerVisible(id: LayerId, updater: LayerVisibilityUpdater): v
 
 /** A readable plan; detailed analytical layers remain available in the layer tree. */
 export function showDevelopmentLayers(): void {
-  const shown = new Set<LayerId>([
+  const shown = new Set<string>([
     'project.boundary', 'source.buildings', 'source.roads', 'source.water',
     'generated.buildings', 'generated.roads', 'generated.facilities', 'run.existing_facilities',
   ])

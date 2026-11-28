@@ -325,3 +325,9 @@ button, input { font: inherit; }
 .map-result-legend { display: grid; gap: 4px; margin-top: 6px; font-size: 11px; }
 .map-result-legend span { display: flex; align-items: center; gap: 6px; }
 .map-result-legend i { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+
+.map-result-legend .legend-square { border-radius: 0; }
+.map-result-legend .legend-bar { width: 18px; border-radius: 0; }
+.map-result-legend .legend-dot { border-radius: 50%; outline: 1px solid #fff; }
+.map-result-legend .legend-site { background: #15803d55; border: 2px solid #15803d; width: 16px; height: 12px; }
+.map-result-legend .legend-road { width: 18px; height: 3px; }
