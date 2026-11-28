@@ -67,12 +67,11 @@ test('real upload → persisted Job/Outbox → worker → ready DatasetVersion',
     mimeType: 'application/geo+json',
     buffer: Buffer.from(JSON.stringify(realFeatures)),
   })
-  await upload.getByRole('button', { name: 'Загрузить файл' }).click()
-  await expect(upload.locator('.upload-artifact-details')).toContainText('SHA-256')
-  await upload.getByRole('button', { name: 'Запустить импорт' }).click()
+  await upload.getByRole('button', { name: 'Загрузить и импортировать' }).click()
   const ingestStatus = page.locator('[aria-label="Импорт в версию данных"]')
-  await expect(ingestStatus).toContainText('DatasetVersion')
-  await expect(ingestStatus).toContainText('ready', { timeout: 90_000 })
+  await expect(ingestStatus).toContainText('Слой готов к генерации и просмотру на карте.', { timeout: 90_000 })
+  await upload.getByText('Технические сведения о файле').click()
+  await expect(upload.locator('.upload-artifact-details')).toContainText('SHA-256')
   await expect(upload.locator('.upload-version-list li').filter({ hasText: 'roads · v1' }))
     .toContainText('ready')
 

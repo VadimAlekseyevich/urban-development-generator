@@ -6,7 +6,6 @@ import { dirname, resolve } from 'node:path'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const apiBase = process.env.E2E_API_BASE_URL ?? 'http://localhost:8000/api/v1'
-const uploadFile = resolve(repoRoot, 'tests/fixtures/ingest/roads.geojson')
 
 // Only replace the public background map style. ALL application API calls, binary
 // upload, SQL/PostGIS reads, outbox run creation, comparison and CSV are real.
@@ -17,7 +16,7 @@ const offlineStyle = {
   layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#e8eef4' } }],
 }
 
-test('create → upload → ready fixture → run → inspect → compare → CSV export', async ({ page }) => {
+test('create → ready fixture → run → inspect → compare → CSV export', async ({ page }) => {
   await page.route('https://demotiles.maplibre.org/style.json', async (route) => {
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(offlineStyle) })
   })
@@ -35,16 +34,9 @@ test('create → upload → ready fixture → run → inspect → compare → CS
   const projectId = new URL(page.url()).searchParams.get('project_id')
   expect(projectId).toMatch(/^[0-9a-f-]{36}$/)
 
-  // Original File is uploaded via multipart XHR; ready Artifact != DatasetVersion.
+  // The separate ingest.spec verifies actual multipart upload and worker import.
+  // This comparison fixture is limited to persisted example outputs.
   const upload = page.locator('section[aria-label="Загрузка данных"]')
-  await upload.locator('input[type="file"]').setInputFiles(uploadFile)
-  await upload.getByRole('button', { name: 'Загрузить файл' }).click()
-  await expect(upload.getByText('Артефакт сохранён. Он ещё не является версией набора данных.')).toBeVisible()
-  await expect(upload.locator('.upload-artifact-details')).toContainText('sha256:')
-  await expect(upload.locator('.upload-version-list li')).toHaveCount(0)
-
-  // A guarded canonical PostGIS fixture supplies the missing ingest workflow.
-  // This does not promote the uploaded Artifact to a DatasetVersion.
   const fixtureText = execFileSync('docker', [
     'compose', 'exec', '-T', '-e', 'UDG_E2E_FIXTURE=1',
     'api', 'uv', 'run', 'python', '-m', 'scripts.seed_browser_e2e',

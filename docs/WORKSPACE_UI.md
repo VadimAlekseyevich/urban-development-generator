@@ -14,7 +14,7 @@ a second layer registry, Stage model, metrics vocabulary or job lifecycle.
    `GET /projects?limit=50&offset=N`, select an existing project or create
    one via `POST /projects` with explicit metric `working_srid`.
 2. Set the project boundary with the GeoJSON upload panel, then upload
-   source data and submit an ingest job as described in [INGEST_SUBMISSION.md](INGEST_SUBMISSION.md).
+   source data with «Загрузить и импортировать» (one action invokes upload and ingest scheduling), as described in [INGEST_SUBMISSION.md](INGEST_SUBMISSION.md).
    Select a ready, project-owned DatasetVersion from the bounded version
    catalog added in S13-T12; that action updates the shared workspace and
    opens **Карта**. Unready versions cannot be opened. The original raw

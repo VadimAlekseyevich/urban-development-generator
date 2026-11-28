@@ -6,6 +6,10 @@ to `DatasetVersion.status = "ready"`.
 
 ## User / API flow
 
+In the browser choose the dataset kind and file, then click «Загрузить и импортировать».
+The UI chains the two existing HTTP operations; readiness still belongs to the worker.
+An unsuccessful scheduling request can be retried with the same saved artifact.
+
 1. Create a project with a metric working SRID, such as EPSG:32637.
 2. Upload source bytes to `POST /api/v1/uploads`. The response contains
    `artifact_id`, `checksum` and the canonical ArtifactStore reference.

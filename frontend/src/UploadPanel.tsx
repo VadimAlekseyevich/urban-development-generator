@@ -45,6 +45,9 @@ export function UploadPanel({ apiBase, projectId, onVersionSelect, selectedVersi
   const serialRef = useRef(0)
   const active = state === 'uploading' || state === 'processing'
   const validProjectId = projectId && isUuid(projectId) ? projectId : null
+  const waiting = Boolean(ingest && ingest.status !== 'ready' &&
+    (ingest.status !== 'failed' || ingest.retry_pending))
+  const locked = active || ingestBusy || waiting
 
   useEffect(() => () => {
     serialRef.current += 1
@@ -84,52 +87,39 @@ export function UploadPanel({ apiBase, projectId, onVersionSelect, selectedVersi
     if (!ingest || !validProjectId || ingest.status === 'ready' ||
       (ingest.status === 'failed' && !ingest.retry_pending)) return
     const controller = new AbortController()
-    const timer = window.setInterval(() => {
-      void readIngest(apiBase, validProjectId, ingest.dataset_version_id, controller.signal)
-        .then((current) => {
-          if (controller.signal.aborted) return
-          setIngest(current)
-          if (current.status === 'ready' ||
+    let timer: number | undefined
+    const versionId = ingest.dataset_version_id
+    const owner = validProjectId
+    async function poll(): Promise<void> {
+      try {
+        const current = await readIngest(apiBase, owner, versionId, controller.signal)
+        if (controller.signal.aborted) return
+        setIngest(current)
+        setIngestError(null)
+        if (current.status === 'ready' ||
             (current.status === 'failed' && !current.retry_pending)) {
-            setVersionRefresh((value) => value + 1)
-          }
-        })
-        .catch((caught: unknown) => {
-          if (!controller.signal.aborted) {
-            setIngestError(caught instanceof Error ? caught.message : String(caught))
-          }
-        })
-    }, 1500)
+          setVersionRefresh((value) => value + 1)
+          return
+        }
+      } catch (caught: unknown) {
+        if (controller.signal.aborted) return
+        setIngestError(caught instanceof Error ? caught.message : String(caught))
+      }
+      if (!controller.signal.aborted) timer = window.setTimeout(() => { void poll() }, 1500)
+    }
+    void poll()
     return () => {
       controller.abort()
-      window.clearInterval(timer)
+      window.clearTimeout(timer)
     }
-  }, [apiBase, validProjectId, ingest?.dataset_version_id, ingest?.status])
-
-  async function submitIngest(): Promise<void> {
-    if (!artifact || !validProjectId || ingestBusy) return
-    const format = inferIngestFormat(artifact.filename)
-    if (!format) {
-      setIngestError('Формат файла не поддерживается этим worker. PBF импортируется отдельно.')
-      return
-    }
-    setIngestBusy(true)
-    setIngestError(null)
-    try {
-      const scheduled = await scheduleIngest(
-        apiBase, validProjectId, artifact.artifact_id, datasetKind, format,
-      )
-      setIngest(scheduled)
-      setVersionRefresh((value) => value + 1)
-    } catch (caught: unknown) {
-      setIngestError(caught instanceof Error ? caught.message : String(caught))
-    } finally {
-      setIngestBusy(false)
-    }
-  }
+  }, [apiBase, validProjectId, ingest?.dataset_version_id, ingest?.status, ingest?.retry_pending])
 
   function chooseFile(event: ChangeEvent<HTMLInputElement>): void {
-    setFile(event.target.files?.[0] ?? null)
+    const next = event.target.files?.[0] ?? null
+    setFile(next)
+    event.target.value = ''
+    if (next && inferIngestFormat(next.name) === 'geotiff') setDatasetKind('dem')
+    else if (datasetKind === 'dem') setDatasetKind('roads')
     setProgress(null)
     setError(null)
     setArtifact(null)
@@ -138,36 +128,60 @@ export function UploadPanel({ apiBase, projectId, onVersionSelect, selectedVersi
     setState('idle')
   }
 
-  function startUpload(): void {
-    if (!file || active) return
+  async function startImport(): Promise<void> {
+    if (!file || !validProjectId || locked || ingest) return
+    const format = inferIngestFormat(file.name)
+    if (!format || (format === 'geotiff') !== (datasetKind === 'dem')) {
+      setIngestError('Для высот нужен GeoTIFF; для остальных слоёв — векторный файл.')
+      return
+    }
     const serial = ++serialRef.current
-    setState('uploading')
-    setProgress(null)
+    setIngestBusy(true)
+    setIngestError(null)
     setError(null)
-    setArtifact(null)
-    const request = uploadArtifact(apiBase, file, (value) => {
-      if (serial !== serialRef.current) return
-      setProgress(value)
-      setState(value.phase)
-    })
-    requestRef.current = request
-    void request.promise
-      .then((value) => {
+    let saved = artifact
+    try {
+      // If scheduling failed after upload, reuse the same artifact and manifest.
+      // The backend makes that submission idempotent.
+      if (!saved) {
+        setState('uploading')
+        setProgress(null)
+        const request = uploadArtifact(apiBase, file, (value) => {
+          if (serial !== serialRef.current) return
+          setProgress(value)
+          setState(value.phase)
+        })
+        requestRef.current = request
+        saved = await request.promise
         if (serial !== serialRef.current) return
-        setArtifact(value)
+        setArtifact(saved)
         setState('success')
-      })
-      .catch((failure: unknown) => {
-        if (serial !== serialRef.current) return
+        requestRef.current = null
+      }
+      const scheduled = await scheduleIngest(
+        apiBase, validProjectId, saved.artifact_id, datasetKind, format,
+      )
+      if (serial !== serialRef.current) return
+      setIngest(scheduled)
+      setVersionOffset(0)
+      setVersionRefresh((value) => value + 1)
+    } catch (failure: unknown) {
+      if (serial !== serialRef.current) return
+      if (saved) {
+        setIngestError(failure instanceof Error ? failure.message : String(failure))
+      } else {
         const requestError = failure instanceof UploadRequestError
           ? failure
           : new UploadRequestError('Неожиданная ошибка загрузки.', 'network')
         setError(requestError)
         setState(requestError.category === 'cancelled' ? 'cancelled' : 'error')
-      })
-      .finally(() => {
-        if (serial === serialRef.current) requestRef.current = null
-      })
+      }
+    } finally {
+      if (serial === serialRef.current) {
+        requestRef.current = null
+        setIngestBusy(false)
+      }
+    }
   }
 
   const stateMessage: Record<UploadState, string> = {
@@ -175,7 +189,9 @@ export function UploadPanel({ apiBase, projectId, onVersionSelect, selectedVersi
     uploading: progress?.percent === null || progress === null
       ? 'Отправка файла…' : 'Отправка: ' + progress.percent + '%',
     processing: 'Файл передан, сервер сохраняет и проверяет артефакт…',
-    success: 'Артефакт сохранён. Он ещё не является версией набора данных.',
+    success: ingest?.status === 'ready' ? 'Данные готовы.' :
+      ingest?.status === 'failed' && !ingest.retry_pending ? 'Импорт не завершён.' :
+        'Файл сохранён. Выполняется проверка и импорт.',
     error: error?.message ?? 'Не удалось загрузить файл.',
     cancelled: 'Загрузка отменена.',
   }
@@ -183,103 +199,65 @@ export function UploadPanel({ apiBase, projectId, onVersionSelect, selectedVersi
   return (
     <section className="panel" aria-label="Загрузка данных">
       <div className="section-heading">
-        <p className="section-kicker">Import · S13</p>
         <h2>Загрузка геоданных</h2>
       </div>
-      <div className="upload-controls">
-        <label className="upload-file-label" htmlFor="source-upload-file">
-          Файл GeoJSON, ZIP/Shapefile, GeoPackage, GeoTIFF или PBF
-        </label>
-        <input
-          id="source-upload-file"
-          type="file"
-          accept=".geojson,.json,.zip,.shp,.gpkg,.tif,.tiff,.pbf"
-          disabled={active}
-          onChange={chooseFile}
-        />
-        {file && <p className="helper-text">{file.name} · {formatUploadSize(file.size)}</p>}
-        <div
-          className={'load-state load-state-' + (state === 'error' ? 'error' : state === 'success' ? 'ready' : 'loading')}
-          role="status"
-          aria-live="polite"
-        >
-          {stateMessage[state]}
-        </div>
-        {active && (
-          <progress
-            aria-label="Прогресс отправки файла"
-            className="upload-progress"
-            max={100}
-            value={progress?.percent ?? undefined}
-          />
-        )}
-        <div className="upload-button-row">
-          {active ? (
-            <button className="button" type="button" onClick={() => requestRef.current?.cancel()}>
-              Отменить
-            </button>
-          ) : (
-            <button className="button button-primary" type="button" disabled={!file} onClick={startUpload}>
-              {state === 'error' || state === 'cancelled' ? 'Повторить загрузку' : 'Загрузить файл'}
-            </button>
-          )}
-        </div>
-        {state === 'error' && (
-          <p className="warning-text">
-            {error?.canRetry
-              ? 'Повтор выполняется только вручную: после сетевого сбоя неизвестно, успел ли сервер сохранить первую копию.'
-              : 'Проверьте файл и ограничения сервера перед повтором.'}
-          </p>
-        )}
-        {artifact && (
-          <dl className="upload-artifact-details">
-            <div><dt>Artifact ID</dt><dd>{artifact.artifact_id}</dd></div>
-            <div><dt>Файл</dt><dd>{artifact.filename}</dd></div>
-            <div><dt>Размер</dt><dd>{formatUploadSize(artifact.size_bytes)}</dd></div>
-            <div><dt>SHA-256</dt><dd title={artifact.checksum}>{artifact.checksum}</dd></div>
-          </dl>
-        )}
-      </div>
       <div className="upload-controls" aria-label="Импорт в версию данных">
-        <h3>Импортировать артефакт в проект</h3>
-        <label>
-          Тип данных
-          <select value={datasetKind} onChange={(event) => {
-            setDatasetKind(event.target.value as DatasetKind)
-          }}>
+        {!validProjectId && <p className="helper-text">Сначала создайте или выберите проект.</p>}
+        <label>Тип данных
+          <select value={datasetKind} disabled={!validProjectId || locked || Boolean(artifact)}
+            onChange={(event) => setDatasetKind(event.target.value as DatasetKind)}>
             <option value="roads">Дороги</option>
             <option value="buildings">Здания</option>
             <option value="landuse">Землепользование</option>
             <option value="water">Водоёмы</option>
             <option value="facilities">Объекты инфраструктуры</option>
             <option value="constraints">Ограничения</option>
-            <option value="dem">DEM (GeoTIFF)</option>
+            <option value="dem">Высоты (GeoTIFF)</option>
           </select>
         </label>
-        <button className="button button-primary" type="button"
-          disabled={!validProjectId || !artifact || ingestBusy || Boolean(ingest)}
-          onClick={() => { void submitIngest() }}>
-          {ingestBusy ? 'Постановка в очередь…' : 'Запустить импорт'}
-        </button>
-        {!validProjectId && <p className="helper-text">
-          Сначала выберите проект для импорта.
+        <label className="upload-file-label" htmlFor="source-upload-file">
+          Файл GeoJSON, ZIP/Shapefile, GeoPackage или GeoTIFF
+        </label>
+        <input id="source-upload-file" type="file"
+          accept=".geojson,.json,.zip,.gpkg,.tif,.tiff"
+          disabled={!validProjectId || locked} onChange={chooseFile} />
+        {file && <p className="helper-text">{file.name} · {formatUploadSize(file.size)}</p>}
+        <div className="load-state" role="status" aria-live="polite">{stateMessage[state]}</div>
+        {active && <progress aria-label="Прогресс отправки файла" className="upload-progress"
+          max={100} value={progress?.percent ?? undefined} />}
+        {waiting && <progress aria-label="Обработка геоданных" className="upload-progress" />}
+        <div className="upload-button-row">
+          {active ? <button className="button" type="button"
+            onClick={() => requestRef.current?.cancel()}>Отменить отправку</button> :
+            <button className="button button-primary" type="button"
+              disabled={!validProjectId || !file || locked || Boolean(ingest)}
+              onClick={() => { void startImport() }}>
+              {ingestBusy ? 'Постановка в очередь…' : artifact ? 'Повторить импорт' : 'Загрузить и импортировать'}
+            </button>}
+        </div>
+        {state === 'error' && <p className="warning-text">
+          {error?.canRetry
+            ? 'Повтор отправки выполняется вручную: сервер мог сохранить первую копию.'
+            : 'Проверьте файл и ограничения сервера.'}
         </p>}
         {ingest && <p role="status" className="helper-text">
-          DatasetVersion {ingest.dataset_version_id.slice(0, 8)}:
-          {ingest.status} · Job {ingest.job_status}.
-          {ingest.status === 'ready' ? ' Версия готова к выбору на карте.' : ''}
-          {ingest.retry_pending ? ' Запланирован повторный запуск.' : ''}
+          {ingest.status === 'ready' ? 'Слой готов к генерации и просмотру на карте.' :
+            ingest.retry_pending ? 'Запланирован повтор обработки.' :
+              ingest.status === 'failed' ? 'Ошибка обработки. Выберите исправленный файл.' :
+                'Обработка на сервере…'}
           {ingest.error_code ? ` Ошибка: ${ingest.error_code}.` : ''}
           {ingest.error_message ? ` ${ingest.error_message}` : ''}
         </p>}
         {ingestError && <p role="alert" className="form-error">{ingestError}</p>}
+        {artifact && <details>
+          <summary>Технические сведения о файле</summary>
+          <dl className="upload-artifact-details">
+            <div><dt>Artifact ID</dt><dd>{artifact.artifact_id}</dd></div>
+            <div><dt>SHA-256</dt><dd>{artifact.checksum}</dd></div>
+            {ingest && <div><dt>DatasetVersion</dt><dd>{ingest.dataset_version_id} · {ingest.status}</dd></div>}
+          </dl>
+        </details>}
       </div>
-      <p className="helper-text">
-        Загрузка сохраняет исходный Artifact. Кнопка импорта создаёт отдельную
-        DatasetVersion и Job; только worker после проверки геоданных переводит
-        версию в статус ready. Поддерживаются GeoJSON, GeoPackage, ZIP/Shapefile
-        и GeoTIFF; PBF пока импортируется отдельным инструментом.
-      </p>
       <div className="upload-versions-heading">
         <strong>Версии данных проекта</strong>
         <button
@@ -291,7 +269,7 @@ export function UploadPanel({ apiBase, projectId, onVersionSelect, selectedVersi
           Обновить
         </button>
       </div>
-      {!validProjectId && <p className="helper-text">Укажите корректный Project ID выше для просмотра версий.</p>}
+      {!validProjectId && <p className="helper-text">Выберите проект для просмотра слоёв.</p>}
       {versionLoading && <p className="helper-text" role="status">Чтение версий…</p>}
       {versionError && <p className="form-error" role="alert">{versionError}</p>}
       {versionPage && (
