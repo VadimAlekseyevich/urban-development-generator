@@ -1,8 +1,4 @@
-from backend.app.adapters.artifact_store_factory import (
-    ArtifactStoreAdapter,
-    build_artifact_store,
-    get_runtime_artifact_store,
-)
+from backend.app.adapters.artifact_store_factory import get_runtime_artifact_store
 from backend.app.adapters.checkpoints import (
     CheckpointResolution,
     PersistedCheckpointError,
@@ -22,12 +18,10 @@ from backend.app.adapters.pipeline_context import (
 )
 
 __all__ = [
-    "ArtifactStoreAdapter",
     "CheckpointResolution",
     "FixedRoadSourceReadError",
     "SqlAlchemyFixedRoadSourceReader",
     "LocalArtifactStore",
-    "build_artifact_store",
     "get_runtime_artifact_store",
     "SqlAlchemyGenerationRuntimeFactory",
     "PersistedCheckpointError",

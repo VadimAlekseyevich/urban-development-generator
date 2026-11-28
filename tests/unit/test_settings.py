@@ -75,3 +75,8 @@ def test_settings_reject_invalid_port() -> None:
 def test_settings_reject_invalid_upload_limit() -> None:
     with pytest.raises(ValidationError):
         Settings(max_upload_size_mb=0)
+
+
+def test_removed_s3_backend_is_rejected() -> None:
+    with pytest.raises(ValidationError, match="artifact_store_backend"):
+        Settings(_env_file=None, artifact_store_backend="s3")

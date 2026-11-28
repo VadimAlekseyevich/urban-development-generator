@@ -30,7 +30,7 @@ FixedWorldState
 + DevelopableArea
 + Constraints
 + DemographicScenario
-+ GenerationConfig
++ Versioned stage configuration
 + Seed
 →
 GeneratedDelta
@@ -145,7 +145,7 @@ territory × config × seed × ablation
 - `run_id`;
 - `run_mode`;
 - `seed`;
-- normalized `GenerationConfig`;
+- normalized stage configuration (`config_json`);
 - `config_schema_version`;
 - список `DatasetVersion`;
 - hash входных артефактов;
