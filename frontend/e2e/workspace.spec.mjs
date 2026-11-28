@@ -82,8 +82,14 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
   await expect(page.getByText('Сумма долей зон должна равняться 100%.')).toBeVisible()
   await planning.getByLabel('Смешанная зона, %').fill('30')
   await planning.getByLabel('Этажность', { exact: true }).fill('6')
-  await planning.getByLabel('Типы зданий').selectOption('mixed')
-  await planning.getByLabel('Инфраструктура', { exact: true }).selectOption('clinic_school')
+  const buildingProfile = planning.getByRole('combobox', { name: 'Типы зданий', exact: true })
+  const infrastructureProfile = planning.getByRole('combobox', { name: 'Инфраструктура', exact: true })
+  await expect(buildingProfile).toHaveValue('point')
+  await expect(infrastructureProfile).toHaveValue('clinic')
+  await buildingProfile.selectOption('mixed')
+  await infrastructureProfile.selectOption('clinic_school')
+  await expect(buildingProfile).toHaveValue('mixed')
+  await expect(infrastructureProfile).toHaveValue('clinic_school')
   const previewResponse = page.waitForResponse((response) =>
     response.url().endsWith('/generation/planning-config') && response.request().method() === 'POST',
   )

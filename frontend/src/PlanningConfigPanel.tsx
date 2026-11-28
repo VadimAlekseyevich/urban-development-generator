@@ -95,14 +95,14 @@ export function PlanningConfigPanel({ values, source, disabled, onChange, onSour
         'mixed_percent', 'public_percent', 'recreation_percent'].map((key) =>
         fieldInput(FIELDS.find((field) => field.key === key)!))}
       <label>Типы зданий
-        <select value={values.building_profile ?? 'point'} onChange={(event) =>
+        <select aria-label="Типы зданий" value={values.building_profile ?? 'point'} onChange={(event) =>
           onChange({ ...values, building_profile: event.target.value })}>
           <option value="point">Точечные 12 × 12 м (контрольный)</option>
           <option value="mixed">Точечные и протяжённые 24 × 12 м (эксперимент)</option>
         </select>
       </label>
       <label>Инфраструктура
-        <select value={values.infrastructure_profile ?? 'clinic'} onChange={(event) =>
+        <select aria-label="Инфраструктура" value={values.infrastructure_profile ?? 'clinic'} onChange={(event) =>
           onChange({ ...values, infrastructure_profile: event.target.value })}>
           <option value="clinic">Поликлиника (контрольный)</option>
           <option value="clinic_school">Поликлиника и школа (эксперимент)</option>
@@ -114,7 +114,7 @@ export function PlanningConfigPanel({ values, source, disabled, onChange, onSour
       </p>}
       <p className="helper-text">Сумма зон: {zoneTotal(values)}% · целевой FAR: {Number.isFinite(far) ? far.toFixed(2) : '—'}</p>
       <label>Источник пригодности территории
-        <select value={source} onChange={(event) => onSourceChange(event.target.value)}>
+        <select aria-label="Источник пригодности территории" value={source} onChange={(event) => onSourceChange(event.target.value)}>
           <option value="slope">Уклон (нужен готовый DEM)</option>
           <option value="landuse">Землепользование (нужен готовый landuse)</option>
         </select>
