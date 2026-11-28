@@ -1,9 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import fsum
 
+import numpy as np
+from shapely.geometry import LineString, box
 from shapely.geometry.base import BaseGeometry
+from shapely.strtree import STRtree
 
 from core.urban_generator.domain import (
     RunContext,
@@ -57,9 +60,16 @@ from core.urban_generator.roads.fixed_network_attachment import (
     FixedNetworkAttachmentPolicy,
     FixedNetworkAttachmentResult,
 )
+from core.urban_generator.roads.semantic_noding import NodedRoad
 from core.urban_generator.stages.catalog import ROADS_STAGE, ZONING_STAGE
 from core.urban_generator.stages.zoning import ZoningStageOutput
-from core.urban_generator.suitability import HardExclusionMask, WeightedSuitabilityResult
+from core.urban_generator.suitability import (
+    HardExclusionBoundary,
+    HardExclusionGeometryLayer,
+    HardExclusionMask,
+    WeightedSuitabilityResult,
+    build_hard_exclusion_mask,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,23 +196,24 @@ class RoadStage:
             cleanup_policy=config.cleanup_policy,
         )
 
+        routing_suitability, routing_mask = _routing_inputs(value, config.validation_policy)
         anchors = CandidateRoadAnchorSampler().sample(
             partition=value.zoning.partition,
             assignment=value.zoning.assignment,
-            suitability=value.suitability,
+            suitability=routing_suitability,
             policy=config.anchor_policy,
         )
         baseline = MSTBaselineConnector(policy=config.mst_policy).connect(
             anchors=anchors.anchors,
-            suitability=value.suitability,
-            hard_mask=value.hard_mask,
+            suitability=routing_suitability,
+            hard_mask=routing_mask,
             pair_policy=config.least_cost_policy,
         )
         growth = RuleBasedRoadGrower(policy=config.growth_policy).grow(
             anchors=anchors.anchors,
             baseline=baseline,
-            suitability=value.suitability,
-            hard_mask=value.hard_mask,
+            suitability=routing_suitability,
+            hard_mask=routing_mask,
             pair_policy=config.least_cost_policy,
         )
 
@@ -225,8 +236,8 @@ class RoadStage:
                     growth=growth,
                 ),
                 fixed_graph=fixed_graph,
-                suitability=value.suitability,
-                hard_mask=value.hard_mask,
+                suitability=routing_suitability,
+                hard_mask=routing_mask,
                 pair_policy=config.least_cost_policy,
             )
             for road_id, geometry in fixed_attachment.generated_geometries:
@@ -258,6 +269,10 @@ class RoadStage:
         if graph is None:
             graph = RoadGraphBuilder(working_srid=working_srid).build(())
 
+        graph, removed_crossings = _remove_forbidden_generated_edges(
+            graph, value.forbidden_geometries,
+        )
+
         classification = _classify_final_graph(
             graph=graph,
             fixed_by_id=fixed_by_id,
@@ -287,6 +302,8 @@ class RoadStage:
         )
 
         warnings: list[str] = []
+        if removed_crossings:
+            warnings.append(f"excluded {removed_crossings} generated edges crossing forbidden geometry")
         if not validation.passed:
             warnings.append(
                 f"road validation produced {len(validation.issues)} issue(s)"
@@ -302,7 +319,8 @@ class RoadStage:
         )
         message = (
             f"roads completed: {len(graph.nodes)} nodes, {len(graph.edges)} edges, "
-            f"{validation.diagnostics.component_count} component(s)"
+            f"{validation.diagnostics.component_count} component(s); "
+            f"road-only excluded cells: {routing_mask.excluded_count - value.hard_mask.excluded_count}"
         )
         if warnings:
             message += "; " + "; ".join(warnings)
@@ -386,6 +404,72 @@ class RoadStage:
         )
         graph = RoadGraphBuilder(working_srid=working_srid).build(graph_inputs)
         return RoadGraphCleaner(cleanup_policy).cleanup(graph).graph
+
+
+def _routing_inputs(
+    value: RoadStageInput, policy: RoadValidationPolicy,
+) -> tuple[WeightedSuitabilityResult, HardExclusionMask]:
+    """Add exact vector obstacles to the road-specific raster before routing.
+
+    Keep the original territory suitability and zoning unchanged. The routing
+    score and mask must agree, including for anchors and fixed-network access.
+    """
+    if not value.forbidden_geometries:
+        return value.suitability, value.hard_mask
+    grid = value.suitability.grid
+    obstacles = build_hard_exclusion_mask(
+        grid=grid,
+        boundary=HardExclusionBoundary(box(*grid.bounds), grid.working_srid),
+        geometry_layers=(HardExclusionGeometryLayer(
+            code="roads.forbidden_geometry",
+            geometries=value.forbidden_geometries,
+            working_srid=grid.working_srid,
+        ),),
+        max_shapes=max(1, policy.max_forbidden_geometries),
+    )
+    excluded = value.hard_mask.excluded | obstacles.excluded
+    mask = HardExclusionMask(
+        grid=grid, excluded=excluded,
+        source_codes=tuple(dict.fromkeys((*value.hard_mask.source_codes, "roads.forbidden_geometry"))),
+    )
+    valid = value.suitability.valid_mask & ~excluded
+    suitability = replace(
+        value.suitability,
+        valid_mask=valid,
+        scores=np.where(valid, value.suitability.scores, 0.0),
+        hard_excluded_mask=excluded,
+    )
+    return suitability, mask
+
+
+def _remove_forbidden_generated_edges(
+    graph: RoadGraph, forbidden: tuple[BaseGeometry, ...],
+) -> tuple[RoadGraph, int]:
+    """Last geometric guard after snapping and noding, before block generation.
+
+    Only generated edges may be rejected. Rebuild connectivity from retained
+    edges, so an omitted crossing can never be counted as a working connection.
+    No source geometry is deleted and no validation threshold is relaxed.
+    """
+    if not forbidden:
+        return graph, 0
+    index = STRtree(forbidden)
+    parts: dict[str, list[LineString]] = {}
+    states: dict[str, WorldStateContract] = {}
+    removed = 0
+    for edge in graph.edges:
+        if not edge.is_source and len(index.query(edge.geometry, predicate="intersects")):
+            removed += 1
+            continue
+        parts.setdefault(edge.road_id, []).append(edge.geometry)
+        states[edge.road_id] = edge.state
+    if not removed:
+        return graph, 0
+    retained = tuple(
+        RoadGraphInput(NodedRoad(road_id=road_id, parts=tuple(parts[road_id])), states[road_id])
+        for road_id in sorted(parts)
+    )
+    return RoadGraphBuilder(working_srid=graph.working_crs.srid).build(retained), removed
 
 
 def _generated_semantic_roads(

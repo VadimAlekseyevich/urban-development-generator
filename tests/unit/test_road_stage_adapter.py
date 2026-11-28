@@ -14,6 +14,7 @@ from core.urban_generator.domain import (
     SnapshotLayerKind,
     SnapshotLayerRef,
     TerritorySnapshot,
+    WorldStateContract,
 )
 from core.urban_generator.roads import (
     CandidateRoadAnchorPolicy,
@@ -22,6 +23,8 @@ from core.urban_generator.roads import (
     SemanticRoad,
 )
 from core.urban_generator.roads.endpoint_snapping import EndpointRoadSnappingPolicy
+from core.urban_generator.roads.road_graph import RoadGraphBuilder, RoadGraphInput
+from core.urban_generator.roads.semantic_noding import NodedRoad
 from core.urban_generator.roads.fixed_network_attachment import (
     FixedNetworkAttachmentPolicy,
 )
@@ -41,6 +44,8 @@ from core.urban_generator.stages.roads import (
     RoadStage,
     RoadStageConfig,
     RoadStageInput,
+    _remove_forbidden_generated_edges,
+    _routing_inputs,
 )
 from core.urban_generator.suitability import (
     HardExclusionBoundary,
@@ -266,3 +271,49 @@ def test_expansion_road_stage_preserves_fixed_roads_and_attaches_generated_compo
     assert result.output.validation.diagnostics.component_count == 1
     classified = {item.road_id: item for item in result.output.classification.roads}
     assert classified["fixed:main"].road_class == "primary"
+
+
+def test_road_routing_includes_vector_obstacles_without_mutating_upstream() -> None:
+    snapshot = _snapshot(RunMode.FROM_SCRATCH)
+    context = _context(RunMode.FROM_SCRATCH)
+    hard_mask, suitability, zoning = _upstream(snapshot, context)
+    obstacle = box(2.1, 2.1, 2.2, 2.2)
+    value = RoadStageInput(
+        zoning=zoning, suitability=suitability, hard_mask=hard_mask,
+        forbidden_geometries=(obstacle,),
+    )
+    config = _config(expansion=False)
+    routing, mask = _routing_inputs(value, config.validation_policy)
+    assert mask.excluded_count == hard_mask.excluded_count + 1
+    assert mask.excluded[3, 2]
+    assert not routing.valid_mask[3, 2]
+    assert routing.scores[3, 2] == 0
+    assert suitability.valid_mask[3, 2]
+    assert not hard_mask.excluded[3, 2]
+    result = RoadStage().execute(
+        snapshot=snapshot, context=context, stage_input=value, config=config,
+    )
+    assert result.output.graph.edges
+    assert all(not edge.geometry.intersects(obstacle) for edge in result.output.graph.edges)
+
+
+def test_final_road_guard_preserves_source_and_recalculates_connectivity() -> None:
+    fixed = LineString(((0, 0), (1, 0)))
+    crossing = LineString(((1, 0), (3, 0)))
+    safe = LineString(((3, 0), (4, 0)))
+    generated = WorldStateContract.generated_for(_context(RunMode.EXPANSION).run_id)
+    graph = RoadGraphBuilder(working_srid=WORKING_SRID).build((
+        RoadGraphInput(NodedRoad("fixed", (fixed,)), WorldStateContract.fixed_source()),
+        RoadGraphInput(NodedRoad("generated:crossing", (crossing,)), generated),
+        RoadGraphInput(NodedRoad("generated:safe", (safe,)), generated),
+    ))
+    obstacle = box(0.5, -0.1, 2, 0.1)
+    assert graph.diagnostics.component_count == 1
+    retained, removed = _remove_forbidden_generated_edges(graph, (obstacle,))
+    assert removed == 1
+    assert retained.diagnostics.component_count == 2
+    assert {edge.road_id for edge in retained.edges} == {"fixed", "generated:safe"}
+    assert next(edge for edge in retained.edges if edge.is_source).geometry.equals(fixed)
+    assert all(
+        not edge.geometry.intersects(obstacle) for edge in retained.edges if not edge.is_source
+    )
