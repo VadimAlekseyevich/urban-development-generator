@@ -47,7 +47,10 @@ jobs:
       - run: uv sync --frozen --dev
       - run: uv run ruff check .
       - run: uv run mypy backend core worker
-      - run: uv run pytest
+      # Integration tests run once, on the independently migrated release DB.
+      - name: Prepare schema for unit checks and database benchmarks
+        run: uv run alembic upgrade head
+      - run: uv run pytest tests/unit
       - name: S14 PostgreSQL EXPLAIN ANALYZE profile
         run: |
           uv run python -m benchmarks.db_query_plans \
@@ -296,8 +299,8 @@ jobs:
 
 
   release-migration-from-zero:
-    # Distinct from the Python job's historical upgrade/downgrade smoke:
-    # the entire integration test matrix starts on a brand-new template0 DB.
+    # All integration tests run here, on a brand-new template0 DB.
+    # The Python job retains unit, benchmark and historical migration checks.
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:

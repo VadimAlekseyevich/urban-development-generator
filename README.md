@@ -134,7 +134,12 @@ npm run dev
 
 ## Quality gates
 
-Required CI проверяет Python lint/typecheck/tests, полный Alembic `upgrade → downgrade → upgrade`, frontend typecheck/build и smoke-запуск полного Docker Compose stack. Work item не считается завершённым при красном HEAD CI.
+CI проверяет Ruff, mypy и unit-тесты в Python job; весь набор integration-тестов
+выполняется один раз в отдельном job на новой базе PostGIS после миграции с нуля.
+Сохраняются переходы Alembic `upgrade → downgrade → upgrade`, проверки
+производительности, frontend, браузерный E2E и запуск Docker Compose.
+Локально `uv run pytest` по-прежнему запускает все тесты. Изменения считаются
+проверенными только после успешного CI на соответствующей ревизии.
 
 ## Статус приложения (29.11.2026)
 

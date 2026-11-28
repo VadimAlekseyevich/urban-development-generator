@@ -1,8 +1,8 @@
 # S14-T13 — Migration-from-zero release integration gate
 
-**Ordered task:** UG-AI-107. This is an additional release gate, not a
-replacement for the established unit, migration-transition, S3, browser or
-production-like Compose checks.
+The `release-migration-from-zero` job is the authoritative CI integration
+test lane. Unit, migration-transition, browser and production-like Compose
+checks remain separate. The current product uses local artifact storage.
 
 ## Distinct independent CI lane
 
@@ -27,8 +27,8 @@ The second inspection follows `alembic upgrade head` and proves:
   scenario matrix and protected operational metrics.
 - A final Alembic/schema inspection asserts integration tests did not drift
   the revision. Three small JSON reports are uploaded as
-  `fresh-release-migration-evidence` for 14 days. No database dump, S3
-  object, personal data or connection credentials are uploaded.
+  `fresh-release-migration-evidence` for 14 days. No database dump,
+  personal data or connection credentials are uploaded.
 
 CI intentionally uses **one linear migration head** and no schema snapshots
 from an existing environment. The CLI `scripts.fresh_migration_gate`
@@ -60,42 +60,21 @@ uv run python -m scripts.fresh_migration_gate \
 The script only inspects the configured DB and writes its small evidence
 file; it does not create, destroy, truncate or change the DB.
 
-## MinIO/S3 CI reliability
+## Historical context
 
-The Python CI job formerly cloned a release of MinIO and built the Go
-server from source every run. In CI run
-[39482587790](https://github.com/VadimAlekseyevich/urban-development-generator/actions/runs/39482587790)
-all application Python tests, frontend, Compose and browser passed, but the
-S3 job failed while downloading/compiling MinIO dependencies. This was not
-evidence of an S3 adapter contract failure.
-
-Both historical `minio/minio` (Docker Hub) and
-`quay.io/minio/minio` subsequently returned authentication errors to
-anonymous CI runners. We therefore run the **maintained AGPL S3-compatible
-SILO fork**, pinned to the published `RELEASE.2026-09-16T00-00-00Z`
-**and manifest SHA-256** in `docker.io/pgsty/silo`. This preserves the
-relevant MinIO-compatible S3 API and uses `mcli` bundled in the same
-container, avoiding another unauthenticated third-party image pull.
-The canonical `S3ArtifactStore` test still creates, promotes, reads,
-deletes and checks immutable content against a **real S3 service**, not a
-mock. The old integration test file retains its historical `_minio`
-name for compatibility, but **this gate no longer tests the original
-MinIO server binary**. Reintroducing genuine upstream MinIO execution
-would require a separately available, independently verified image or
-binary. The job remains red if the server or adapter operations fail.
+The former S3/MinIO investigation is preserved in
+[Git history](https://github.com/VadimAlekseyevich/urban-development-generator/blob/d36135e9c0881869e332fe1200e35e070dbe24b3/docs/FRESH_MIGRATION_RELEASE_GATE.md).
+External S3 storage is no longer part of the local product or its CI gates.
 
 ## Remaining risks
 
-- The release lane duplicates deliberate parts of existing integration
-  testing to detect **order and schema assumptions** that can be hidden by
-  a warmed fixture DB. It does not replace isolated transient-failure
-  worker tests in S14-T14.
+- The integration suite runs once in the independent fresh-schema lane;
+  unit checks run in the Python lane. This removes the former redundant
+  mixed-suite run, so cross-suite ordering is no longer exercised by CI.
+  Developers can still run the combined suite with `uv run pytest`.
 - Schema CHECK/FK count thresholds are coarse drift alarms, not guarantees
   of full relational integrity. Existing constraint-specific unit/integration
   tests and migration guards remain authoritative.
-- S3 CI exercises a local object store. Production external S3 reliability,
-  secret rotation, recovery, performance and security must be separately
-  verified; release container images must be pinned and periodically reviewed.
 - Failure to create/migrate the isolated DB or a failing integration test
   **blocks merging**; evidence is not a success record until all required
   CI jobs succeed on the exact PR head.
