@@ -1,5 +1,5 @@
 import pytest
-from shapely.geometry import LineString, box
+from shapely.geometry import LineString, Polygon, box
 
 from core.urban_generator.blocks import (
     BlockPolygonizationError,
@@ -214,4 +214,45 @@ def test_overlapping_holes_recover_unambiguous_area_without_allocating_overlap()
             assert block.geometry.intersection(other.geometry).area == 0
     assert tuple(edge.geometry.wkb for edge in graph.edges) == before
     reversed_graph = _graph(tuple(tuple(reversed(line)) for line in reversed(lines)))
+    assert polygonizer.polygonize(reversed_graph) == result
+
+
+def test_utm_overlap_exclusion_does_not_reoverlay_rounded_intersection() -> None:
+    # Two valid non-noded road rings at UTM-scale coordinates. With GEOS
+    # 3.13, subtracting their precomputed intersection from both leaves
+    # an approximately 1.4e-8 m² overlap and trips the strict residual gate.
+    first = (
+        (500002.00523574994, 6050078.030366426),
+        (500076.7572728412, 6050000.889798607),
+        (500091.15154380526, 6050064.737155418),
+        (500002.00523574994, 6050078.030366426),
+    )
+    second = (
+        (500060.11419504945, 6050000.8463727115),
+        (500025.2390441361, 6050080.508556919),
+        (500030.54596983845, 6050096.702444336),
+        (500060.11419504945, 6050000.8463727115),
+    )
+    graph = _graph((first, second), working_srid=32637)
+    before = tuple(edge.geometry.wkb for edge in graph.edges)
+    polygonizer = RoadNetworkBlockPolygonizer(working_srid=32637)
+    result = polygonizer.polygonize(graph)
+    a, b = Polygon(first), Polygon(second)
+    expected_area = a.area + b.area - 2 * a.intersection(b).area
+    assert result.diagnostics.ambiguous_candidate_count == 2
+    assert result.diagnostics.ambiguous_candidate_area_removed_m2 == pytest.approx(
+        2 * a.intersection(b).area, abs=1e-6, rel=0
+    )
+    assert sum(block.geometry.area for block in result.blocks) == pytest.approx(
+        expected_area, abs=1e-6, rel=0
+    )
+    assert len(result.blocks) == 3
+    for index, block in enumerate(result.blocks):
+        assert block.geometry.is_valid
+        for other in result.blocks[index + 1:]:
+            assert block.geometry.intersection(other.geometry).area == 0.0
+    assert tuple(edge.geometry.wkb for edge in graph.edges) == before
+    reversed_graph = _graph(
+        (tuple(reversed(second)), tuple(reversed(first))), working_srid=32637,
+    )
     assert polygonizer.polygonize(reversed_graph) == result

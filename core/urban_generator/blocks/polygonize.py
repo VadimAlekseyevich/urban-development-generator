@@ -242,9 +242,13 @@ def _exclude_ambiguous_surfaces(
     Report removed candidate area (not unique land area).
     """
     masks: dict[int, list[BaseGeometry]] = {}
-    for first, second, overlap in _overlap_pairs(polygons):
-        masks.setdefault(first, []).append(overlap)
-        masks.setdefault(second, []).append(overlap)
+    for first, second, _overlap in _overlap_pairs(polygons):
+        # Subtract the original competing surfaces, not their computed
+        # intersection. Overlaying the rounded intersection a second time
+        # can leave thin overlapping strips at UTM-scale coordinates.
+        # A - (A intersect B) is mathematically A - B.
+        masks.setdefault(first, []).append(polygons[second])
+        masks.setdefault(second, []).append(polygons[first])
     if not masks:
         return polygons, 0, 0.0
 
@@ -268,8 +272,13 @@ def _exclude_ambiguous_surfaces(
             raise BlockPolygonizationError("candidate block limit exceeded after overlap exclusion")
     if polygons and not output:
         raise BlockPolygonizationError("all candidate block area is ambiguous")
-    if next(_overlap_pairs(output), None) is not None:
-        raise BlockPolygonizationError("candidate blocks still overlap after exclusion")
+    residual = next(_overlap_pairs(output), None)
+    if residual is not None:
+        first, second, overlap = residual
+        raise BlockPolygonizationError(
+            "candidate blocks still overlap after exclusion: "
+            f"parts {first} and {second}, area {overlap.area:.12g} m²"
+        )
     return output, len(masks), removed_area
 
 
