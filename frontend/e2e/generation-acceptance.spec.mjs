@@ -97,15 +97,11 @@ test('real uploads → ingest worker → ' + scenario + ' → all stages → GIS
     await expect(page.getByText('API: online')).toBeVisible()
     await page.getByRole('button', { name: 'Генерация' }).click()
     const planning = page.locator('.planning-config')
+    await planning.getByText('Дополнительные параметры алгоритмов', { exact: true }).click()
     await planning.getByLabel('Размер ячейки, м').fill('40')
     await planning.getByLabel('Целевое население, чел.').fill('300')
-    const preview = page.waitForResponse(response =>
-      response.url().endsWith('/generation/planning-config') && response.request().method() === 'POST')
-    await planning.getByRole('button', { name: 'Сформировать конфигурацию' }).click()
-    config = await (await preview).json()
-    expect(config.schema_version).toBe('canonical-stage-configs-v5')
-    expect(config.stages.roads.config.anchor_policy.spatially_balanced).toBe(true)
-    await expect(page.locator('.run-form textarea')).toHaveValue(JSON.stringify(config, null, 2))
+    // No preview click: the actual submit must build the profile automatically.
+    await expect(page.locator('.run-form textarea')).not.toBeVisible()
   }
 
   if (scenario === 'DENSE_PROFILE') {
@@ -137,15 +133,26 @@ test('real uploads → ingest worker → ' + scenario + ' → all stages → GIS
   if (scenario === 'PLANNING_PROFILE') {
     const form = page.locator('.run-form')
     await form.getByLabel('Режим').selectOption(mode)
+    await form.getByText('Технические настройки и JSON', { exact: true }).click()
     await form.getByLabel('Seed', { exact: true }).fill(String(payload.seed))
     await expect(form.locator('input[pattern="[0-9a-f]{40}"]')).toHaveValue(revision)
     await form.getByRole('checkbox', { name: /dem.*ready/ }).check()
     await form.getByRole('checkbox', { name: /landuse.*ready/ }).check()
+    await form.getByText('Технические настройки и JSON', { exact: true }).click()
+    const profile = page.waitForResponse(response =>
+      response.url().endsWith('/generation/planning-config') && response.request().method() === 'POST')
     const created = page.waitForResponse(response =>
       response.url().endsWith('/projects/' + project.id + '/runs') && response.request().method() === 'POST')
     await form.getByRole('button', { name: 'Создать запуск' }).click()
     const response = await created
     expect(response.status(), await response.text()).toBe(201)
+    const built = await profile
+    expect(built.status()).toBe(200)
+    config = await built.json()
+    expect(config.schema_version).toBe('canonical-stage-configs-v5')
+    expect(config.stages.roads.config.anchor_policy.spatially_balanced).toBe(true)
+    expect(built.request().postDataJSON().target_population).toBe(300)
+    expect(built.request().postDataJSON().cell_size_m).toBe(40)
     const sent = response.request().postDataJSON()
     expect(sent.config_json).toEqual(config)
     expect(sent.dataset_version_ids.sort()).toEqual([...ids].sort())

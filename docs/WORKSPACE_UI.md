@@ -26,13 +26,15 @@ a second layer registry, Stage model, metrics vocabulary or job lifecycle.
    remounted and stale source features are cleared.
 4. In **Генерация**, choose 1–32 ready dataset versions from the project catalog
    (20 per page). Selections persist across pages and are independent of the
-   map's inspected version; a project change clears them. Choose mode and seed,
-   import a complete v5 JSON file (up to 1 MiB) or paste/edit its content, and
-   specify the executable commit SHA. The initial neighbourhood profile can
-   instead build the same v5 JSON from bounded numeric fields and a suitability
-   source. Explicitly click «Сформировать конфигурацию» to replace the JSON;
-   preview does not queue work. It is a pilot profile, not a planning standard
-   or a validated city-wide default. Create/cancel/retry and progress go through the
+   map's inspected version; a project change clears them. Choose the mode and
+   planning parameters. «Создать запуск» builds the same canonical v5 JSON
+   from current fields automatically and submits it only after successful
+   server validation. Technical settings (seed, revision, JSON) and additional
+   algorithm parameters are collapsed by default. Importing or editing JSON
+   explicitly overrides the planning fields; «Использовать параметры района»
+   restores the profile. Preview is optional and never queues work.
+   The profile is not a planning standard or a validated city-wide default.
+   Create/cancel/retry and progress go through the
    existing DB/outbox-authoritative S12 run endpoints; successful runs can
    be explicitly pinned to the map without first comparing them.
 5. In **Анализ**, use the persisted metrics dashboard and 2–10 run comparison.

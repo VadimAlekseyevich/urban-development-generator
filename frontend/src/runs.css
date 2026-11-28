@@ -39,3 +39,8 @@
   width: 100%; padding: 8px 9px; border: 1px solid #cbd5e1; border-radius: 8px;
   background: #fff; color: #0f172a; font: inherit;
 }
+
+.run-advanced { border: 1px solid #e2e8f0; border-radius: 8px; padding: 9px; min-width: 0; }
+.run-advanced > summary { cursor: pointer; font-weight: 700; font-size: 12px; color: #334155; }
+.run-advanced[open] > summary { margin-bottom: 9px; }
+.run-advanced > label, .run-advanced > button { margin-top: 8px; }

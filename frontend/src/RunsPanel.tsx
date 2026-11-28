@@ -9,7 +9,7 @@ import {
   type RunState,
 } from './runApi'
 import { useRunPolling } from './runPolling'
-import { PlanningConfigPanel } from './PlanningConfigPanel'
+import { buildPlanningConfig, initialPlanningValues, PlanningConfigPanel } from './PlanningConfigPanel'
 import { fetchDatasetVersions, type DatasetVersionInfo, type DatasetVersionPage } from './uploadApi'
 import './runs.css'
 
@@ -53,6 +53,9 @@ export function RunsPanel({
   const [seed, setSeed] = useState('42')
   const configVersion = 'canonical-stage-configs-v5'
   const [configText, setConfigText] = useState('')
+  const [customConfig, setCustomConfig] = useState(false)
+  const [planningValues, setPlanningValues] = useState(initialPlanningValues)
+  const [source, setSource] = useState('slope')
   const [configLoading, setConfigLoading] = useState(false)
   const [configFileError, setConfigFileError] = useState<string | null>(null)
   const [commitSha, setCommitSha] = useState(import.meta.env.VITE_GENERATION_COMMIT_SHA ?? '')
@@ -153,8 +156,24 @@ export function RunsPanel({
         throw new Error('Требуется полная конфигурация canonical-stage-configs-v5.')
       }
       setConfigText(content)
+      setCustomConfig(true)
     } catch (caught: unknown) {
       setConfigFileError(caught instanceof Error ? caught.message : String(caught))
+    } finally {
+      setConfigLoading(false)
+    }
+  }
+
+  async function previewConfig(): Promise<void> {
+    setActionError(null)
+    setConfigLoading(true)
+    try {
+      const config = await buildPlanningConfig(apiBase, planningValues, source)
+      setConfigText(JSON.stringify(config, null, 2))
+      setCustomConfig(false)
+      setConfigFileError(null)
+    } catch (caught: unknown) {
+      setActionError(caught instanceof Error ? caught.message : String(caught))
     } finally {
       setConfigLoading(false)
     }
@@ -173,19 +192,27 @@ export function RunsPanel({
       setActionError('Seed должен быть целым неотрицательным числом.')
       return
     }
-    let config: unknown
-    try {
-      config = JSON.parse(configText) as unknown
-    } catch {
-      setActionError('Конфигурация должна быть корректным JSON-объектом.')
-      return
-    }
-    if (config === null || Array.isArray(config) || typeof config !== 'object') {
-      setActionError('Конфигурация должна быть JSON-объектом.')
+    if (!/^[0-9a-f]{40}$/.test(commitSha.trim())) {
+      setActionError('Не удалось определить ревизию сборки. Проверьте технические настройки.')
       return
     }
     setBusy(true)
     try {
+      let config: unknown
+      if (customConfig) {
+        try {
+          config = JSON.parse(configText)
+        } catch {
+          throw new Error('Конфигурация должна быть корректным JSON-объектом.')
+        }
+        if (!config || Array.isArray(config) || typeof config !== 'object') {
+          throw new Error('Конфигурация должна быть JSON-объектом.')
+        }
+      } else {
+        // Always build from current fields; an old preview is never submitted silently.
+        config = await buildPlanningConfig(apiBase, planningValues, source)
+        setConfigText(JSON.stringify(config, null, 2))
+      }
       const run = await createRun(apiBase, projectId, {
         mode,
         seed: Number(seed),
@@ -195,7 +222,7 @@ export function RunsPanel({
         commit_sha: commitSha.trim(),
       })
       setSelectedRunId(run.id)
-      setActionMessage(`Запуск ${shortId(run.id)} зарегистрирован в БД и outbox.`)
+      setActionMessage(`Запуск ${shortId(run.id)} поставлен в очередь.`)
       refresh()
     } catch (caught: unknown) {
       setActionError(caught instanceof Error ? caught.message : String(caught))
@@ -232,13 +259,9 @@ export function RunsPanel({
   return (
     <section className="panel run-panel" aria-label="Управление генерацией">
       <div className="section-heading">
-        <p className="section-kicker">S12 · Generation</p>
-        <h2>Запуски и прогресс</h2>
+        <h2>Генерация района</h2>
       </div>
-      <PlanningConfigPanel apiBase={apiBase} projectId={projectId}
-        disabled={busy || configLoading} onLoading={setConfigLoading}
-        onApply={(value) => { setConfigText(value); setConfigFileError(null); setActionError(null) }} />
-      <form className="run-form" onSubmit={(event) => { void submitCreate(event) }}>
+      <form className="run-form" noValidate onSubmit={(event) => { void submitCreate(event) }}>
         <label>
           Режим
           <select value={mode} onChange={(event) => setMode(event.target.value as RunState['mode'])}>
@@ -246,6 +269,12 @@ export function RunsPanel({
             <option value="FROM_SCRATCH">С нуля</option>
           </select>
         </label>
+        <PlanningConfigPanel values={planningValues} source={source}
+          disabled={!projectId || busy || configLoading || customConfig}
+          onChange={setPlanningValues} onSourceChange={setSource} />
+        {customConfig && <p className="warning-text">Используется импортированный или отредактированный JSON вместо полей района.</p>}
+        <details className="run-advanced">
+          <summary>Технические настройки и JSON</summary>
         <label>
           Seed
           <input type="number" min="0" max="9223372036854775807" step="1" value={seed}
@@ -261,7 +290,6 @@ export function RunsPanel({
             onChange={(event) => setCommitSha(event.target.value)} readOnly={revision !== null}
             placeholder="Commit worker-сборки" required />
           {revisionReady && !revision && <span className="helper-text">Локальная сборка: ревизия не подтверждена сервером.</span>}
-          {revisionError && <span role="alert" className="form-error">{revisionError}</span>}
         </label>
         <label>
           Импорт конфигурации (.json)
@@ -276,8 +304,17 @@ export function RunsPanel({
         <label>
           Полная конфигурация (JSON)
           <textarea rows={4} value={configText} placeholder="Вставьте полную конфигурацию v5"
-            onChange={(event) => setConfigText(event.target.value)} disabled={configLoading || busy} spellCheck={false} required />
+            onChange={(event) => { setConfigText(event.target.value); setCustomConfig(true) }}
+            disabled={configLoading || busy} spellCheck={false} />
         </label>
+          <button type="button" className="button" disabled={!projectId || busy || configLoading}
+            onClick={() => { void previewConfig() }}>Сформировать конфигурацию</button>
+          {customConfig && <button type="button" className="button" disabled={busy || configLoading}
+            onClick={() => { setCustomConfig(false); setConfigText(''); setConfigFileError(null) }}>
+            Использовать параметры района
+          </button>}
+        </details>
+        {revisionError && <p role="alert" className="form-error">{revisionError}</p>}
         <fieldset className="run-inputs" disabled={!projectId || busy}>
           <legend>Исходные данные генерации ({chosenInputs.length}/32)</legend>
           <p className="helper-text">
@@ -315,9 +352,9 @@ export function RunsPanel({
             </li>)}
           </ul>}
         </fieldset>
-        <p className="helper-text">Указывайте реальный исполняемый commit и поддерживаемую worker конфигурацию.</p>
+        <p className="helper-text">Конфигурация строится автоматически при запуске. {customConfig ? 'Выбран ручной JSON.' : 'Технические настройки можно оставить без изменений.'}</p>
         <button className="button button-primary" disabled={!projectId || chosenInputs.length === 0 || busy || configLoading || !revisionReady}
-          type="submit">Создать запуск</button>
+          type="submit">{busy ? 'Подготовка запуска…' : 'Создать запуск'}</button>
       </form>
 
       <div className="run-list-header">
@@ -400,10 +437,6 @@ export function RunsPanel({
       )}
       {actionError && <p className="form-error" role="alert">{actionError}</p>}
       {actionMessage && <p className="load-state load-state-ready" role="status">{actionMessage}</p>}
-      <p className="helper-text">
-        Опрос раз в 3 секунды только пока есть активные запуски; запросы не перекрываются,
-        ошибки повторяются не более трёх раз, при смене проекта запрос отменяется.
-      </p>
     </section>
   )
 }
