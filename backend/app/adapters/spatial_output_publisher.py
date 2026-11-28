@@ -15,7 +15,9 @@ from backend.app.db.generated_demography_writer import SqlAlchemyGeneratedDemogr
 from backend.app.db.generated_infrastructure_writer import SqlAlchemyGeneratedInfrastructureWriter
 from backend.app.db.generated_road_writer import SqlAlchemyGeneratedRoadWriter
 from backend.app.db.generated_zone_writer import SqlAlchemyGeneratedZoneWriter
-from backend.app.db.infrastructure_ui_read_model_writer import SqlAlchemyInfrastructureUiReadModelWriter
+from backend.app.db.infrastructure_ui_read_model_writer import (
+    SqlAlchemyInfrastructureUiReadModelWriter,
+)
 from backend.app.db.run_metrics_writer import SqlAlchemyRunMetricsWriter
 from backend.app.db.run_validation_writer import SqlAlchemyRunValidationWriter
 from backend.app.db.session import SessionLocal
