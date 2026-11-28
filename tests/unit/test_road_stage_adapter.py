@@ -238,6 +238,9 @@ def test_from_scratch_road_stage_builds_generated_graph_without_fixed_state() ->
     assert all(not edge.is_fixed for edge in result.output.graph.edges)
     assert result.output.fixed_attachment is None
     assert result.output.metrics.generated_length_m > 0.0
+    assert {'roads.geometry_proximity', 'roads.junction_quality'} <= {
+        diagnostic.code for diagnostic in result.diagnostics
+    }
 
     repeated = RoadStage().execute(
         snapshot=snapshot,

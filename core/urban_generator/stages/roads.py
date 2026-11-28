@@ -65,6 +65,7 @@ from core.urban_generator.roads.geometry_refinement import (
     refine_road_geometry,
     straighten_generated_routes,
 )
+from core.urban_generator.roads.road_quality import measure_road_geometry
 from core.urban_generator.roads.semantic_noding import NodedRoad, _split_at_projected_points
 from core.urban_generator.roads.street_reuse import (
     LOCAL_ACCESS_CLASSES,
@@ -625,6 +626,39 @@ class RoadStage:
                 ),
                 level=StageDiagnosticLevel.INFO,
             ),)
+        quality = measure_road_geometry(graph, road_semantics)
+        proximity = "unavailable (work limit reached)"
+        if (
+            quality.near_parallel_source_m is not None
+            and quality.near_parallel_generated_m is not None
+            and quality.near_parallel_any_m is not None
+            and quality.exact_overlap_m is not None
+        ):
+            proximity = (
+                f"source {quality.near_parallel_source_m:.2f} m, "
+                f"generated {quality.near_parallel_generated_m:.2f} m, "
+                f"combined {quality.near_parallel_any_m:.2f} m; "
+                f"exact overlap {quality.exact_overlap_m:.2f} m"
+            )
+        quality_diagnostics = (
+            StageDiagnostic(
+                code="roads.geometry_proximity",
+                message=(
+                    "Ground road geometry (10 m / 15 deg): "
+                    f"generated {quality.generated_ground_length_m:.2f} m; {proximity}"
+                ),
+                level=StageDiagnosticLevel.INFO,
+            ),
+            StageDiagnostic(
+                code="roads.junction_quality",
+                message=(
+                    f"Ground junctions with generated arms: {quality.generated_junction_count}; "
+                    f"acute angles below 30 deg: {quality.acute_generated_junction_count}; "
+                    f"degree above 4: {quality.high_degree_generated_junction_count}"
+                ),
+                level=StageDiagnosticLevel.INFO,
+            ),
+        )
         if eligible_nodes:
             message += (
                 f"; component links: {accepted_links}/{proposed_links} accepted; "
@@ -660,6 +694,7 @@ class RoadStage:
                 *extension_diagnostics,
                 *gap_diagnostics,
                 *utility_diagnostics,
+                *quality_diagnostics,
             ),
         )
 
