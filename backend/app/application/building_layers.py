@@ -8,7 +8,7 @@ from typing import Literal, Protocol
 from backend.app.application.source_layers import (
     GEOJSON_CRS,
     SourceLayerBbox,
-    SourceLayerQueryError,
+    parse_viewport,
 )
 
 DEFAULT_BUILDING_LAYER_LIMIT = 1500
@@ -134,16 +134,10 @@ class BuildingLayerQueryService:
         bbox_text: str,
         limit: int = DEFAULT_BUILDING_LAYER_LIMIT,
     ) -> BuildingQueryResult:
-        if isinstance(limit, bool) or not isinstance(limit, int):
-            raise BuildingLayerQueryError("limit must be an integer")
-        if limit < 1 or limit > MAX_BUILDING_LAYER_LIMIT:
-            raise BuildingLayerQueryError(
-                f"limit must be between 1 and {MAX_BUILDING_LAYER_LIMIT}"
-            )
-        try:
-            bbox = SourceLayerBbox.parse(bbox_text)
-        except SourceLayerQueryError as exc:
-            raise BuildingLayerQueryError(str(exc)) from exc
+        bbox = parse_viewport(
+            bbox_text, limit, maximum=MAX_BUILDING_LAYER_LIMIT,
+            error_type=BuildingLayerQueryError,
+        )
 
         context = self._repository.get_run_context(
             project_id=project_id,

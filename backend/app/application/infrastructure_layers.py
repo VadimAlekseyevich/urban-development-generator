@@ -8,7 +8,7 @@ from typing import Literal, Protocol
 from backend.app.application.source_layers import (
     GEOJSON_CRS,
     SourceLayerBbox,
-    SourceLayerQueryError,
+    parse_viewport,
 )
 
 DEFAULT_INFRASTRUCTURE_LAYER_LIMIT = 1500
@@ -250,7 +250,10 @@ class InfrastructureLayerQueryService:
         limit: int = DEFAULT_INFRASTRUCTURE_LAYER_LIMIT,
         origin: InfrastructureOrigin | None = None,
     ) -> InfrastructureQueryResult:
-        bbox = self._bbox_and_limit(bbox_text=bbox_text, limit=limit)
+        bbox = parse_viewport(
+            bbox_text, limit, maximum=MAX_INFRASTRUCTURE_LAYER_LIMIT,
+            error_type=InfrastructureLayerQueryError,
+        )
         if origin not in (None, "existing", "generated"):
             raise InfrastructureLayerQueryError(
                 "origin must be existing or generated"
@@ -284,7 +287,10 @@ class InfrastructureLayerQueryService:
         bbox_text: str,
         limit: int = DEFAULT_INFRASTRUCTURE_LAYER_LIMIT,
     ) -> InfrastructureDemandQueryResult:
-        bbox = self._bbox_and_limit(bbox_text=bbox_text, limit=limit)
+        bbox = parse_viewport(
+            bbox_text, limit, maximum=MAX_INFRASTRUCTURE_LAYER_LIMIT,
+            error_type=InfrastructureLayerQueryError,
+        )
         context = self._require_run(project_id=project_id, run_id=run_id)
         if not self._repository.read_model_exists(run_id=run_id):
             raise InfrastructureReadModelNotReadyError(project_id, run_id)
@@ -321,19 +327,3 @@ class InfrastructureLayerQueryService:
             raise InfrastructureLayerRunNotFoundError(project_id, run_id)
         return context
 
-    @staticmethod
-    def _bbox_and_limit(
-        *,
-        bbox_text: str,
-        limit: int,
-    ) -> SourceLayerBbox:
-        if isinstance(limit, bool) or not isinstance(limit, int):
-            raise InfrastructureLayerQueryError("limit must be an integer")
-        if limit < 1 or limit > MAX_INFRASTRUCTURE_LAYER_LIMIT:
-            raise InfrastructureLayerQueryError(
-                f"limit must be between 1 and {MAX_INFRASTRUCTURE_LAYER_LIMIT}"
-            )
-        try:
-            return SourceLayerBbox.parse(bbox_text)
-        except SourceLayerQueryError as exc:
-            raise InfrastructureLayerQueryError(str(exc)) from exc

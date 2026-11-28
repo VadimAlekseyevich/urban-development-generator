@@ -8,7 +8,7 @@ from typing import Literal, Protocol
 from backend.app.application.source_layers import (
     GEOJSON_CRS,
     SourceLayerBbox,
-    SourceLayerQueryError,
+    parse_viewport,
 )
 
 DEFAULT_ZONING_LAYER_LIMIT = 1000
@@ -114,16 +114,10 @@ class ZoningLayerQueryService:
         bbox_text: str,
         limit: int = DEFAULT_ZONING_LAYER_LIMIT,
     ) -> GeneratedZoneQueryResult:
-        if isinstance(limit, bool) or not isinstance(limit, int):
-            raise ZoningLayerQueryError("limit must be an integer")
-        if limit < 1 or limit > MAX_ZONING_LAYER_LIMIT:
-            raise ZoningLayerQueryError(
-                f"limit must be between 1 and {MAX_ZONING_LAYER_LIMIT}"
-            )
-        try:
-            bbox = SourceLayerBbox.parse(bbox_text)
-        except SourceLayerQueryError as exc:
-            raise ZoningLayerQueryError(str(exc)) from exc
+        bbox = parse_viewport(
+            bbox_text, limit, maximum=MAX_ZONING_LAYER_LIMIT,
+            error_type=ZoningLayerQueryError,
+        )
 
         context = self._repository.get_run_context(
             project_id=project_id,

@@ -9,7 +9,7 @@ from typing import Literal, Protocol
 from backend.app.application.source_layers import (
     GEOJSON_CRS,
     SourceLayerBbox,
-    SourceLayerQueryError,
+    parse_viewport,
 )
 
 DEFAULT_ROAD_LAYER_LIMIT = 1000
@@ -214,16 +214,10 @@ class RoadLayerQueryService:
         bbox_text: str,
         limit: int = DEFAULT_ROAD_LAYER_LIMIT,
     ) -> GeneratedRoadQueryResult:
-        if isinstance(limit, bool) or not isinstance(limit, int):
-            raise RoadLayerQueryError("limit must be an integer")
-        if limit < 1 or limit > MAX_ROAD_LAYER_LIMIT:
-            raise RoadLayerQueryError(
-                f"limit must be between 1 and {MAX_ROAD_LAYER_LIMIT}"
-            )
-        try:
-            bbox = SourceLayerBbox.parse(bbox_text)
-        except SourceLayerQueryError as exc:
-            raise RoadLayerQueryError(str(exc)) from exc
+        bbox = parse_viewport(
+            bbox_text, limit, maximum=MAX_ROAD_LAYER_LIMIT,
+            error_type=RoadLayerQueryError,
+        )
 
         context = self._require_run(project_id=project_id, run_id=run_id)
         features = self._repository.list_generated_roads(

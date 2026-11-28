@@ -8,7 +8,7 @@ from typing import Literal, Protocol
 from backend.app.application.source_layers import (
     GEOJSON_CRS,
     SourceLayerBbox,
-    SourceLayerQueryError,
+    parse_viewport,
 )
 
 DEFAULT_BLOCK_PARCEL_LAYER_LIMIT = 1000
@@ -175,16 +175,10 @@ class BlockParcelLayerQueryService:
         limit: int,
         kind: Literal["blocks", "parcels"],
     ) -> BlockParcelQueryResult:
-        if isinstance(limit, bool) or not isinstance(limit, int):
-            raise BlockParcelLayerQueryError("limit must be an integer")
-        if limit < 1 or limit > MAX_BLOCK_PARCEL_LAYER_LIMIT:
-            raise BlockParcelLayerQueryError(
-                f"limit must be between 1 and {MAX_BLOCK_PARCEL_LAYER_LIMIT}"
-            )
-        try:
-            bbox = SourceLayerBbox.parse(bbox_text)
-        except SourceLayerQueryError as exc:
-            raise BlockParcelLayerQueryError(str(exc)) from exc
+        bbox = parse_viewport(
+            bbox_text, limit, maximum=MAX_BLOCK_PARCEL_LAYER_LIMIT,
+            error_type=BlockParcelLayerQueryError,
+        )
 
         context = self._repository.get_run_context(
             project_id=project_id,

@@ -8,7 +8,7 @@ from typing import Literal, Protocol
 from backend.app.application.source_layers import (
     GEOJSON_CRS,
     SourceLayerBbox,
-    SourceLayerQueryError,
+    parse_viewport,
 )
 
 DEFAULT_DEMOGRAPHY_LAYER_LIMIT = 1500
@@ -172,16 +172,10 @@ class DemographyLayerQueryService:
         bbox_text: str,
         limit: int = DEFAULT_DEMOGRAPHY_LAYER_LIMIT,
     ) -> DemographyQueryResult:
-        if isinstance(limit, bool) or not isinstance(limit, int):
-            raise DemographyLayerQueryError("limit must be an integer")
-        if limit < 1 or limit > MAX_DEMOGRAPHY_LAYER_LIMIT:
-            raise DemographyLayerQueryError(
-                f"limit must be between 1 and {MAX_DEMOGRAPHY_LAYER_LIMIT}"
-            )
-        try:
-            bbox = SourceLayerBbox.parse(bbox_text)
-        except SourceLayerQueryError as exc:
-            raise DemographyLayerQueryError(str(exc)) from exc
+        bbox = parse_viewport(
+            bbox_text, limit, maximum=MAX_DEMOGRAPHY_LAYER_LIMIT,
+            error_type=DemographyLayerQueryError,
+        )
 
         context = self._repository.get_run_context(
             project_id=project_id,

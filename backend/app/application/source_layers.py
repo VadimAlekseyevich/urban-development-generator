@@ -86,6 +86,26 @@ class SourceLayerBbox:
         return (self.west, self.south, self.east, self.north)
 
 
+def parse_viewport(
+    bbox_text: str,
+    limit: int,
+    *,
+    maximum: int,
+    error_type: type[ValueError] = SourceLayerQueryError,
+) -> SourceLayerBbox:
+    """Validate the shared GeoJSON viewport contract before reading the database."""
+    if isinstance(limit, bool) or not isinstance(limit, int):
+        raise error_type("limit must be an integer")
+    if not 1 <= limit <= maximum:
+        raise error_type(f"limit must be between 1 and {maximum}")
+    try:
+        return SourceLayerBbox.parse(bbox_text)
+    except SourceLayerQueryError as exc:
+        if error_type is SourceLayerQueryError:
+            raise
+        raise error_type(str(exc)) from exc
+
+
 @dataclass(frozen=True, slots=True)
 class SourceLayerContext:
     project_id: uuid.UUID
@@ -181,14 +201,7 @@ class SourceLayerQueryService:
         bbox_text: str,
         limit: int = DEFAULT_SOURCE_LAYER_LIMIT,
     ) -> SourceLayerQueryResult:
-        if isinstance(limit, bool) or not isinstance(limit, int):
-            raise SourceLayerQueryError("limit must be an integer")
-        if limit < 1 or limit > MAX_SOURCE_LAYER_LIMIT:
-            raise SourceLayerQueryError(
-                f"limit must be between 1 and {MAX_SOURCE_LAYER_LIMIT}"
-            )
-
-        bbox = SourceLayerBbox.parse(bbox_text)
+        bbox = parse_viewport(bbox_text, limit, maximum=MAX_SOURCE_LAYER_LIMIT)
         context = self._repository.get_context(
             project_id=project_id,
             dataset_version_id=dataset_version_id,
