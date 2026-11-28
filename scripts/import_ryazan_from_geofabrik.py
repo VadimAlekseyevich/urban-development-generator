@@ -11,7 +11,7 @@ import pyogrio
 from geoalchemy2.shape import from_shape
 from pyproj import Transformer
 from shapely import make_valid
-from shapely.geometry import LineString, MultiLineString, MultiPolygon, Polygon, box
+from shapely.geometry import LineString, MultiLineString, MultiPolygon, Point, Polygon, box
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import transform as shapely_transform
 
@@ -185,12 +185,15 @@ def _osm_id(row: dict[str, object], *, fallback: int) -> int:
     return fallback
 
 
-def _read_osm_layer(source: Path, *, layer: str) -> list[dict[str, object]]:
+def _read_osm_layer(
+    source: Path, *, layer: str,
+    bbox: tuple[float, float, float, float] = RYAZAN_BBOX,
+) -> list[dict[str, object]]:
     print(f"Reading OSM layer {layer!r} inside Ryazan bbox...")
     frame = pyogrio.read_dataframe(
         source,
         layer=layer,
-        bbox=RYAZAN_BBOX,
+        bbox=bbox,
         use_arrow=False,
         TAGS_FORMAT="JSON",
     )
@@ -229,6 +232,15 @@ def _feature_batch(
                 continue
             geometry = _polygonal(geometry)
             element_type = OsmElementType.RELATION
+        elif category is OsmFeatureCategory.POI:
+            if not isinstance(geometry, Point) or not any(
+                tags.get(key) for key in (
+                    "amenity", "healthcare", "shop", "tourism", "leisure",
+                    "office", "craft", "public_transport", "emergency",
+                )
+            ):
+                continue
+            element_type = OsmElementType.NODE
         elif category is OsmFeatureCategory.LANDUSE:
             if not tags.get("landuse"):
                 continue
