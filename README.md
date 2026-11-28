@@ -70,6 +70,10 @@ curl http://localhost:8000/api/v1/health/ready
 сохраните секреты в локальном `.env.production`, не публикуйте их в Git.
 Подробности: [docs/PRODUCTION_COMPOSE.md](docs/PRODUCTION_COMPOSE.md).
 
+## Реальный демонстрационный пример
+
+[Подготовка комплекта и пакетный импорт Рязани](docs/REAL_DATA_DEMO.md). После запуска приложения используйте `import_ryazan.bat` для готовой папки данных.
+
 ## Разработка
 
 Python-зависимости фиксируются в `uv.lock`; установка должна быть воспроизводимой. Для PyCharm на Windows установите [uv](https://docs.astral.sh/uv/getting-started/installation/), затем из корня проекта в PowerShell выполните:
