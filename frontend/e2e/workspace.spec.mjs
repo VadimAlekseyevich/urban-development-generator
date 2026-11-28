@@ -129,6 +129,16 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
   await runForm.getByRole('button', { name: 'Сформировать конфигурацию' }).click()
   const gapsConfig = await (await gapsPreview).json()
   expect(gapsConfig.stages.roads.config.fixed_attachment_policy.prefer_aligned_component_gaps).toBe(true)
+  await planning.getByText('Дополнительные параметры алгоритмов', { exact: true }).click()
+  const utility = planning.getByRole('checkbox', { name: /Учитывать существующую сеть/ })
+  await expect(utility).not.toBeChecked()
+  await utility.check()
+  const utilityPreview = page.waitForResponse(response =>
+    response.url().endsWith('/generation/planning-config') && response.request().method() === 'POST')
+  await runForm.getByRole('button', { name: 'Сформировать конфигурацию' }).click()
+  const utilityConfig = await (await utilityPreview).json()
+  expect(utilityConfig.stages.roads.config.growth_policy.use_existing_network_utility).toBe(true)
+  await utility.uncheck()
   await roadGeometry.selectOption('grid')
   const previewResponse = page.waitForResponse((response) =>
     response.url().endsWith('/generation/planning-config') && response.request().method() === 'POST',

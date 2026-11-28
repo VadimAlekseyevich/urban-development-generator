@@ -4,8 +4,9 @@ import math
 
 import numpy as np
 import pytest
+from shapely.geometry import LineString
 
-from core.urban_generator.domain import NetworkPoint
+from core.urban_generator.domain import NetworkPoint, WorldStateContract
 from core.urban_generator.roads import (
     CandidateRoadAnchor,
     LeastCostConnector,
@@ -19,6 +20,9 @@ from core.urban_generator.roads import (
     RuleBasedRoadGrowthPolicy,
     RuleBasedRoadGrowthStrategy,
 )
+from core.urban_generator.roads.road_graph import RoadGraph, RoadGraphBuilder, RoadGraphInput
+from core.urban_generator.roads.rule_based_growth import _physical_anchor_distances
+from core.urban_generator.roads.semantic_noding import NodedRoad
 from core.urban_generator.suitability import (
     HardExclusionMask,
     SuitabilityGridSpec,
@@ -490,3 +494,68 @@ def test_balanced_policy_rejects_invalid_limits() -> None:
         RuleBasedRoadGrowthPolicy(max_anchor_degree=0)
     with pytest.raises(RuleBasedRoadGrowthError):
         RuleBasedRoadGrowthPolicy(minimum_detour_ratio=0.9)
+
+
+def _utility_graph(*lines: LineString) -> RoadGraph:
+    return RoadGraphBuilder(working_srid=32637).build(tuple(
+        RoadGraphInput(NodedRoad(f"street:{index}", (line,)), WorldStateContract.fixed_source())
+        for index, line in enumerate(lines)
+    ))
+
+
+def test_growth_uses_exact_existing_network_to_avoid_optional_diagonal() -> None:
+    suitability, hard_mask, anchors, baseline = make_mixed_square()
+    # Existing direct street from a to d; MST reaches d via two sides.
+    graph = _utility_graph(LineString(((5, 15), (15, 5))))
+    connector = CountingPairConnector()
+    policy = RuleBasedRoadGrowthPolicy(
+        minimum_detour_ratio=1.2, use_existing_network_utility=True,
+    )
+    result = RuleBasedRoadGrower(policy=policy, pair_connector=connector).grow(
+        anchors=anchors, baseline=baseline, suitability=suitability, hard_mask=hard_mask,
+        existing_network=graph,
+    )
+    assert ("a", "d") not in connector.calls
+    assert result.diagnostics.existing_network_skipped_count == 1
+    assert ("a", "d") not in attempt_ids(result)
+    assert result == RuleBasedRoadGrower(policy=policy).grow(
+        anchors=tuple(reversed(anchors)), baseline=baseline, suitability=suitability,
+        hard_mask=hard_mask, existing_network=graph,
+    )
+    control = RuleBasedRoadGrower(
+        policy=RuleBasedRoadGrowthPolicy(minimum_detour_ratio=1.2),
+    ).grow(
+        anchors=anchors, baseline=baseline, suitability=suitability, hard_mask=hard_mask,
+        existing_network=graph,
+    )
+    assert ("a", "d") in attempt_ids(control)
+    assert control.diagnostics.existing_network_skipped_count == 0
+
+
+def test_physical_network_does_not_infer_junctions_from_nearby_endpoints() -> None:
+    _, _, anchors, _ = make_mixed_square()
+    disconnected = _utility_graph(
+        LineString(((5, 15), (10, 10))),
+        LineString(((10.01, 10), (15, 5))),
+    )
+    assert ("a", "d") not in _physical_anchor_distances(disconnected, anchors)
+    connected = _utility_graph(
+        LineString(((5, 15), (10, 10))),
+        LineString(((10, 10), (15, 5))),
+    )
+    assert _physical_anchor_distances(connected, anchors)[("a", "d")] == pytest.approx(
+        math.sqrt(200),
+    )
+
+
+def test_growth_keeps_useful_link_if_existing_route_is_too_long() -> None:
+    suitability, hard_mask, anchors, baseline = make_mixed_square()
+    graph = _utility_graph(LineString(((5, 15), (0, 0), (15, 5))))
+    result = RuleBasedRoadGrower(policy=RuleBasedRoadGrowthPolicy(
+        minimum_detour_ratio=1.2, use_existing_network_utility=True,
+    )).grow(
+        anchors=anchors, baseline=baseline, suitability=suitability, hard_mask=hard_mask,
+        existing_network=graph,
+    )
+    assert ("a", "d") in attempt_ids(result)
+    assert result.diagnostics.existing_network_skipped_count == 0

@@ -256,12 +256,22 @@ class RoadStage:
             hard_mask=routing_mask,
             pair_policy=config.least_cost_policy,
         )
+        utility_graph = None
+        if (
+            context.mode is RunMode.EXPANSION and fixed_graph is not None
+            and config.growth_policy.use_existing_network_utility and eligible_ids
+        ):
+            utility_graph = self._existing_utility_graph(
+                fixed_graph=fixed_graph, eligible_ids=eligible_ids, baseline=baseline,
+                context=context, config=config, forbidden=value.forbidden_geometries,
+            )
         growth = RuleBasedRoadGrower(policy=config.growth_policy).grow(
             anchors=routing_anchors,
             baseline=baseline,
             suitability=routing_suitability,
             hard_mask=routing_mask,
             pair_policy=config.least_cost_policy,
+            existing_network=utility_graph,
         )
 
         generated_roads, generated_origins, generated_growth_intents = (
@@ -603,6 +613,17 @@ class RoadStage:
                 ),
                 level=StageDiagnosticLevel.INFO,
             ),)
+        utility_diagnostics: tuple[StageDiagnostic, ...] = ()
+        if config.growth_policy.use_existing_network_utility:
+            utility_diagnostics = (StageDiagnostic(
+                code="roads.existing_network_utility",
+                message=(
+                    f"Existing network: {growth.diagnostics.existing_network_skipped_count} "
+                    "optional links skipped before routing; "
+                    f"utility graph available: {utility_graph is not None}"
+                ),
+                level=StageDiagnosticLevel.INFO,
+            ),)
         if eligible_nodes:
             message += (
                 f"; component links: {accepted_links}/{proposed_links} accepted; "
@@ -637,6 +658,7 @@ class RoadStage:
                 *access_diagnostics,
                 *extension_diagnostics,
                 *gap_diagnostics,
+                *utility_diagnostics,
             ),
         )
 
@@ -679,6 +701,48 @@ class RoadStage:
                 raise ValueError(
                     "EXPANSION with fixed roads requires fixed_attachment_policy"
                 )
+
+    @staticmethod
+    def _existing_utility_graph(
+        *,
+        fixed_graph: RoadGraph,
+        eligible_ids: frozenset[str],
+        baseline: AnchorConnectivityResult,
+        context: RunContext,
+        config: RoadStageConfig,
+        forbidden: tuple[BaseGeometry, ...],
+    ) -> RoadGraph | None:
+        # Use the same semantic noder, but do not snap nearby endpoints to
+        # invent a connection for an optional-road rejection. Exclude other
+        # grades and unsuitable source classes from this auxiliary graph.
+        if len(fixed_graph.edges) > 5_000 or len(baseline.anchor_ids) > 64:
+            return None
+        obstacles = STRtree(forbidden)
+        roads = tuple(
+            SemanticRoad(road_id=f"utility:source:{edge.edge_id}", geometry=edge.geometry)
+            for edge in fixed_graph.edges
+            if edge.is_fixed and edge.road_id in eligible_ids
+            and not len(obstacles.query(edge.geometry, predicate="intersects"))
+        )
+        if not roads:
+            return None
+        baseline_roads = tuple(
+            SemanticRoad(road_id=f"utility:baseline:{edge.edge_index}", geometry=geometry)
+            for edge in baseline.edges
+            if (geometry := edge.connection.geometry) is not None
+            and not len(obstacles.query(geometry, predicate="intersects"))
+        )
+        return RoadStage._build_graph(
+            roads=roads + baseline_roads,
+            states={
+                **{road.road_id: WorldStateContract.fixed_source() for road in roads},
+                **{road.road_id: WorldStateContract.generated_for(context.run_id)
+                   for road in baseline_roads},
+            },
+            working_srid=fixed_graph.working_crs.srid,
+            endpoint_policy=replace(config.endpoint_snapping, tolerance_m=0),
+            cleanup_policy=config.cleanup_policy,
+        )
 
     @staticmethod
     def _build_graph(

@@ -114,6 +114,7 @@ class PlanningParameters(BaseModel):
         "grid", "refined", "straight", "balanced", "integrated", "street_first", "street_extend",
         "street_gaps",
     ] = "grid"
+    road_network_utility: bool = False
     max_block_area_m2: float = Field(default=20000, ge=400, le=100000)
     building_profile: Literal["point", "mixed"] = "point"
     infrastructure_profile: Literal["clinic", "clinic_school"] = "clinic"
@@ -270,6 +271,7 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
             ),
             least_cost_policy=LeastCostConnectorPolicy(max_visited_cells=100_000),
             growth_policy=RuleBasedRoadGrowthPolicy(
+                use_existing_network_utility=p.road_network_utility,
                 max_anchor_degree=(
                     4 if p.road_geometry_profile in (
                         "balanced", "integrated", "street_first", "street_extend", "street_gaps",

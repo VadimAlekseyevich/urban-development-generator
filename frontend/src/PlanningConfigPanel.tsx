@@ -34,11 +34,12 @@ function zoneTotal(values: PlanningValues): number {
 export async function buildPlanningConfig(
   apiBase: string, values: PlanningValues, source: string,
 ): Promise<Record<string, unknown>> {
-  const payload: Record<string, number | string> = {
+  const payload: Record<string, number | string | boolean> = {
     suitability_source: source,
     building_profile: values.building_profile ?? 'point',
     infrastructure_profile: values.infrastructure_profile ?? 'clinic',
     road_geometry_profile: values.road_geometry_profile ?? 'integrated',
+    road_network_utility: values.road_network_utility === 'true',
   }
   for (const field of FIELDS) {
     const raw = values[field.key]
@@ -174,6 +175,12 @@ export function PlanningConfigPanel({ values, source, disabled, onChange, onSour
       </section>
       <details className="run-advanced">
         <summary>Дополнительные параметры алгоритмов</summary>
+        <label className="run-input-option">
+          <input type="checkbox" checked={values.road_network_utility === 'true'}
+            onChange={event => onChange({ ...values, road_network_utility: String(event.target.checked) })} />
+          Учитывать существующую сеть при оценке новых дорог (эксперимент)
+        </label>
+        <p className="helper-text">Для расширения города с ограничением избыточных связей. Дополнительная дорога не строится, если уже есть достаточно короткий маршрут по существующим улицам и базовым трассам. MST сохраняется.</p>
         <div className="planning-grid">{FIELDS.filter((field) => !BASIC.has(field.key)).map(fieldInput)}</div>
       </details>
     </fieldset>

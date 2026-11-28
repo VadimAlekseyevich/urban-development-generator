@@ -217,3 +217,16 @@ def test_street_gaps_profile_only_adds_component_gap_preference() -> None:
     assert before["prefer_aligned_component_gaps"] is False
     assert {key for key in extend["stages"]
             if extend["stages"][key] != gaps["stages"][key]} == {"roads"}
+
+
+def test_network_utility_is_opt_in_and_changes_only_growth_policy() -> None:
+    control = build_planning_config(PlanningParameters(road_geometry_profile="street_gaps"))
+    improved = build_planning_config(PlanningParameters(
+        road_geometry_profile="street_gaps", road_network_utility=True,
+    ))
+    old, new = (item["stages"]["roads"]["config"] for item in (control, improved))
+    assert {key for key in old if old[key] != new[key]} == {"growth_policy"}
+    assert old["growth_policy"]["use_existing_network_utility"] is False
+    assert new["growth_policy"]["use_existing_network_utility"] is True
+    assert {key for key in control["stages"]
+            if control["stages"][key] != improved["stages"][key]} == {"roads"}
