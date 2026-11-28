@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from heapq import nsmallest
 from enum import StrEnum
+from heapq import nsmallest
 from math import floor, hypot, isfinite
 
 from shapely.geometry import LineString
@@ -21,7 +21,6 @@ from core.urban_generator.roads.spatial_snapping import (
     SpatialSnapTarget,
 )
 from core.urban_generator.suitability import HardExclusionMask, WeightedSuitabilityResult
-
 
 # Keep fallback routing bounded even on dense imported road networks.
 _MAX_ROUTE_ATTEMPTS = 8
