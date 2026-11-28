@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from shapely.geometry import GeometryCollection, MultiPolygon, Point, Polygon, box
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
+from shapely.strtree import STRtree
 
 from core.urban_generator.domain import require_working_crs
 from core.urban_generator.infrastructure.candidates import (
@@ -236,6 +237,7 @@ class InfrastructureCandidateGeometryBuilder:
         candidates: InfrastructureCandidateSiteResult,
         *,
         infrastructure_type: InfrastructureType,
+        occupied: STRtree | None = None,
     ) -> InfrastructureCandidateGeometryResult:
         if not isinstance(candidates, InfrastructureCandidateSiteResult):
             raise InfrastructureCandidateGeometryError(
@@ -267,6 +269,22 @@ class InfrastructureCandidateGeometryBuilder:
                 candidate,
                 target_area_m2=infrastructure_type.target_site_area_m2,
             )
+            # Preserve the original candidate whenever it is already clear.
+            # If it is occupied, try one deterministic alternative in the same
+            # source, without moving buildings or reducing the minimum site area.
+            if occupied is not None and len(occupied.query(site, predicate="intersects")):
+                free = _free_site_source(
+                    candidate, occupied, infrastructure_type.minimum_site_area_m2,
+                )
+                if free is not None:
+                    alternative, alternative_clipped = self._site_geometry(
+                        free, target_area_m2=infrastructure_type.target_site_area_m2,
+                    )
+                    if (
+                        alternative.area >= infrastructure_type.minimum_site_area_m2
+                        and not len(occupied.query(alternative, predicate="intersects"))
+                    ):
+                        candidate, site, clipped = free, alternative, alternative_clipped
             output.append(
                 InfrastructureCandidateGeometry(
                     candidate_id=candidate.candidate_id,
@@ -404,6 +422,37 @@ class InfrastructureCandidateGeometryBuilder:
                 "generated site must stay inside source geometry"
             )
         return site, True
+
+
+def _free_site_source(
+    candidate: InfrastructureSiteCandidate, occupied: STRtree, minimum_area: float,
+) -> InfrastructureSiteCandidate | None:
+    source = candidate.source_geometry
+    # A centimetre of numerical clearance keeps the existing strict
+    # intersects predicate from rejecting shared obstacle boundaries.
+    # This is not a statutory building setback.
+    indices = occupied.query(source, predicate="intersects")
+    if not len(indices):
+        return None
+    obstacles = unary_union([occupied.geometries[index].buffer(0.01) for index in indices])
+    free = source.difference(obstacles)
+    if isinstance(free, Polygon):
+        parts = (free,)
+    elif isinstance(free, MultiPolygon):
+        parts = tuple(free.geoms)
+    else:
+        return None
+    eligible = [
+        part for part in parts
+        if not part.is_empty and part.is_valid and part.area >= minimum_area
+    ]
+    if not eligible:
+        return None
+    selected = min(eligible, key=lambda part: (-part.area, part.bounds, part.wkb))
+    return replace(
+        candidate, source_geometry=selected, available_area_m2=float(selected.area),
+        anchor=selected.representative_point(),
+    )
 
 
 def _site_within_source(source: BaseGeometry, site: BaseGeometry) -> bool:

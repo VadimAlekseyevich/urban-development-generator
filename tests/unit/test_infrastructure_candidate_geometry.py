@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 from shapely.affinity import rotate, translate
 from shapely.geometry import box
+from shapely.strtree import STRtree
 
 from core.urban_generator.demography import DemographicDemandCategory
 from core.urban_generator.infrastructure import (
@@ -296,3 +297,45 @@ def test_site_containment_still_rejects_real_exterior_geometry() -> None:
     assert _site_within_source(source, box(0, 0, 10, 10))
     assert not _site_within_source(source, box(-0.0001, 0, 10, 10))
     assert not _site_within_source(source, box(-1, 0, 10, 10))
+
+
+def test_occupied_central_site_searches_free_part_without_moving_buildings() -> None:
+    source = box(0, 0, 100, 100)
+    obstacle = box(35, 0, 65, 100)
+    candidate = _candidate(InfrastructureCandidateSource.BLOCK, "block-free", geometry=source)
+    builder = InfrastructureCandidateGeometryBuilder()
+    initial = builder.build(_result((candidate,)), infrastructure_type=_type()).candidates[0]
+    assert initial.site_geometry is not None and initial.site_geometry.intersects(obstacle)
+    result = builder.build(
+        _result((candidate,)), infrastructure_type=_type(), occupied=STRtree([obstacle]),
+    )
+    site = result.candidates[0].site_geometry
+    assert site is not None
+    assert site.area == pytest.approx(2500, rel=1e-6)
+    assert source.covers(site)
+    assert not site.intersects(obstacle)
+    assert result.candidates[0].source_id == candidate.source_id
+    assert result == builder.build(
+        _result((candidate,)), infrastructure_type=_type(), occupied=STRtree([obstacle]),
+    )
+
+
+def test_no_free_site_does_not_remove_occupancy_constraint() -> None:
+    source = box(0, 0, 100, 100)
+    candidate = _candidate(InfrastructureCandidateSource.BLOCK, "block-full", geometry=source)
+    builder = InfrastructureCandidateGeometryBuilder()
+    original = builder.build(_result((candidate,)), infrastructure_type=_type())
+    assert builder.build(
+        _result((candidate,)), infrastructure_type=_type(), occupied=STRtree([source]),
+    ) == original
+
+
+def test_clear_original_site_is_not_recentered() -> None:
+    source = box(0, 0, 100, 100)
+    candidate = _candidate(InfrastructureCandidateSource.BLOCK, "block-clear", geometry=source)
+    builder = InfrastructureCandidateGeometryBuilder()
+    original = builder.build(_result((candidate,)), infrastructure_type=_type())
+    assert builder.build(
+        _result((candidate,)), infrastructure_type=_type(),
+        occupied=STRtree([box(0, 0, 5, 5)]),
+    ) == original

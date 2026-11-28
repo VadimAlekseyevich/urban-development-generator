@@ -834,7 +834,12 @@ def test_canonical_infrastructure_stage_composes_actual_candidate_and_network_al
 
 
 def test_canonical_infrastructure_does_not_place_site_on_fixed_building() -> None:
-    result = _run_canonical_stage(occupied=True).output
+    stage = _run_canonical_stage(occupied=True)
+    result = stage.output
+    diagnostic = next(item for item in stage.diagnostics
+                      if item.code == "infrastructure.type_placement")
+    assert "remaining_demand=10" in diagnostic.message
+    assert "occupied_location" in diagnostic.message
     placements = result.types[0].placement.accepted_facilities
     assert len(placements) == 1
     assert placements[0].candidate_ref.candidate_id.endswith("parcel-block-b")

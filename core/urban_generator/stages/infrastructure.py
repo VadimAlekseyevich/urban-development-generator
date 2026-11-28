@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+from collections import Counter
 from dataclasses import dataclass, replace
 
 from shapely.geometry.base import BaseGeometry
@@ -262,7 +264,7 @@ class InfrastructureStage:
                     level=StageDiagnosticLevel.WARNING,
                 ))
             geometry = InfrastructureCandidateGeometryBuilder().build(
-                selected, infrastructure_type=infra_type,
+                selected, infrastructure_type=infra_type, occupied=static_occupied,
             )
             facilities = tuple(
                 item for item in existing.facilities
@@ -318,6 +320,7 @@ class InfrastructureStage:
             served=tuple(served),
         )
         results: list[InfrastructureTypeStageOutput] = []
+        placement_diagnostics: list[StageDiagnostic] = []
         for infra_type, geometry, snaps, existing_access, candidate_access in partials:
             state = initialize_infrastructure_greedy_placement_state(
                 tuple(item for item in demand.demands
@@ -330,6 +333,7 @@ class InfrastructureStage:
                 InfrastructureCandidateRef.from_candidate(item).key: item
                 for item in geometry.candidates
             }
+            stop = InfrastructurePlacementSelectionStatus.ITERATION_LIMIT_REACHED
             for iteration in range(config.placement_policy.max_iterations):
                 benefits = calculate_infrastructure_candidate_benefits(
                     state, infrastructure_type=infra_type,
@@ -347,6 +351,7 @@ class InfrastructureStage:
                     feasibility_results=feasibility, policy=config.placement_policy,
                 )
                 if selection.status is not InfrastructurePlacementSelectionStatus.SELECTED:
+                    stop = selection.status
                     break
                 if selection.selected is None:
                     raise ValueError("selected infrastructure has no candidate")
@@ -358,6 +363,24 @@ class InfrastructureStage:
                 state = apply_infrastructure_greedy_selection(
                     state, selection, infrastructure_type=infra_type,
                 )
+            remaining = math.fsum(item.remaining_demand for item in state.remaining_demand)
+            rejected = Counter(
+                reason.value for item in feasibility for reason in item.rejection_reasons
+            )
+            placement_diagnostics.append(StageDiagnostic(
+                code="infrastructure.type_placement",
+                message=(
+                    f"{infra_type.code}: candidates={len(geometry.candidates)}, "
+                    f"placed={len(state.accepted_facilities)}, remaining_demand={remaining:.6g}, "
+                    f"stop={stop.value}; last evaluated feasible="
+                    f"{sum(item.is_feasible for item in feasibility)}/{len(feasibility)}, "
+                    f"rejections={dict(sorted(rejected.items()))}"
+                ),
+                level=(
+                    StageDiagnosticLevel.WARNING if remaining > 1e-9
+                    else StageDiagnosticLevel.INFO
+                ),
+            ))
             results.append(InfrastructureTypeStageOutput(
                 infra_type, geometry, snaps, existing_access, candidate_access, state,
             ))
@@ -405,7 +428,7 @@ class InfrastructureStage:
             fingerprint.add_text(repr(metric))
         return StageResult(
             output=output, fingerprint=fingerprint.finalize(),
-            diagnostics=(*budget_diagnostics, StageDiagnostic(
+            diagnostics=(*budget_diagnostics, *placement_diagnostics, StageDiagnostic(
                 code="infrastructure.completed",
                 message=f"Placed {len(accepted_geometries)} infrastructure facilities",
             ),),
