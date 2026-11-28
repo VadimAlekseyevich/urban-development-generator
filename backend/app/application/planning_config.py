@@ -97,7 +97,6 @@ from core.urban_generator.suitability import (
 )
 from core.urban_generator.zoning import ZoneClass, ZoneClassConfig, ZoningConfig
 
-
 # Historical road profiles are cumulative; keep their API names for replay.
 _ROAD_PROFILE_ORDER = (
     "grid", "refined", "straight", "balanced", "integrated", "street_first",
