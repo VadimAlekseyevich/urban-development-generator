@@ -23,11 +23,11 @@ from core.urban_generator.roads import (
     SemanticRoad,
 )
 from core.urban_generator.roads.endpoint_snapping import EndpointRoadSnappingPolicy
-from core.urban_generator.roads.road_graph import RoadGraphBuilder, RoadGraphInput
-from core.urban_generator.roads.semantic_noding import NodedRoad
 from core.urban_generator.roads.fixed_network_attachment import (
     FixedNetworkAttachmentPolicy,
 )
+from core.urban_generator.roads.road_graph import RoadGraphBuilder, RoadGraphInput
+from core.urban_generator.roads.semantic_noding import NodedRoad
 from core.urban_generator.stages import (
     ConstraintMaskStage,
     ConstraintMaskStageConfig,

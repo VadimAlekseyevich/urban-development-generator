@@ -143,3 +143,49 @@ def test_component_without_fixed_node_in_range_is_explicitly_unattached() -> Non
         result.attachments[0].status
         is FixedNetworkAttachmentStatus.NO_FIXED_NODE_IN_RANGE
     )
+
+
+def test_attachment_tries_reachable_alternative_when_nearest_node_is_blocked() -> None:
+    suitability, _ = _surface()
+    excluded = np.zeros(suitability.grid.shape, dtype=np.bool_)
+    excluded[:, 1] = True
+    hard = HardExclusionMask(
+        grid=suitability.grid, excluded=excluded, source_codes=("wall",),
+    )
+    suitability = WeightedSuitabilityResult(
+        grid=suitability.grid,
+        scores=np.where(excluded, 0.0, 1.0),
+        valid_mask=~excluded,
+        hard_excluded_mask=hard.excluded,
+        config_version="1",
+        config_fingerprint="a" * 64,
+        factor_versions=(("constant", "1"),),
+    )
+    graph = RoadGraphBuilder(working_srid=WORKING_SRID).build((
+        RoadGraphInput(
+            NodedRoad("near", (LineString(((2.5, 0.5), (3.5, 0.5))),)),
+            WorldStateContract.fixed_source(),
+        ),
+        RoadGraphInput(
+            NodedRoad("reachable", (LineString(((0.5, 3.5), (0.5, 3.9))),)),
+            WorldStateContract.fixed_source(),
+        ),
+    ))
+    connector = FixedNetworkAttachmentConnector(
+        policy=FixedNetworkAttachmentPolicy(max_distance_m=4.0),
+    )
+    kwargs = dict(
+        anchors=(_anchor("a", 0.5, 0.5, 3, 0),),
+        connected_pairs=(),
+        fixed_graph=graph,
+        suitability=suitability,
+        hard_mask=hard,
+    )
+    result = connector.attach(**kwargs)
+    assert result.complete
+    attachment = result.attachments[0]
+    assert attachment.geometry is not None
+    assert tuple(attachment.geometry.coords)[-1] == (0.5, 3.5)
+    assert all(x == 0.5 for x, _ in attachment.geometry.coords)
+    assert attachment.visited_cell_count > 4
+    assert connector.attach(**kwargs) == result

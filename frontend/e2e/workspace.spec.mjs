@@ -118,7 +118,8 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
     name: 'generation-config.json', mimeType: 'application/json', buffer: Buffer.from(configText.trim()),
   })
   await expect(runForm.locator('textarea')).toHaveValue(configText.trim())
-  await expect(planning).toBeDisabled()
+  await expect(planning).toHaveAttribute('disabled', '')
+  await expect(planning.getByLabel('Этажность', { exact: true })).toBeDisabled()
   await expect(runForm.getByText('Используется импортированный или отредактированный JSON вместо полей района.')).toBeVisible()
   const createRunResponse = page.waitForResponse((response) =>
     response.request().method() === 'POST' &&

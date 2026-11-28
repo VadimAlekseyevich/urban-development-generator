@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from heapq import nsmallest
 from enum import StrEnum
 from math import floor, hypot, isfinite
 
@@ -20,6 +21,10 @@ from core.urban_generator.roads.spatial_snapping import (
     SpatialSnapTarget,
 )
 from core.urban_generator.suitability import HardExclusionMask, WeightedSuitabilityResult
+
+
+# Keep fallback routing bounded even on dense imported road networks.
+_MAX_ROUTE_ATTEMPTS = 8
 
 
 class FixedNetworkAttachmentError(ValueError):
@@ -123,8 +128,9 @@ class _FixedTarget:
 class FixedNetworkAttachmentConnector:
     """Attach every generated anchor component to the existing fixed road graph.
 
-    Nearest fixed nodes are discovered through SpatialSnapIndex. Routing still uses the existing
-    least-cost connector by targeting the valid raster cell that contains the fixed graph node.
+    Nearby fixed nodes are discovered through SpatialSnapIndex. Try the closest pairs in
+    deterministic order, with a bounded fallback when an obstacle makes a pair unreachable.
+    Routing uses the existing least-cost connector and the valid cell containing the fixed node.
     A final segment from that cell center to the exact fixed node stays inside that raster cell,
     making final semantic noding connect generated geometry to the fixed graph exactly.
     """
@@ -218,20 +224,22 @@ class FixedNetworkAttachmentConnector:
         hard_mask: HardExclusionMask,
         pair_policy: LeastCostConnectorPolicy | None,
     ) -> FixedNetworkAttachment:
-        best: tuple[float, str, str] | None = None
-        for anchor_id in component_anchor_ids:
-            anchor = anchor_by_id[anchor_id]
-            match = fixed_index.snap(
-                anchor.point,
-                tolerance_m=self.policy.max_distance_m,
-            )
-            if match is None:
-                continue
-            candidate = (match.distance_m, anchor_id, match.target.target_id)
-            if best is None or candidate < best:
-                best = candidate
+        # A nearest node in Euclidean distance need not be reachable on the raster.
+        # Keep only the closest bounded set across all anchors; one extra pair
+        # lets us distinguish exhaustion from an incomplete search.
+        candidates = nsmallest(
+            _MAX_ROUTE_ATTEMPTS + 1,
+            (
+                (match.distance_m, anchor_id, match.target.target_id)
+                for anchor_id in component_anchor_ids
+                for match in fixed_index.candidates(
+                    anchor_by_id[anchor_id].point,
+                    tolerance_m=self.policy.max_distance_m,
+                )[:_MAX_ROUTE_ATTEMPTS + 1]
+            ),
+        )
 
-        if best is None:
+        if not candidates:
             return FixedNetworkAttachment(
                 component_index=component_index,
                 component_anchor_ids=component_anchor_ids,
@@ -243,11 +251,50 @@ class FixedNetworkAttachmentConnector:
                 visited_cell_count=0,
             )
 
-        _distance, anchor_id, node_id = best
-        anchor = anchor_by_id[anchor_id]
-        fixed = fixed_by_id[node_id]
+        first_failure: FixedNetworkAttachment | None = None
+        limited = len(candidates) > _MAX_ROUTE_ATTEMPTS
+        visited = 0
+        for _distance, anchor_id, node_id in candidates[:_MAX_ROUTE_ATTEMPTS]:
+            attempt = self._route_pair(
+                component_index=component_index,
+                component_anchor_ids=component_anchor_ids,
+                anchor=anchor_by_id[anchor_id],
+                fixed=fixed_by_id[node_id],
+                suitability=suitability,
+                hard_mask=hard_mask,
+                pair_policy=pair_policy,
+            )
+            visited += attempt.visited_cell_count
+            if attempt.attached:
+                return replace(attempt, visited_cell_count=visited)
+            if first_failure is None:
+                first_failure = attempt
+            limited |= attempt.status is FixedNetworkAttachmentStatus.SEARCH_LIMIT_REACHED
+
+        assert first_failure is not None
+        return replace(
+            first_failure,
+            status=(
+                FixedNetworkAttachmentStatus.SEARCH_LIMIT_REACHED
+                if limited
+                else FixedNetworkAttachmentStatus.NO_PATH
+            ),
+            visited_cell_count=visited,
+        )
+
+    def _route_pair(
+        self,
+        *,
+        component_index: int,
+        component_anchor_ids: tuple[str, ...],
+        anchor: CandidateRoadAnchor,
+        fixed: _FixedTarget,
+        suitability: WeightedSuitabilityResult,
+        hard_mask: HardExclusionMask,
+        pair_policy: LeastCostConnectorPolicy | None,
+    ) -> FixedNetworkAttachment:
         target_anchor = CandidateRoadAnchor(
-            anchor_id=f"fixed-node:{node_id}",
+            anchor_id=f"fixed-node:{fixed.node_id}",
             point=fixed.cell_center,
             zone_class=anchor.zone_class,
             zoning_cell_index=anchor.zoning_cell_index,
