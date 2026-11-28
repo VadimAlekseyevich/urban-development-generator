@@ -280,3 +280,14 @@ def test_current_school_configuration_uses_larger_campus_not_legacy_sizes() -> N
                       if item["code"] == "school.general")
         assert school["minimum_site_area_m2"] == minimum
         assert school["target_site_area_m2"] == target
+
+
+def test_current_urban_profile_uses_larger_compact_building_variants() -> None:
+    buildings = build_planning_config(PlanningParameters(
+        building_profile="urban",
+    ))["stages"]["buildings"]["config"]
+    compact = next(item for item in buildings["archetype_specs"] if item["archetype"] == "point")
+    assert compact["footprint_spec"]["width_m"] == 24
+    assert compact["footprint_spec"]["depth_m"] == 20
+    assert [(spec["width_m"], spec["depth_m"])
+            for spec in compact["alternative_footprint_specs"]] == [(20, 16), (16, 16), (12, 12)]

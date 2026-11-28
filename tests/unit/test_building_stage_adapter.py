@@ -525,3 +525,33 @@ def test_adaptive_coherent_bar_trials_include_orthogonal_layout() -> None:
     assert result.fingerprint == stage.execute(
         snapshot=snapshot, context=context, stage_input=stage_input, config=config,
     ).fingerprint
+
+
+def test_adaptive_compact_buildings_replace_four_small_houses_at_equal_density() -> None:
+    snapshot, context = _snapshot(), _context()
+    stage_input = BuildingStageInput(blocks=_blocks_output(snapshot, context))
+    original = _config()
+    spec = original.archetype_specs[0]
+    config = replace(
+        original,
+        adaptive_archetype_selection=True,
+        archetype_specs=(replace(
+            spec, footprint_spec=RectangularPointFootprintSpec.point(size_m=4),
+            alternative_footprint_specs=(spec.footprint_spec,),
+        ),),
+    )
+    stage = BuildingStage()
+    control = stage.execute(
+        snapshot=snapshot, context=context, stage_input=stage_input, config=original,
+    )
+    result = stage.execute(
+        snapshot=snapshot, context=context, stage_input=stage_input, config=config,
+    )
+    assert len(control.output.accepted_proposals) == 4
+    assert len(result.output.accepted_proposals) == 1
+    assert result.output.area_metrics.summary.coverage_ratio == 0.16
+    assert result.output.area_metrics.summary.far == 0.32
+    assert result.output.accepted_proposals[0].geometry.area == 16
+    assert result.fingerprint == stage.execute(
+        snapshot=snapshot, context=context, stage_input=stage_input, config=config,
+    ).fingerprint

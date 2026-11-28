@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 import pytest
+from shapely.affinity import rotate
 from shapely.geometry import LineString, Point, box
 
 from core.urban_generator.buildings import (
-    BarFootprintAxis,
-    BarFootprintAxisSource,
     BarFootprintSpec,
     BarFrontageFootprintStrategy,
     BuildingEnvelopeResult,
     BuildingEnvelopeSourceKind,
     BuildingEnvelopeStatus,
+    BuildingFootprintStrategy,
     BuildingOrientationAxis,
     BuildingOrientationError,
     BuildingOrientationPolicy,
@@ -19,8 +19,10 @@ from core.urban_generator.buildings import (
     BuildingPlacementCandidate,
     BuildingPlacementCandidateKind,
     BuildingPlacementFrontage,
+    RectangularPointFootprintSpec,
 )
 from core.urban_generator.buildings.orientation import block_cross_axis, block_layout_axis
+from core.urban_generator.stages.buildings import _bar_axis, _candidate_footprint
 
 WORKING_SRID = 3857
 
@@ -306,9 +308,9 @@ def test_cross_axis_fits_long_bar_on_deep_narrow_parcel() -> None:
         direction = orient.orient(candidate, envelope=envelope, layout_axis=axis)
         return strategy.create(
             candidate, envelope=envelope, spec=spec,
-            axis=BarFootprintAxis(
-                BarFootprintAxisSource.BLOCK, direction.source_ref,
-                direction.axis, WORKING_SRID,
+            axis=_bar_axis(
+                candidate=candidate, orientation=direction, spec=spec,
+                working_srid=WORKING_SRID,
             ),
         )
 
@@ -317,3 +319,26 @@ def test_cross_axis_fits_long_bar_on_deep_narrow_parcel() -> None:
     assert result is not None
     assert result.area == pytest.approx(192)
     assert envelope.candidate_geometry.covers(result)
+
+
+def test_rectangular_fit_uses_final_rotated_geometry_not_intermediate_box() -> None:
+    geometry = rotate(box(-13, -5, 13, 5), 45, origin=(0, 0))
+    envelope = _envelope(geometry)
+    candidate = _candidate(x=0, y=0)
+    direction = BuildingOrientationStrategy(working_srid=WORKING_SRID).orient(
+        candidate, envelope=envelope,
+    )
+    spec = RectangularPointFootprintSpec.rectangle(width_m=24, depth_m=8)
+    assert not geometry.covers(box(-12, -4, 12, 4))
+    result = _candidate_footprint(
+        candidate=candidate, envelope=envelope, orientation=direction,
+        strategy=BuildingFootprintStrategy.RECTANGULAR_POINT,
+        working_srid=WORKING_SRID, spec=spec,
+    )
+    assert result is not None and geometry.covers(result)
+    assert result.area == pytest.approx(192)
+    assert _candidate_footprint(
+        candidate=candidate, envelope=envelope, orientation=direction,
+        strategy=BuildingFootprintStrategy.RECTANGULAR_POINT, working_srid=WORKING_SRID,
+        spec=RectangularPointFootprintSpec.rectangle(width_m=30, depth_m=8),
+    ) is None

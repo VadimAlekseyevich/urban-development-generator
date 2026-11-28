@@ -222,8 +222,18 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
     if p.building_profile == "urban":
         # Reuse the existing footprint strategies. Larger bars have a smaller
         # alternative for constrained parcels; point remains the compact fallback.
-        building_version = "neighbourhood-urban-v2"
-        specs = (specs[0], BuildingArchetypeStageSpec(
+        building_version = "neighbourhood-urban-v3"
+        # Retain the old compact size as a fallback on constrained land.
+        compact = replace(
+            specs[0],
+            footprint_spec=RectangularPointFootprintSpec.rectangle(width_m=24, depth_m=20),
+            alternative_footprint_specs=(
+                RectangularPointFootprintSpec.rectangle(width_m=20, depth_m=16),
+                RectangularPointFootprintSpec.point(size_m=16),
+                specs[0].footprint_spec,
+            ),
+        )
+        specs = (compact, BuildingArchetypeStageSpec(
             archetype=BuildingArchetype.BAR,
             footprint_spec=BarFootprintSpec(length_m=48, depth_m=12),
             alternative_footprint_specs=(

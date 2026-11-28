@@ -35,7 +35,6 @@ from core.urban_generator.buildings import (
     BuildingEnvelopeSource,
     BuildingEnvelopeSourceKind,
     BuildingEnvelopeStatus,
-    BuildingFootprintStatus,
     BuildingFootprintStrategy,
     BuildingOrientationAxis,
     BuildingOrientationPolicy,
@@ -1408,8 +1407,7 @@ def _candidate_footprint(
             envelope=envelope,
             spec=spec,
         )
-        if rectangular_result.status is not BuildingFootprintStatus.READY:
-            return None
+        # Only the final oriented geometry must fit the buildable envelope.
         geometry: BaseGeometry = rectangular_result.proposed_geometry
         if not math.isclose(
             orientation.angle_degrees,
