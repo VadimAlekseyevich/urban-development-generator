@@ -6,21 +6,80 @@ import argparse
 import json
 import math
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import httpx
 import numpy as np
+import pyogrio
 import rasterio
 from rasterio.warp import transform_bounds
 from rasterio.windows import Window, from_bounds
-from shapely.geometry import box, mapping
+from shapely import make_valid
+from shapely.geometry import LineString, MultiLineString, MultiPolygon, Point, Polygon, box, mapping
+from shapely.geometry.base import BaseGeometry
 
 from backend.app.services.osm_mapping import MappedOsmFeature, OsmTagMapper
-from backend.app.services.osm_pbf_reader import OsmFeatureCategory
+from backend.app.services.osm_pbf_reader import (
+    OsmElementType,
+    OsmFeature,
+    OsmFeatureBatch,
+    OsmFeatureCategory,
+)
 from backend.app.services.osm_road_semantics import OsmRoadSemanticsNormalizer
 from scripts.import_demo_bundle import inspect_bundle, sha256
-from scripts.import_ryazan_from_geofabrik import GEOFABRIK_URL, _feature_batch, _read_osm_layer
+GEOFABRIK_URL = (
+    "https://download.geofabrik.de/russia/"
+    "central-fed-district-latest.osm.pbf"
+)
+RYAZAN_BBOX = (39.50, 54.50, 39.95, 54.75)
+TAG_COLUMNS = (
+    "access",
+    "aeroway",
+    "amenity",
+    "barrier",
+    "bridge",
+    "building",
+    "building:levels",
+    "building:part",
+    "capacity",
+    "craft",
+    "emergency",
+    "healthcare",
+    "height",
+    "highway",
+    "historic",
+    "junction",
+    "landuse",
+    "lanes",
+    "layer",
+    "leisure",
+    "man_made",
+    "maxspeed",
+    "military",
+    "name",
+    "natural",
+    "office",
+    "oneway",
+    "operator",
+    "place",
+    "public_transport",
+    "railway",
+    "ref",
+    "service",
+    "shop",
+    "sport",
+    "surface",
+    "tourism",
+    "tunnel",
+    "type",
+    "water",
+    "waterway",
+    "wetland",
+    "width",
+)
 
 # Approx. 0.65 km² in western Ryazan. An illustrative rectangle, not a
 # surveyed development site or administrative boundary. Override with --bbox.
@@ -42,7 +101,8 @@ def validate_bbox(bounds: tuple[float, float, float, float]) -> None:
     west, south, east, north = bounds
     if not all(math.isfinite(value) for value in bounds):
         raise ValueError("Bounds must be finite")
-    if not (39.50 <= west < east <= 39.95 and 54.50 <= south < north <= 54.75):
+    w, s, e, n = RYAZAN_BBOX
+    if not (w <= west < east <= e and s <= south < north <= n):
         raise ValueError("Use a rectangle inside the supported Ryazan download area")
     if east - west > 0.05 or north - south > 0.03:
         raise ValueError("Choose a neighbourhood, not the entire city")
@@ -72,6 +132,181 @@ def download(url: str, path: Path) -> None:
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def _json_tags(value: object) -> dict[str, str]:
+    if value is None or not isinstance(value, str) or not value.strip():
+        return {}
+    try:
+        decoded = json.loads(value)
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(decoded, dict):
+        return {}
+    return {
+        str(key): str(item)
+        for key, item in decoded.items()
+        if item is not None and str(item).strip()
+    }
+
+
+def _tags_from_row(row: dict[str, object]) -> dict[str, str]:
+    tags = _json_tags(row.get("other_tags"))
+    for key in TAG_COLUMNS:
+        value = row.get(key)
+        if value is None:
+            continue
+        text = str(value).strip()
+        if text and text.lower() != "nan":
+            tags[key] = text
+    return dict(sorted(tags.items()))
+
+
+def _polygonal(geometry: BaseGeometry) -> BaseGeometry | None:
+    candidate = geometry if geometry.is_valid else make_valid(geometry)
+    if candidate.is_empty:
+        return None
+    if isinstance(candidate, (Polygon, MultiPolygon)):
+        return candidate
+    if candidate.geom_type == "GeometryCollection":
+        polygons: list[Polygon] = []
+        for part in candidate.geoms:
+            if isinstance(part, Polygon):
+                polygons.append(part)
+            elif isinstance(part, MultiPolygon):
+                polygons.extend(part.geoms)
+        if polygons:
+            return MultiPolygon(polygons)
+    return None
+
+
+def _linear(geometry: BaseGeometry) -> BaseGeometry | None:
+    candidate = geometry if geometry.is_valid else make_valid(geometry)
+    if candidate.is_empty:
+        return None
+    if isinstance(candidate, (LineString, MultiLineString)):
+        return candidate
+    return None
+
+
+def _osm_id(row: dict[str, object], *, fallback: int) -> int:
+    for key in ("osm_id", "osm_way_id"):
+        value = row.get(key)
+        if value is None:
+            continue
+        try:
+            return abs(int(str(value)))
+        except ValueError:
+            continue
+    return fallback
+
+
+def _read_osm_layer(
+    source: Path, *, layer: str,
+    bbox: tuple[float, float, float, float] = RYAZAN_BBOX,
+) -> list[dict[str, object]]:
+    print(f"Reading OSM layer {layer!r} inside Ryazan bbox...")
+    frame = pyogrio.read_dataframe(
+        source,
+        layer=layer,
+        bbox=bbox,
+        use_arrow=False,
+        TAGS_FORMAT="JSON",
+    )
+    geometry_column = frame.geometry.name
+    rows: list[dict[str, object]] = []
+    for values in frame.itertuples(index=False, name=None):
+        row = dict(zip((str(column) for column in frame.columns), values, strict=True))
+        row["geometry"] = row.pop(geometry_column)
+        rows.append(row)
+    print(f"  read {len(rows)} raw features")
+    return rows
+
+
+def _feature_batch(
+    rows: Iterable[dict[str, object]],
+    *,
+    category: OsmFeatureCategory,
+    source_layer: str,
+) -> OsmFeatureBatch:
+    features: list[OsmFeature] = []
+    seen: set[str] = set()
+
+    for position, row in enumerate(rows):
+        geometry = row.get("geometry")
+        if not isinstance(geometry, BaseGeometry) or geometry.is_empty:
+            continue
+
+        tags = _tags_from_row(row)
+        if category is OsmFeatureCategory.ROADS:
+            if not tags.get("highway"):
+                continue
+            geometry = _linear(geometry)
+            element_type = OsmElementType.WAY
+        elif category is OsmFeatureCategory.BUILDINGS:
+            if not (tags.get("building") or tags.get("building:part")):
+                continue
+            geometry = _polygonal(geometry)
+            element_type = OsmElementType.RELATION
+        elif category is OsmFeatureCategory.POI:
+            if not isinstance(geometry, Point) or not any(
+                tags.get(key) for key in (
+                    "amenity", "healthcare", "shop", "tourism", "leisure",
+                    "office", "craft", "public_transport", "emergency",
+                )
+            ):
+                continue
+            element_type = OsmElementType.NODE
+        elif category is OsmFeatureCategory.LANDUSE:
+            if not tags.get("landuse"):
+                continue
+            geometry = _polygonal(geometry)
+            element_type = OsmElementType.RELATION
+        elif category is OsmFeatureCategory.WATER:
+            is_water = bool(
+                tags.get("waterway")
+                or tags.get("water")
+                or tags.get("wetland")
+                or tags.get("natural")
+                in {"water", "wetland", "bay", "strait", "coastline"}
+                or tags.get("landuse") in {"reservoir", "basin"}
+            )
+            if not is_water:
+                continue
+            if source_layer == "lines":
+                geometry = _linear(geometry)
+                element_type = OsmElementType.WAY
+            else:
+                geometry = _polygonal(geometry)
+                element_type = OsmElementType.RELATION
+        else:
+            continue
+
+        if geometry is None or geometry.is_empty or not geometry.is_valid:
+            continue
+
+        osm_id = _osm_id(row, fallback=position + 1)
+        source_feature_id = f"osm:{source_layer}:{category.value}:{osm_id}:{position}"
+        if source_feature_id in seen:
+            continue
+        seen.add(source_feature_id)
+        features.append(
+            OsmFeature(
+                source_feature_id=source_feature_id,
+                element_type=element_type,
+                osm_id=osm_id,
+                tags=MappingProxyType(tags),
+                geometry=geometry,
+            )
+        )
+
+    return OsmFeatureBatch(
+        category=category,
+        source_layer=source_layer,
+        start_feature=0,
+        features=tuple(features),
+        crs="EPSG:4326",
+    )
 
 
 def feature_json(feature: MappedOsmFeature) -> dict[str, Any]:
