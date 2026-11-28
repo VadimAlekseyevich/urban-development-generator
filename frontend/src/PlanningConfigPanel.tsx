@@ -16,16 +16,17 @@ const FIELDS = [
 ] as const
 
 export type PlanningValues = Record<string, string>
-export function recommendedRoadSettings(mode: 'EXPANSION' | 'FROM_SCRATCH'): PlanningValues {
+type PlanningMode = 'EXPANSION' | 'FROM_SCRATCH'
+
+function roadSettings(mode: PlanningMode) {
   return mode === 'EXPANSION'
-    ? { road_geometry_profile: 'street_gaps', road_network_utility: 'true' }
-    : { road_geometry_profile: 'straight', road_network_utility: 'false' }
+    ? { road_geometry_profile: 'street_gaps', road_network_utility: true }
+    : { road_geometry_profile: 'straight', road_network_utility: false }
 }
 
 export const initialPlanningValues = (): PlanningValues => ({
   ...Object.fromEntries(FIELDS.map((field) => [field.key, String(field.initial)])),
-  building_profile: 'point', infrastructure_profile: 'clinic',
-  ...recommendedRoadSettings('EXPANSION'),
+  infrastructure_profile: 'clinic_school',
 })
 
 const BASIC = new Set<string>([
@@ -39,14 +40,13 @@ function zoneTotal(values: PlanningValues): number {
 }
 
 export async function buildPlanningConfig(
-  apiBase: string, values: PlanningValues, source: string,
+  apiBase: string, values: PlanningValues, source: string, mode: PlanningMode,
 ): Promise<Record<string, unknown>> {
   const payload: Record<string, number | string | boolean> = {
     suitability_source: source,
-    building_profile: values.building_profile ?? 'point',
-    infrastructure_profile: values.infrastructure_profile ?? 'clinic',
-    road_geometry_profile: values.road_geometry_profile ?? 'integrated',
-    road_network_utility: values.road_network_utility === 'true',
+    building_profile: 'mixed',
+    infrastructure_profile: values.infrastructure_profile ?? 'clinic_school',
+    ...roadSettings(mode),
   }
   for (const field of FIELDS) {
     const raw = values[field.key]
@@ -78,12 +78,13 @@ export async function buildPlanningConfig(
 type Props = {
   values: PlanningValues
   source: string
+  mode: PlanningMode
   disabled: boolean
   onChange: (values: PlanningValues) => void
   onSourceChange: (source: string) => void
 }
 
-export function PlanningConfigPanel({ values, source, disabled, onChange, onSourceChange }: Props) {
+export function PlanningConfigPanel({ values, source, mode, disabled, onChange, onSourceChange }: Props) {
   const far = Number(values.floors) * Number(values.coverage_ratio)
   function fieldInput(field: typeof FIELDS[number]) {
     return <label key={field.key}>{field.label}
@@ -97,8 +98,7 @@ export function PlanningConfigPanel({ values, source, disabled, onChange, onSour
     <fieldset className="run-inputs planning-config" disabled={disabled}>
       <legend>Параметры района</legend>
       <p className="helper-text">
-        Модельные допущения, не градостроительные нормы. Рекреация без зданий.
-        Контрольный профиль сохраняет прежние параметры.
+        Модельные параметры, не градостроительные нормы. Рекреационные зоны без зданий.
       </p>
       <section className="planning-group">
         <h3>Застройка и население</h3>
@@ -107,13 +107,7 @@ export function PlanningConfigPanel({ values, source, disabled, onChange, onSour
             fieldInput(FIELDS.find((field) => field.key === key)!))}
           <div className="planning-readout"><span>Целевой FAR</span><strong>{Number.isFinite(far) ? far.toFixed(2) : '—'}</strong></div>
         </div>
-      <label>Типы зданий
-        <select aria-label="Типы зданий" value={values.building_profile ?? 'point'} onChange={(event) =>
-          onChange({ ...values, building_profile: event.target.value })}>
-          <option value="point">Точечные · 12 × 12 м</option>
-          <option value="mixed">Смешанные · 12 × 12 и 24 × 12 м</option>
-        </select>
-      </label>
+        <p className="helper-text">Типы зданий подбираются автоматически: точечные и протяжённые, с учётом зоны и доступного места.</p>
       </section>
       <section className="planning-group">
         <h3>Функциональные зоны</h3>
@@ -133,7 +127,7 @@ export function PlanningConfigPanel({ values, source, disabled, onChange, onSour
       <section className="planning-group">
         <h3>Социальные объекты</h3>
       <label>Инфраструктура
-        <select aria-label="Инфраструктура" value={values.infrastructure_profile ?? 'clinic'} onChange={(event) =>
+        <select aria-label="Инфраструктура" value={values.infrastructure_profile ?? 'clinic_school'} onChange={(event) =>
           onChange({ ...values, infrastructure_profile: event.target.value })}>
           <option value="clinic">Поликлиника</option>
           <option value="clinic_school">Поликлиника и школа</option>
@@ -159,37 +153,9 @@ export function PlanningConfigPanel({ values, source, disabled, onChange, onSour
       </section>
       <section className="planning-group">
         <h3>Дорожная сеть</h3>
-        <label>Геометрия дорог
-          <select aria-label="Геометрия дорог" value={values.road_geometry_profile ?? 'integrated'}
-            onChange={(event) => onChange({
-              ...values, road_geometry_profile: event.target.value,
-              road_network_utility: String(event.target.value === 'street_gaps'),
-            })}>
-            <option value="street_gaps">Приоритет существующих улиц — рекомендуемый эксперимент</option>
-            <optgroup label="Предыдущие версии для сравнения">
-            <option value="street_extend">Продолжение существующих улиц (эксперимент)</option>
-            <option value="street_first">Приоритет существующих улиц (новый эксперимент)</option>
-            <option value="integrated">С учётом существующих улиц (эксперимент)</option>
-            <option value="balanced">Сбалансированная сеть (эксперимент)</option>
-            <option value="straight">Прямые трассы с обходом препятствий</option>
-            <option value="refined">Уточнение после построения графа (сравнение)</option>
-            <option value="grid">Растровые трассы (контроль)</option>
-            </optgroup>
-          </select>
-        </label>
-        <p className="helper-text">{values.road_geometry_profile === 'street_gaps'
-          ? 'Все последние улучшения: учёт готовых улиц, продолжение тупиков, закрытие разрывов и выпрямление. Оценка полезности включается при выборе этого режима. Качество на реальной территории ещё проверяется.'
-          : values.road_geometry_profile === 'street_extend'
-          ? 'При подключении новых дорог предпочтение отдаётся короткому продолжению существующего тупика, если направление и ограничения позволяют. Иначе применяется обычная маршрутизация.'
-          : values.road_geometry_profile === 'street_first'
-          ? 'При расширении города опорные точки с коротким доступом к существующей улице не требуют новой дороги. Проверяются ограничения и препятствия. Режим экспериментальный.'
-          : 'Для расширения города учитываются существующие улицы. Для строительства с нуля рекомендуются прямые трассы. Предыдущие варианты сохранены.'}</p>
-        <label className="run-input-option">
-          <input type="checkbox" checked={values.road_network_utility === 'true'}
-            onChange={event => onChange({ ...values, road_network_utility: String(event.target.checked) })} />
-          Учитывать существующую сеть при оценке новых дорог (эксперимент)
-        </label>
-        <p className="helper-text">Для расширения города с ограничением избыточных связей. Дополнительная дорога не строится, если уже есть достаточно короткий маршрут по существующим улицам и базовым трассам. MST сохраняется.</p>
+        <p className="helper-text">{mode === 'EXPANSION'
+          ? 'Новые дороги строятся с учётом существующих улиц, продолжений, разрывов и необходимости дополнительных соединений.'
+          : 'Дорожная сеть формируется с нуля с прямолинейными трассами и обходом препятствий.'}</p>
       </section>
       <details className="run-advanced">
         <summary>Дополнительные параметры алгоритмов</summary>

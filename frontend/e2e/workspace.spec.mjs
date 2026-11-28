@@ -96,70 +96,37 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
   await expect(planning.locator('.planning-total')).toContainText('100%')
   await expect(planning.locator('.planning-zone-bar span')).toHaveCount(4)
   await planning.getByLabel('Этажность', { exact: true }).fill('6')
-  const buildingProfile = planning.getByRole('combobox', { name: 'Типы зданий', exact: true })
   const infrastructureProfile = planning.getByRole('combobox', { name: 'Инфраструктура', exact: true })
-  await expect(buildingProfile).toHaveValue('point')
-  await expect(infrastructureProfile).toHaveValue('clinic')
-  await buildingProfile.selectOption('mixed')
-  await infrastructureProfile.selectOption('clinic_school')
-  await expect(buildingProfile).toHaveValue('mixed')
   await expect(infrastructureProfile).toHaveValue('clinic_school')
-  const roadGeometry = planning.getByRole('combobox', { name: 'Геометрия дорог', exact: true })
-  await expect(roadGeometry).toHaveValue('street_gaps')
-  const utility = planning.getByRole('checkbox', { name: /Учитывать существующую сеть/ })
-  await expect(utility).toBeChecked()
-  const defaultPreview = page.waitForResponse(response =>
-    response.url().endsWith('/generation/planning-config') && response.request().method() === 'POST')
-  await runForm.getByRole('button', { name: 'Сформировать конфигурацию' }).click()
-  const defaultConfig = (await (await defaultPreview).json()).stages.roads.config
-  expect(defaultConfig.screen_existing_street_access).toBe(true)
-  expect(defaultConfig.fixed_attachment_policy.prefer_street_extensions).toBe(true)
-  expect(defaultConfig.fixed_attachment_policy.prefer_aligned_component_gaps).toBe(true)
-  expect(defaultConfig.growth_policy.use_existing_network_utility).toBe(true)
+  await expect(planning.getByRole('combobox', { name: 'Типы зданий', exact: true })).toHaveCount(0)
+  await expect(planning.getByRole('combobox', { name: 'Геометрия дорог', exact: true })).toHaveCount(0)
+  await expect(planning.getByRole('checkbox', { name: /Учитывать существующую сеть/ })).toHaveCount(0)
+
+  async function planningPreview() {
+    const response = page.waitForResponse(item =>
+      item.url().endsWith('/generation/planning-config') && item.request().method() === 'POST')
+    await runForm.getByRole('button', { name: 'Сформировать конфигурацию' }).click()
+    const preview = await response
+    expect(preview.status()).toBe(200)
+    return preview.json()
+  }
+
+  const expansion = (await planningPreview()).stages.roads.config
+  expect(expansion.screen_existing_street_access).toBe(true)
+  expect(expansion.fixed_attachment_policy.prefer_street_extensions).toBe(true)
+  expect(expansion.fixed_attachment_policy.prefer_aligned_component_gaps).toBe(true)
+  expect(expansion.growth_policy.use_existing_network_utility).toBe(true)
+  expect(expansion.reuse_existing_street_corridors).toBe(true)
+  expect(expansion.straighten_routes_before_noding).toBe(true)
   await runForm.getByLabel('Режим').selectOption('FROM_SCRATCH')
-  await expect(roadGeometry).toHaveValue('straight')
-  await expect(utility).not.toBeChecked()
+  const scratch = (await planningPreview()).stages.roads.config
+  expect(scratch.straighten_routes_before_noding).toBe(true)
+  expect(scratch.screen_existing_street_access).toBe(false)
+  expect(scratch.growth_policy.use_existing_network_utility).toBe(false)
+  expect(scratch.growth_policy.max_anchor_degree).toBeNull()
   await runForm.getByLabel('Режим').selectOption('EXPANSION')
-  await expect(roadGeometry).toHaveValue('street_gaps')
-  await roadGeometry.selectOption('street_first')
-  await expect(roadGeometry).toHaveValue('street_first')
-  const streetPreview = page.waitForResponse(response =>
-    response.url().endsWith('/generation/planning-config') && response.request().method() === 'POST')
-  await runForm.getByRole('button', { name: 'Сформировать конфигурацию' }).click()
-  const streetConfig = await (await streetPreview).json()
-  expect(streetConfig.stages.roads.config.screen_existing_street_access).toBe(true)
-  await roadGeometry.selectOption('street_extend')
-  const extendPreview = page.waitForResponse(response =>
-    response.url().endsWith('/generation/planning-config') && response.request().method() === 'POST')
-  await runForm.getByRole('button', { name: 'Сформировать конфигурацию' }).click()
-  const extendConfig = await (await extendPreview).json()
-  expect(extendConfig.stages.roads.config.fixed_attachment_policy.prefer_street_extensions).toBe(true)
-  await roadGeometry.selectOption('street_gaps')
-  const gapsPreview = page.waitForResponse(response =>
-    response.url().endsWith('/generation/planning-config') && response.request().method() === 'POST')
-  await runForm.getByRole('button', { name: 'Сформировать конфигурацию' }).click()
-  const gapsConfig = await (await gapsPreview).json()
-  expect(gapsConfig.stages.roads.config.fixed_attachment_policy.prefer_aligned_component_gaps).toBe(true)
-  await expect(utility).toBeChecked()
-  await utility.uncheck()
-  await utility.check()
-  const utilityPreview = page.waitForResponse(response =>
-    response.url().endsWith('/generation/planning-config') && response.request().method() === 'POST')
-  await runForm.getByRole('button', { name: 'Сформировать конфигурацию' }).click()
-  const utilityConfig = await (await utilityPreview).json()
-  expect(utilityConfig.stages.roads.config.growth_policy.use_existing_network_utility).toBe(true)
-  await utility.uncheck()
-  await roadGeometry.selectOption('grid')
-  const previewResponse = page.waitForResponse((response) =>
-    response.url().endsWith('/generation/planning-config') && response.request().method() === 'POST',
-  )
-  await runForm.getByRole('button', { name: 'Сформировать конфигурацию' }).click()
-  const preview = await previewResponse
-  expect(preview.status()).toBe(200)
-  const profile = await preview.json()
-  expect(profile.stages.roads.config.geometry_simplification_cell_fraction).toBe(0)
-  expect(profile.stages.roads.config.straighten_routes_before_noding).toBe(false)
-  expect(profile.stages.roads.config.growth_policy.use_existing_network_utility).toBe(false)
+  const profile = await planningPreview()
+  expect(profile.stages.roads.config).toEqual(expansion)
 
   expect(profile.stages.buildings.config.attributes.rules[0].min_floors).toBe(6)
   expect(profile.stages.buildings.config.building.archetypes.map(item => item.archetype))

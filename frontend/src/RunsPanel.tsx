@@ -10,7 +10,7 @@ import {
 } from './runApi'
 import { useRunPolling } from './runPolling'
 import { showDevelopmentLayers, showMapMode } from './layerVisibility'
-import { buildPlanningConfig, initialPlanningValues, PlanningConfigPanel, recommendedRoadSettings } from './PlanningConfigPanel'
+import { buildPlanningConfig, initialPlanningValues, PlanningConfigPanel } from './PlanningConfigPanel'
 import { fetchDatasetVersions, type DatasetVersionInfo, type DatasetVersionPage } from './uploadApi'
 import './runs.css'
 
@@ -186,7 +186,7 @@ export function RunsPanel({
     setActionError(null)
     setConfigLoading(true)
     try {
-      const config = await buildPlanningConfig(apiBase, planningValues, source)
+      const config = await buildPlanningConfig(apiBase, planningValues, source, mode)
       setConfigText(JSON.stringify(config, null, 2))
       setCustomConfig(false)
       setConfigFileError(null)
@@ -228,7 +228,7 @@ export function RunsPanel({
         }
       } else {
         // Always build from current fields; an old preview is never submitted silently.
-        config = await buildPlanningConfig(apiBase, planningValues, source)
+        config = await buildPlanningConfig(apiBase, planningValues, source, mode)
         setConfigText(JSON.stringify(config, null, 2))
       }
       const run = await createRun(apiBase, projectId, {
@@ -284,19 +284,12 @@ export function RunsPanel({
       <form className="run-form" noValidate onSubmit={(event) => { void submitCreate(event) }}>
         <label>
           Режим
-          <select value={mode} onChange={(event) => {
-            const next = event.target.value as RunState['mode']
-            setMode(next)
-            // Use the recommended profile when changing the planning mode.
-            setPlanningValues(current => ({
-              ...current, ...recommendedRoadSettings(next),
-            }))
-          }}>
+          <select value={mode} onChange={(event) => setMode(event.target.value as RunState['mode'])}>
             <option value="EXPANSION">Расширение города</option>
             <option value="FROM_SCRATCH">С нуля</option>
           </select>
         </label>
-        <PlanningConfigPanel values={planningValues} source={source}
+        <PlanningConfigPanel values={planningValues} source={source} mode={mode}
           disabled={!projectId || busy || configLoading || customConfig}
           onChange={setPlanningValues} onSourceChange={setSource} />
         {customConfig && <p className="warning-text">Используется импортированный или отредактированный JSON вместо полей района.</p>}
