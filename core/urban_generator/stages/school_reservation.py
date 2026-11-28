@@ -64,7 +64,7 @@ def forecast_school_demand(
             DemographicDemandSignal(category.JOBS, 0, DemographicDemandUnit.JOBS),
         )
 
-    rows = []
+    rows: list[BlockDemographicDemand] = []
     for item in eligible:
         association = item.association
         assert association.zone_id is not None and association.zone_class is not None

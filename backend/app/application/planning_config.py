@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import fields, is_dataclass
+from dataclasses import fields, is_dataclass, replace
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -251,6 +251,10 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
             ),)
             specs += (BuildingArchetypeStageSpec(
                 archetype=archetype, footprint_spec=footprint,
+                alternative_footprint_specs=tuple(
+                    replace(footprint, edge_setback_m=setback, wing_depth_m=depth)
+                    for setback, depth in ((8, 8), (12, 8), (16, 8))
+                ),
                 planning_floor_area_multiplier=p.floors,
             ),)
         profiles += (BuildingArchetypeConfig(

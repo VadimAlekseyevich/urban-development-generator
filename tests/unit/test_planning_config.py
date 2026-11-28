@@ -247,6 +247,9 @@ def test_urban_profile_reuses_all_implemented_geometry_strategies() -> None:
     bar = next(item for item in buildings["archetype_specs"] if item["archetype"] == "bar")
     assert bar["footprint_spec"]["length_m"] == 48
     assert [item["length_m"] for item in bar["alternative_footprint_specs"]] == [36, 24]
+    for item in buildings["archetype_specs"]:
+        if item["archetype"] in ("perimeter", "courtyard"):
+            assert len(item["alternative_footprint_specs"]) == 3
     assert all(item["placement_scope"] == "block"
                for item in buildings["building"]["archetypes"]
                if item["archetype"] in ("perimeter", "courtyard"))

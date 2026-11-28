@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+from collections import Counter
 from dataclasses import dataclass, replace
 
 from shapely.affinity import rotate
@@ -478,6 +479,9 @@ class BuildingStage:
             for item in value.reserved_school_sites if item.site_geometry is not None
         ])
 
+        attempted_types: Counter[str] = Counter()
+        feasible_types: Counter[str] = Counter()
+
         def place_source(
             resolved: _ResolvedBuildingSource,
             occupied: tuple[PlacedBuildingFootprint, ...],
@@ -564,6 +568,9 @@ class BuildingStage:
                         baseline=baseline.placement,
                         existing_footprints=occupied,
                     )
+                    attempted_types[candidate_profile.archetype.value] += 1
+                    if placement.accepted:
+                        feasible_types[candidate_profile.archetype.value] += 1
                     trials.append(_ArchetypeTrial(
                         candidate_profile, candidate_count, len(proposals), placement,
                     ))
@@ -704,6 +711,7 @@ class BuildingStage:
             result.envelope.status is not BuildingEnvelopeStatus.READY
             for result in source_results
         )
+        selected_types = Counter(item.attributes.archetype.value for item in area_subjects)
         return StageResult(
             output=output,
             fingerprint=_fingerprint(
@@ -732,6 +740,15 @@ class BuildingStage:
                 StageDiagnostic(
                     code="buildings.block_layout_comparison",
                     message=f"Whole-block layouts selected: {selected_blocks}/{compared_blocks}",
+                    level=StageDiagnosticLevel.INFO,
+                ),
+                StageDiagnostic(
+                    code="buildings.archetype_trials",
+                    message=(
+                        f"Layout trials by type: {dict(sorted(attempted_types.items()))}; "
+                        f"nonempty: {dict(sorted(feasible_types.items()))}; "
+                        f"selected buildings: {dict(sorted(selected_types.items()))}"
+                    ),
                     level=StageDiagnosticLevel.INFO,
                 ),
                 StageDiagnostic(
@@ -884,8 +901,6 @@ def _layout_groups(
     }
     alternatives: dict[str, _ResolvedBuildingSource] = {}
     for block_id, group in by_block.items():
-        if len(group) < 2:
-            continue
         first = group[0]
         if any(
             item.source.source_kind is not BuildingEnvelopeSourceKind.PARCEL

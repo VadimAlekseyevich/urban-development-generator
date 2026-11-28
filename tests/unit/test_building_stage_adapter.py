@@ -38,12 +38,12 @@ from core.urban_generator.domain import (
     TerritorySnapshot,
     WorldStateContract,
 )
-from core.urban_generator.roads import NodedRoad, RoadGraphBuilder, RoadGraphInput
 from core.urban_generator.infrastructure import (
     InfrastructureCandidateGeometry,
     InfrastructureCandidateGeometryKind,
     InfrastructureCandidateSource,
 )
+from core.urban_generator.roads import NodedRoad, RoadGraphBuilder, RoadGraphInput
 from core.urban_generator.stages.blocks import (
     BlocksAndParcelsStage,
     BlocksAndParcelsStageConfig,
@@ -419,6 +419,9 @@ def test_whole_block_layout_replaces_parcels_without_double_counting_area() -> N
     assert subject.geometry.area == 348
     assert result.output.area_metrics.summary.coverage_ratio == 348 / 1600
     assert subject.attributes.source_id == result.output.blocks[0].block_id
+    diagnostic = next(item for item in result.diagnostics
+                      if item.code == "buildings.archetype_trials")
+    assert "'courtyard': 1" in diagnostic.message
     assert result.fingerprint == BuildingStage().execute(
         snapshot=snapshot, context=context, stage_input=stage_input, config=config,
     ).fingerprint
@@ -449,6 +452,7 @@ def test_school_reservation_excludes_buildings_without_changing_site_denominator
         config=config,
     )
     assert result.output.reserved_school_sites == (reservation,)
+    assert any(item.code == "buildings.archetype_trials" for item in result.diagnostics)
     assert all(not item.geometry.intersects(site) for item in result.output.accepted_proposals)
     assert result.output.area_metrics.summary.site_area_m2 == (
         control.output.area_metrics.summary.site_area_m2

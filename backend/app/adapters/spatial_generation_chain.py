@@ -335,6 +335,11 @@ class SpatialGenerationInputResolver(EarlyGenerationInputResolver):
                 buildings=buildings.area_subjects, fixed_facilities=facilities,
                 fixed_building_footprints=tuple(item.geometry for item in footprints),
                 reserved_school_sites=buildings.reserved_school_sites,
+                site_obstacles=tuple(
+                    geom for layer in _require(
+                        outputs, PrepareSnapshotStage.name, ConstraintMaskStageInput,
+                    ).geometry_layers for geom in layer.geometries
+                ) if config.design_school_buildings else (),
             )
             parts = (
                 *(ref.source_ref for ref in (
