@@ -1,8 +1,10 @@
 import pytest
 from shapely.geometry import LineString, MultiLineString, Point
 
-from core.urban_generator.domain import NetworkPoint
+from core.urban_generator.domain import NetworkPoint, WorldStateContract
 from core.urban_generator.roads import (
+    RoadGraphBuilder,
+    RoadGraphInput,
     SemanticJunction,
     SemanticNoder,
     SemanticNodingError,
@@ -259,3 +261,52 @@ def test_empty_input_returns_empty_bounded_result() -> None:
     assert result.junctions == ()
     assert result.diagnostics.road_count == 0
     assert result.diagnostics.candidate_pair_count == 0
+
+
+def test_utm_crossing_creates_real_graph_connection_despite_split_roundoff() -> None:
+    first = _road("a", [(500000.17, 6050000.13), (500100.49, 6050099.12)])
+    second = _road("b", [(500000.21, 6050100.13), (500100.11, 6050000.14)])
+    noder = SemanticNoder(working_srid=WORKING_SRID)
+    result = noder.node((first, second))
+    point = first.geometry.intersection(second.geometry)
+    assert isinstance(point, Point)
+    junction = (point.x, point.y)
+    assert len(result.junctions) == 1
+    assert tuple(len(road.parts) for road in result.roads) == (2, 2)
+    for original, noded in zip((first, second), result.roads, strict=True):
+        assert _coords(noded.parts[0])[-1] == _coords(noded.parts[1])[0] == junction
+        assert sum(part.length for part in noded.parts) == pytest.approx(
+            original.geometry.length, rel=0, abs=1e-6,
+        )
+        assert MultiLineString(noded.parts).hausdorff_distance(original.geometry) <= 1e-6
+    graph = RoadGraphBuilder(working_srid=WORKING_SRID).build(tuple(
+        RoadGraphInput(road, WorldStateContract.fixed_source()) for road in result.roads
+    ))
+    assert graph.diagnostics.component_count == 1
+    assert len(graph.nodes) == 5
+    assert len(graph.edges) == 4
+    assert noder.node((second, first)).junctions == result.junctions
+
+    # Precision handling must not connect grade-separated road crossings.
+    upper = SemanticRoad("upper", second.geometry, layer=1, bridge=True)
+    separated = noder.node((first, upper))
+    assert separated.junctions == ()
+    assert tuple(len(road.parts) for road in separated.roads) == (1, 1)
+
+
+def test_utm_multiple_junctions_preserve_road_direction_and_interior_vertex() -> None:
+    road = _road("a", [
+        (500100.49, 6050099.12), (500000.17, 6050000.13), (499980.1, 6050010.2),
+    ])
+    cross = _road("b", [(500000.21, 6050100.13), (500100.11, 6050000.14)])
+    vertical = _road("c", [(500075.0, 6050000.0), (500075.0, 6050100.0)])
+    result = SemanticNoder(working_srid=WORKING_SRID).node((road, cross, vertical))
+    parts = result.roads[0].parts
+    assert len(parts) == 3
+    assert _coords(parts[0])[0] == (500100.49, 6050099.12)
+    assert _coords(parts[-1])[-1] == (499980.1, 6050010.2)
+    assert (500000.17, 6050000.13) in _coords(parts[-1])
+    assert all(
+        _coords(a)[-1] == _coords(b)[0] for a, b in zip(parts, parts[1:], strict=False)
+    )
+    assert MultiLineString(parts).hausdorff_distance(road.geometry) <= 1e-6

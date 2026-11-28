@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from math import isfinite
+from math import hypot, isfinite
 
 from shapely.geometry import GeometryCollection, LineString, MultiLineString, MultiPoint, Point
 from shapely.geometry.base import BaseGeometry
-from shapely.ops import split
+from shapely.ops import split, substring
 from shapely.strtree import STRtree
 
 from core.urban_generator.domain.crs import require_working_crs
@@ -13,6 +13,7 @@ from core.urban_generator.domain.network import NetworkPoint
 
 DEFAULT_MAX_ROAD_PARTS = 500_000
 DEFAULT_MAX_CANDIDATE_PAIRS = 2_000_000
+_JUNCTION_ROUNDOFF_M = 1e-6
 
 
 class SemanticNodingError(ValueError):
@@ -330,7 +331,55 @@ def _split_line_ordered(line: LineString, points: tuple[Point, ...]) -> tuple[Li
         ordered.append((start_position, geometry))
 
     ordered.sort(key=lambda item: item[0])
-    return tuple(geometry for _, geometry in ordered)
+    parts = tuple(geometry for _, geometry in ordered)
+    endpoints = {tuple(part.coords[index]) for part in parts for index in (0, -1)}
+    if all((point.x, point.y) in endpoints for point in points):
+        return parts
+
+    # GEOS intersection can produce a shared point that is a fraction of a
+    # micrometre off either line at UTM coordinates. Exact split then silently
+    # leaves the road intact, even though the noder recorded a junction.
+    return _split_at_projected_points(line, points)
+
+
+def _split_at_projected_points(
+    line: LineString, points: tuple[Point, ...],
+) -> tuple[LineString, ...]:
+    """Split by linear reference, retaining the exact shared junction coordinates.
+
+    Only previously computed intersections reach this fallback; it never
+    discovers new junctions by proximity or bypasses grade separation.
+    """
+    interior = []
+    for point in points:
+        if line.distance(point) > _JUNCTION_ROUNDOFF_M:
+            raise SemanticNodingError("junction is not on its road within numerical precision")
+        interior.append((float(line.project(point)), (float(point.x), float(point.y))))
+    cuts = [
+        (0.0, tuple(line.coords[0])),
+        *sorted(interior),
+        (float(line.length), tuple(line.coords[-1])),
+    ]
+    parts: list[LineString] = []
+    for (start_pos, start), (end_pos, end) in zip(cuts, cuts[1:], strict=False):
+        original = substring(line, start_pos, end_pos)
+        coords = tuple(original.coords)
+        if (
+            hypot(start[0] - coords[0][0], start[1] - coords[0][1]) > _JUNCTION_ROUNDOFF_M
+            or hypot(end[0] - coords[-1][0], end[1] - coords[-1][1]) > _JUNCTION_ROUNDOFF_M
+        ):
+            raise SemanticNodingError("junction projection exceeds numerical precision")
+        path = (start, *coords[1:-1], end)
+        if all(coordinate == start for coordinate in path):
+            continue
+        part = LineString(path)
+        if not part.is_valid or part.length <= 0.0:
+            raise SemanticNodingError("junction split produced invalid road part")
+        parts.append(part)
+    endpoints = {tuple(part.coords[index]) for part in parts for index in (0, -1)}
+    if not parts or any((point.x, point.y) not in endpoints for point in points):
+        raise SemanticNodingError("junction split did not preserve all computed junctions")
+    return tuple(parts)
 
 
 def _require_road_id(value: str) -> None:

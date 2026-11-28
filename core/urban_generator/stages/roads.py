@@ -312,7 +312,7 @@ class RoadStage:
             )
         if fixed_attachment is not None and not fixed_attachment.complete:
             warnings.append(
-                "one or more generated road components are not attached to the fixed network"
+                "anchor attachment search did not attach every planned component"
             )
         level = (
             StageDiagnosticLevel.WARNING
@@ -325,6 +325,24 @@ class RoadStage:
             f"road-only excluded cells: "
             f"{routing_mask.excluded_count - value.hard_mask.excluded_count}"
         )
+        components = graph.diagnostics.components
+        source_only = sum(item.source_edge_count == item.edge_count for item in components)
+        generated_only = sum(item.source_edge_count == 0 for item in components)
+        mixed = len(components) - source_only - generated_only
+        message += (
+            f"; source graph components: "
+            f"{fixed_graph.diagnostics.component_count if fixed_graph else 0}"
+            f"; final components: {source_only} source-only, "
+            f"{mixed} mixed, {generated_only} generated-only"
+        )
+        if fixed_attachment is not None:
+            attachment = fixed_attachment.diagnostics
+            message += (
+                f"; anchor attachments: {attachment.attached_component_count}/"
+                f"{attachment.component_count}, {attachment.no_fixed_node_count} no target, "
+                f"{attachment.no_path_count} no path, "
+                f"{attachment.search_limit_reached_count} search limit"
+            )
         if warnings:
             message += "; " + "; ".join(warnings)
 
