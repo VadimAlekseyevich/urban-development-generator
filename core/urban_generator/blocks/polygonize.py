@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from math import isfinite
+from math import isclose, isfinite
 
-from shapely import normalize
+from shapely import make_valid, normalize
 from shapely.geometry import LineString, Polygon
+from shapely.geometry.base import BaseGeometry
 from shapely.ops import polygonize_full
+from shapely.strtree import STRtree
 
 from core.urban_generator.domain.crs import WorkingCRS, require_working_crs
 from core.urban_generator.roads.road_graph import RoadGraph
@@ -57,6 +59,8 @@ class BlockPolygonizationDiagnostics:
     cut_edge_count: int
     dangle_edge_count: int
     invalid_ring_count: int
+    repaired_candidate_count: int = 0
+    repaired_part_count: int = 0
 
     @property
     def non_polygonized_line_count(self) -> int:
@@ -125,33 +129,47 @@ class RoadNetworkBlockPolygonizer:
         polygons, cuts, dangles, invalid_rings = polygonize_full(ordered_lines)
 
         normalized_polygons: list[Polygon] = []
+        repaired_indexes: list[int] = []
+        repaired_count = 0
         for geometry in polygons.geoms:
             if not isinstance(geometry, Polygon):
                 raise BlockPolygonizationError(
                     "polygonize_full returned a non-Polygon candidate"
                 )
-            normalized_geometry = normalize(geometry)
-            if not isinstance(normalized_geometry, Polygon):
-                raise BlockPolygonizationError(
-                    "normalized candidate block must remain a Polygon"
-                )
-            if (
-                normalized_geometry.is_empty
-                or not normalized_geometry.is_valid
-                or normalized_geometry.has_z
-                or not isfinite(float(normalized_geometry.area))
-                or normalized_geometry.area <= 0.0
-            ):
-                raise BlockPolygonizationError(
-                    "polygonize_full returned an invalid candidate block"
-                )
-            normalized_polygons.append(normalized_geometry)
-
+            repaired = not geometry.is_valid
+            # Repair only polygonal surfaces, never the source road graph.
+            parts = _polygon_parts(make_valid(geometry) if repaired else geometry)
+            if not parts:
+                raise BlockPolygonizationError("candidate block repair yielded no polygonal area")
+            if repaired:
+                if not isclose(
+                    sum(part.area for part in parts),
+                    geometry.area,
+                    rel_tol=1e-9,
+                    abs_tol=1e-8,
+                ):
+                    raise BlockPolygonizationError("candidate block repair changed polygon area")
+                repaired_count += 1
+            for part in parts:
+                normalized_geometry = normalize(part)
+                if (
+                    not isinstance(normalized_geometry, Polygon)
+                    or normalized_geometry.is_empty
+                    or not normalized_geometry.is_valid
+                    or normalized_geometry.has_z
+                    or not isfinite(float(normalized_geometry.area))
+                    or normalized_geometry.area <= 0.0
+                ):
+                    raise BlockPolygonizationError("invalid block after surface repair")
+                if repaired:
+                    repaired_indexes.append(len(normalized_polygons))
+                normalized_polygons.append(normalized_geometry)
         if len(normalized_polygons) > self.max_candidate_blocks:
             raise BlockPolygonizationError(
                 "candidate block limit exceeded: "
                 f"{len(normalized_polygons)} > {self.max_candidate_blocks}"
             )
+        _check_repaired_overlaps(normalized_polygons, repaired_indexes)
 
         normalized_polygons.sort(key=lambda geometry: geometry.wkb_hex)
         blocks = tuple(
@@ -166,12 +184,40 @@ class RoadNetworkBlockPolygonizer:
             cut_edge_count=len(cuts.geoms),
             dangle_edge_count=len(dangles.geoms),
             invalid_ring_count=len(invalid_rings.geoms),
+            repaired_candidate_count=repaired_count,
+            repaired_part_count=len(repaired_indexes),
         )
         return BlockPolygonizationResult(
             working_crs=self.working_crs,
             blocks=blocks,
             diagnostics=diagnostics,
         )
+
+
+def _polygon_parts(geometry: BaseGeometry) -> tuple[Polygon, ...]:
+    if isinstance(geometry, Polygon):
+        return (geometry,) if not geometry.is_empty else ()
+    if geometry.geom_type in {"MultiPolygon", "GeometryCollection"}:
+        return tuple(part for child in geometry.geoms for part in _polygon_parts(child))
+    return ()
+
+
+def _check_repaired_overlaps(polygons: list[Polygon], indexes: list[int]) -> None:
+    """Reject ambiguous repairs rather than publish overlapping blocks."""
+    if not indexes:
+        return
+    tree = STRtree(polygons)
+    comparisons = 0
+    for index in indexes:
+        polygon = polygons[index]
+        for other in tree.query(polygon, predicate="intersects"):
+            if index == int(other):
+                continue
+            comparisons += 1
+            if comparisons > 1_000_000:
+                raise BlockPolygonizationError("block repair overlap check budget exceeded")
+            if polygon.intersection(polygons[int(other)]).area > 1e-8:
+                raise BlockPolygonizationError("candidate block repair overlaps another face")
 
 
 def _canonical_line_key(geometry: LineString) -> tuple[tuple[float, float], ...]:
