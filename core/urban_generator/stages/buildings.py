@@ -608,7 +608,8 @@ class BuildingStage:
                             )
                         if (
                             len(variants) > 1
-                            and candidate_profile.footprint_strategy is BuildingFootprintStrategy.BAR
+                            and candidate_profile.footprint_strategy
+                            is BuildingFootprintStrategy.BAR
                             and proposals
                         ):
                             size_groups.setdefault(layout_axis is not None, []).append(
