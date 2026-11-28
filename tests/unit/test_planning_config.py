@@ -150,3 +150,15 @@ def test_refined_road_profile_changes_only_road_geometry_policy() -> None:
         name for name in baseline["stages"]
         if baseline["stages"][name] != refined["stages"][name]
     } == {"roads"}
+
+
+def test_straight_road_profile_preserves_previous_profiles() -> None:
+    previous = build_planning_config(PlanningParameters(road_geometry_profile="refined"))
+    straight = build_planning_config(PlanningParameters(road_geometry_profile="straight"))
+    old = previous["stages"]["roads"]["config"]
+    new = straight["stages"]["roads"]["config"]
+    assert old["straighten_routes_before_noding"] is False
+    assert new["straighten_routes_before_noding"] is True
+    assert {key for key in old if old[key] != new[key]} == {"straighten_routes_before_noding"}
+    assert {key for key in previous["stages"]
+            if previous["stages"][key] != straight["stages"][key]} == {"roads"}

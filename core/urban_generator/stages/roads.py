@@ -61,7 +61,10 @@ from core.urban_generator.roads.fixed_network_attachment import (
     FixedNetworkAttachmentResult,
     propose_component_links,
 )
-from core.urban_generator.roads.geometry_refinement import refine_road_geometry
+from core.urban_generator.roads.geometry_refinement import (
+    refine_road_geometry,
+    straighten_generated_routes,
+)
 from core.urban_generator.roads.semantic_noding import NodedRoad, _split_at_projected_points
 from core.urban_generator.stages.catalog import ROADS_STAGE, ZONING_STAGE
 from core.urban_generator.stages.zoning import ZoningStageOutput
@@ -116,10 +119,13 @@ class RoadStageConfig:
     metrics_policy: RoadMetricsPolicy = RoadMetricsPolicy()
     fixed_attachment_policy: FixedNetworkAttachmentPolicy | None = None
     geometry_simplification_cell_fraction: float = 0.0
+    straighten_routes_before_noding: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.endpoint_snapping, EndpointRoadSnappingPolicy):
             raise TypeError("endpoint_snapping must be EndpointRoadSnappingPolicy")
+        if not isinstance(self.straighten_routes_before_noding, bool):
+            raise TypeError("straighten_routes_before_noding must be bool")
         fraction = self.geometry_simplification_cell_fraction
         if isinstance(fraction, bool) or not isfinite(fraction) or not 0 <= fraction <= 1:
             raise ValueError("geometry_simplification_cell_fraction must be between 0 and 1")
@@ -254,6 +260,17 @@ class RoadStage:
                     RoadClassificationOrigin.BASELINE_GENERATED
                 )
 
+        raw_generated = tuple(generated_roads)
+        straightening = None
+        straightening_fallback = False
+        if config.straighten_routes_before_noding:
+            straightening = straighten_generated_routes(
+                raw_generated, suitability=routing_suitability,
+                forbidden=value.forbidden_geometries,
+                suitability_penalty_weight=config.least_cost_policy.suitability_penalty_weight,
+            )
+            generated_roads = list(straightening.roads)
+
         all_roads = fixed_semantic + tuple(generated_roads)
         states = {
             **{
@@ -278,6 +295,27 @@ class RoadStage:
         graph, removed_crossings = _remove_forbidden_generated_edges(
             graph, value.forbidden_geometries,
         )
+
+        # Recomputed intersections can eliminate incidental connectivity.
+        # Compare the real graph against the raw routes; do not trade away
+        # connectivity or accept more forbidden crossings for nicer geometry.
+        if straightening is not None and straightening.changed_routes:
+            raw_roads = fixed_semantic + raw_generated
+            raw_graph = self._build_graph(
+                roads=raw_roads, states=states, working_srid=working_srid,
+                endpoint_policy=config.endpoint_snapping, cleanup_policy=config.cleanup_policy,
+            )
+            assert raw_graph is not None
+            raw_graph, raw_removed = _remove_forbidden_generated_edges(
+                raw_graph, value.forbidden_geometries,
+            )
+            if (
+                graph.diagnostics.component_count > raw_graph.diagnostics.component_count
+                or removed_crossings > raw_removed
+            ):
+                graph, removed_crossings = raw_graph, raw_removed
+                all_roads = raw_roads
+                straightening_fallback = True
 
         repairs: tuple[SemanticRoad, ...] = ()
         proposed_links = 0
@@ -410,6 +448,14 @@ class RoadStage:
             f"; final components: {source_only} source-only, "
             f"{mixed} mixed, {generated_only} generated-only"
         )
+        if straightening is not None:
+            message += (
+                f"; route straightening: {straightening.changed_routes} routes simplified, "
+                f"{straightening.removed_vertices} vertices removed, "
+                f"route length {straightening.original_length_m:.2f} -> "
+                f"{straightening.refined_length_m:.2f} m; "
+                f"topology fallback: {straightening_fallback}"
+            )
         if config.geometry_simplification_cell_fraction > 0:
             message += (
                 f"; vector refinement: {refinement.simplified_edges} edges simplified, "

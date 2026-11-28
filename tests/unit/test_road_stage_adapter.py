@@ -27,7 +27,10 @@ from core.urban_generator.roads.endpoint_snapping import EndpointRoadSnappingPol
 from core.urban_generator.roads.fixed_network_attachment import (
     FixedNetworkAttachmentPolicy,
 )
-from core.urban_generator.roads.geometry_refinement import refine_road_geometry
+from core.urban_generator.roads.geometry_refinement import (
+    refine_road_geometry,
+    straighten_generated_routes,
+)
 from core.urban_generator.roads.road_graph import RoadGraph, RoadGraphBuilder, RoadGraphInput
 from core.urban_generator.roads.semantic_noding import NodedRoad
 from core.urban_generator.stages import (
@@ -416,3 +419,56 @@ def test_vector_refinement_respects_excluded_raster_cells() -> None:
     )
     assert result.rejected_constraints == 1
     assert result.graph.edges == graph.edges
+
+
+def test_straight_routes_remove_long_raster_staircase_before_noding() -> None:
+    context = _context(RunMode.FROM_SCRATCH)
+    _, suitability, _ = _upstream(_snapshot(context.mode), context)
+    line = LineString(((0.5, 0.5), (1.5, 0.5), (2.5, 1.5), (3.5, 1.5), (5.5, 3.5)))
+    road = SemanticRoad("generated:staircase", line)
+    result = straighten_generated_routes(
+        (road,), suitability=suitability, forbidden=(), suitability_penalty_weight=1,
+    )
+    assert result.changed_routes == 1
+    assert result.removed_vertices == 3
+    assert result.roads[0].geometry.equals_exact(LineString((line.coords[0], line.coords[-1])), 0)
+    assert result.refined_length_m < result.original_length_m
+    assert result == straighten_generated_routes(
+        (road,), suitability=suitability, forbidden=(), suitability_penalty_weight=1,
+    )
+
+
+def test_straight_routes_keep_detour_for_vector_and_raster_obstacles() -> None:
+    context = _context(RunMode.FROM_SCRATCH)
+    _, suitability, _ = _upstream(_snapshot(context.mode), context)
+    line = LineString(((0.5, 0.5), (0.5, 4.5), (5.5, 4.5), (5.5, 0.5)))
+    road = SemanticRoad("generated:detour", line)
+    obstacle = box(2, 0, 4, 3)
+    excluded = suitability.hard_excluded_mask.copy()
+    excluded[3:6, 2:4] = True
+    valid = suitability.valid_mask & ~excluded
+    constrained = replace(
+        suitability, hard_excluded_mask=excluded, valid_mask=valid,
+        scores=np.where(valid, suitability.scores, 0.0),
+    )
+    for raster, forbidden in ((suitability, (obstacle,)), (constrained, ())):
+        result = straighten_generated_routes(
+            (road,), suitability=raster, forbidden=forbidden, suitability_penalty_weight=1,
+        )
+        geometry = result.roads[0].geometry
+        assert not geometry.intersects(obstacle)
+        assert geometry.length >= 5.0
+
+
+def test_straight_routes_do_not_replace_cheaper_suitability_detour() -> None:
+    context = _context(RunMode.FROM_SCRATCH)
+    _, suitability, _ = _upstream(_snapshot(context.mode), context)
+    line = LineString(((0.5, 2.5), (0.5, 3.5), (5.5, 3.5), (5.5, 2.5)))
+    scores = suitability.scores.copy()
+    scores[3, 1:5] = 0.2
+    weighted = replace(suitability, scores=scores)
+    result = straighten_generated_routes(
+        (SemanticRoad("generated:cost", line),), suitability=weighted,
+        forbidden=(), suitability_penalty_weight=10,
+    )
+    assert result.roads[0].geometry.length > 5

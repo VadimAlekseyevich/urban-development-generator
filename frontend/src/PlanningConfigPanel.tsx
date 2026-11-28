@@ -18,7 +18,7 @@ const FIELDS = [
 export type PlanningValues = Record<string, string>
 export const initialPlanningValues = (): PlanningValues => ({
   ...Object.fromEntries(FIELDS.map((field) => [field.key, String(field.initial)])),
-  building_profile: 'point', infrastructure_profile: 'clinic', road_geometry_profile: 'refined',
+  building_profile: 'point', infrastructure_profile: 'clinic', road_geometry_profile: 'straight',
 })
 
 const BASIC = new Set<string>([
@@ -38,7 +38,7 @@ export async function buildPlanningConfig(
     suitability_source: source,
     building_profile: values.building_profile ?? 'point',
     infrastructure_profile: values.infrastructure_profile ?? 'clinic',
-    road_geometry_profile: values.road_geometry_profile ?? 'refined',
+    road_geometry_profile: values.road_geometry_profile ?? 'straight',
   }
   for (const field of FIELDS) {
     const raw = values[field.key]
@@ -152,13 +152,14 @@ export function PlanningConfigPanel({ values, source, disabled, onChange, onSour
       <section className="planning-group">
         <h3>Дорожная сеть</h3>
         <label>Геометрия дорог
-          <select aria-label="Геометрия дорог" value={values.road_geometry_profile ?? 'refined'}
+          <select aria-label="Геометрия дорог" value={values.road_geometry_profile ?? 'straight'}
             onChange={(event) => onChange({ ...values, road_geometry_profile: event.target.value })}>
-            <option value="refined">Уточнённые трассы</option>
+            <option value="straight">Прямые трассы с обходом препятствий</option>
+            <option value="refined">Уточнение после построения графа (сравнение)</option>
             <option value="grid">Растровые трассы (контроль)</option>
           </select>
         </label>
-        <p className="helper-text">Уточнение удаляет лишние повороты без переноса узлов и пересечений. Контроль сохраняет исходные растровые трассы.</p>
+        <p className="helper-text">Прямые трассы проверяются до формирования перекрёстков. Препятствия и стоимость маршрута учитываются, растровый вариант сохранён для сравнения.</p>
       </section>
       <details className="run-advanced">
         <summary>Дополнительные параметры алгоритмов</summary>
