@@ -202,3 +202,18 @@ def test_street_extend_profile_only_changes_attachment_policy() -> None:
     assert old["fixed_attachment_policy"]["prefer_street_extensions"] is False
     assert {key for key in first["stages"]
             if first["stages"][key] != extend["stages"][key]} == {"roads"}
+
+
+def test_street_gaps_profile_only_adds_component_gap_preference() -> None:
+    extend = build_planning_config(PlanningParameters(road_geometry_profile="street_extend"))
+    gaps = build_planning_config(PlanningParameters(road_geometry_profile="street_gaps"))
+    old, new = (item["stages"]["roads"]["config"] for item in (extend, gaps))
+    assert {key for key in old if old[key] != new[key]} == {"fixed_attachment_policy"}
+    before, after = old["fixed_attachment_policy"], new["fixed_attachment_policy"]
+    assert {key for key in before if before[key] != after[key]} == {
+        "prefer_aligned_component_gaps",
+    }
+    assert after["prefer_aligned_component_gaps"] is True
+    assert before["prefer_aligned_component_gaps"] is False
+    assert {key for key in extend["stages"]
+            if extend["stages"][key] != gaps["stages"][key]} == {"roads"}

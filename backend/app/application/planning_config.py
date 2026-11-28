@@ -112,6 +112,7 @@ class PlanningParameters(BaseModel):
     road_anchors: int = Field(default=24, ge=3, le=64)
     road_geometry_profile: Literal[
         "grid", "refined", "straight", "balanced", "integrated", "street_first", "street_extend",
+        "street_gaps",
     ] = "grid"
     max_block_area_m2: float = Field(default=20000, ge=400, le=100000)
     building_profile: Literal["point", "mixed"] = "point"
@@ -271,12 +272,12 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
             growth_policy=RuleBasedRoadGrowthPolicy(
                 max_anchor_degree=(
                     4 if p.road_geometry_profile in (
-                        "balanced", "integrated", "street_first", "street_extend",
+                        "balanced", "integrated", "street_first", "street_extend", "street_gaps",
                     ) else None
                 ),
                 minimum_detour_ratio=(
                     1.5 if p.road_geometry_profile in (
-                        "balanced", "integrated", "street_first", "street_extend",
+                        "balanced", "integrated", "street_first", "street_extend", "street_gaps",
                     ) else None
                 ),
             ),
@@ -285,19 +286,23 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
             ),
             fixed_attachment_policy=FixedNetworkAttachmentPolicy(
                 max_distance_m=500,
-                prefer_street_extensions=p.road_geometry_profile == "street_extend",
+                prefer_street_extensions=p.road_geometry_profile in (
+                    "street_extend", "street_gaps",
+                ),
+                prefer_aligned_component_gaps=p.road_geometry_profile == "street_gaps",
             ),
             geometry_simplification_cell_fraction=(
                 0.0 if p.road_geometry_profile == "grid" else 0.75
             ),
             straighten_routes_before_noding=p.road_geometry_profile in (
-                "straight", "balanced", "integrated", "street_first", "street_extend",
+                "straight", "balanced", "integrated", "street_first",
+                "street_extend", "street_gaps",
             ),
             reuse_existing_street_corridors=p.road_geometry_profile in (
-                "integrated", "street_first", "street_extend",
+                "integrated", "street_first", "street_extend", "street_gaps",
             ),
             screen_existing_street_access=p.road_geometry_profile in (
-                "street_first", "street_extend",
+                "street_first", "street_extend", "street_gaps",
             ),
         )),
         ("blocks_and_parcels", BlocksAndParcelsStageConfig(

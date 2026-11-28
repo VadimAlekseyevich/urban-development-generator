@@ -7,7 +7,7 @@ from math import ceil, floor, hypot, isfinite
 
 import numpy as np
 from scipy.ndimage import label
-from shapely.geometry import LineString, Point
+from shapely.geometry import LineString, MultiPoint, Point
 from shapely.geometry.base import BaseGeometry
 from shapely.strtree import STRtree
 
@@ -54,6 +54,7 @@ class FixedNetworkAttachmentPolicy:
     max_attachments: int = 64
     max_fixed_nodes: int = DEFAULT_MAX_SNAP_TARGETS
     prefer_street_extensions: bool = False
+    prefer_aligned_component_gaps: bool = False
 
     def __post_init__(self) -> None:
         if (
@@ -67,6 +68,8 @@ class FixedNetworkAttachmentPolicy:
             )
         if not isinstance(self.prefer_street_extensions, bool):
             raise FixedNetworkAttachmentError("prefer_street_extensions must be bool")
+        if not isinstance(self.prefer_aligned_component_gaps, bool):
+            raise FixedNetworkAttachmentError("prefer_aligned_component_gaps must be bool")
         for field_name in ("max_attachments", "max_fixed_nodes"):
             value = getattr(self, field_name)
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
@@ -452,6 +455,8 @@ def _extension_segment(
     limit: float,
     obstacles: STRtree | None,
     source_index: STRtree | None,
+    *,
+    allow_target_contact: bool = False,
 ) -> LineString | None:
     start = (endpoint.x_m, endpoint.y_m)
     end = (target.x_m, target.y_m)
@@ -468,13 +473,44 @@ def _extension_segment(
         return None
     if _segment_cost(start, end, suitability, weight) > limit + 1e-9:
         return None
-    # An extension may meet its own source endpoint, but must not duplicate or
-    # cross another existing street. The regular noder remains authoritative.
+    # Only explicitly selected endpoints may touch other roads.
     if source_index is not None:
+        contacts = MultiPoint((start, end)) if allow_target_contact else Point(start)
         for index in source_index.query(line, predicate="intersects"):
-            if not line.intersection(source_index.geometries[index]).equals(Point(start)):
+            if not contacts.covers(line.intersection(source_index.geometries[index])):
                 return None
     return line
+
+
+@dataclass(frozen=True, slots=True)
+class ComponentLinkProposal:
+    links: tuple[LineString, ...]
+    eligible_nodes: tuple[int, ...]
+    access_cuts: dict[str, tuple[Point, ...]]
+    aligned_gap_indices: tuple[int, ...] = ()
+
+
+def _aligned_gap_segment(
+    a: _FixedTarget,
+    b: _FixedTarget,
+    directions: dict[str, tuple[float, float]],
+    suitability: WeightedSuitabilityResult,
+    weight: float,
+    limit: float,
+    obstacles: STRtree | None,
+    graph_index: STRtree,
+) -> LineString | None:
+    da, db = directions.get(a.node_id), directions.get(b.node_id)
+    if da is None or db is None:
+        return None
+    dx, dy = a.point.x_m - b.point.x_m, a.point.y_m - b.point.y_m
+    distance = hypot(dx, dy)
+    if distance <= 1e-9 or (dx * db[0] + dy * db[1]) / distance < _EXTENSION_MIN_COSINE:
+        return None
+    return _extension_segment(
+        a.point, b.point, da, suitability, weight, limit, obstacles, graph_index,
+        allow_target_contact=True,
+    )
 
 
 def propose_component_links(
@@ -486,7 +522,28 @@ def propose_component_links(
     policy: FixedNetworkAttachmentPolicy,
     pair_policy: LeastCostConnectorPolicy,
     forbidden: tuple[BaseGeometry, ...],
+    extension_road_ids: frozenset[str] = frozenset(),
 ) -> tuple[tuple[LineString, ...], tuple[int, ...], dict[str, tuple[Point, ...]]]:
+    """Compatibility entry point for callers that need only repair geometry."""
+    proposal = propose_component_links_detailed(
+        graph=graph, ground_road_ids=ground_road_ids, suitability=suitability,
+        hard_mask=hard_mask, policy=policy, pair_policy=pair_policy, forbidden=forbidden,
+        extension_road_ids=extension_road_ids,
+    )
+    return proposal.links, proposal.eligible_nodes, proposal.access_cuts
+
+
+def propose_component_links_detailed(
+    *,
+    graph: RoadGraph,
+    ground_road_ids: frozenset[str],
+    suitability: WeightedSuitabilityResult,
+    hard_mask: HardExclusionMask,
+    policy: FixedNetworkAttachmentPolicy,
+    pair_policy: LeastCostConnectorPolicy,
+    forbidden: tuple[BaseGeometry, ...],
+    extension_road_ids: frozenset[str] = frozenset(),
+) -> ComponentLinkProposal:
     """Propose bounded A* links between actual post-noding graph components.
 
     Prefer exact nodes on ground-level roads in traversable raster cells.
@@ -497,12 +554,12 @@ def propose_component_links(
     The caller must re-node, apply the vector guard and validate the result.
     """
     if graph.diagnostics.component_count <= 1:
-        return (), (), {}
+        return ComponentLinkProposal((), (), {})
     if (
         graph.diagnostics.component_count > policy.max_attachments + 1
         or len(graph.nodes) > policy.max_fixed_nodes
     ):
-        return (), (), {}
+        return ComponentLinkProposal((), (), {})
 
     parent = {node.node.node_id: node.node.node_id for node in graph.nodes}
     for edge in graph.edges:
@@ -583,10 +640,12 @@ def propose_component_links(
     eligible = tuple(len(ids) for ids in access_ids)
     selected_cuts: dict[str, list[Point]] = {}
 
-    def result() -> tuple[tuple[LineString, ...], tuple[int, ...], dict[str, tuple[Point, ...]]]:
-        return tuple(links), eligible, {
-            edge_id: tuple(points) for edge_id, points in selected_cuts.items()
-        }
+    def result() -> ComponentLinkProposal:
+        return ComponentLinkProposal(
+            tuple(links), eligible,
+            {edge_id: tuple(points) for edge_id, points in selected_cuts.items()},
+            tuple(aligned_gap_indices),
+        )
 
     index = SpatialSnapIndex(
         targets=tuple(
@@ -598,6 +657,14 @@ def propose_component_links(
     obstacle_index = STRtree(forbidden) if forbidden else None
     connector = LeastCostConnector()
     links: list[LineString] = []
+    aligned_gap_indices: list[int] = []
+    directions = (
+        _dead_end_directions(graph, extension_road_ids & ground_road_ids)
+        if policy.prefer_aligned_component_gaps
+        and np.array_equal(suitability.hard_excluded_mask, hard_mask.excluded)
+        else {}
+    )
+    graph_index = STRtree([edge.geometry for edge in graph.edges]) if directions else None
     comparisons = 0
     for rank, group in enumerate(access_ids[1:], start=1):
         pairs: list[tuple[float, str, str]] = []
@@ -619,8 +686,33 @@ def propose_component_links(
                     continue
                 pairs.append((match.distance_m, node_id, other_id))
 
+        ordered_pairs = sorted(pairs)
+        # Do not complete arbitrary dead ends within an already connected graph.
+        preferred = False
+        if directions and graph_index is not None and ordered_pairs:
+            limit = min(
+                _EXTENSION_MAX_M,
+                4 * min(suitability.grid.cell_width_m, suitability.grid.cell_height_m),
+                ordered_pairs[0][0] * _EXTENSION_DISTANCE_FACTOR,
+            )
+            for distance, first, second in ordered_pairs[:_MAX_ROUTE_ATTEMPTS]:
+                if distance > limit:
+                    break
+                gap = _aligned_gap_segment(
+                    targets[first], targets[second], directions, suitability,
+                    pair_policy.suitability_penalty_weight, limit, obstacle_index, graph_index,
+                )
+                if gap is None or any(gap.intersects(previous) for previous in links):
+                    continue
+                aligned_gap_indices.append(len(links))
+                links.append(gap)
+                preferred = True
+                break
+        if preferred:
+            continue
+
         tried_cells: set[tuple[int, int, int, int]] = set()
-        for _, first, second in sorted(pairs):
+        for _, first, second in ordered_pairs:
             a, b = targets[first], targets[second]
             cell_pair = (a.raster_row, a.raster_col, b.raster_row, b.raster_col)
             if cell_pair in tried_cells:

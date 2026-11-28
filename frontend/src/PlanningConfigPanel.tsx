@@ -154,6 +154,7 @@ export function PlanningConfigPanel({ values, source, disabled, onChange, onSour
         <label>Геометрия дорог
           <select aria-label="Геометрия дорог" value={values.road_geometry_profile ?? 'integrated'}
             onChange={(event) => onChange({ ...values, road_geometry_profile: event.target.value })}>
+            <option value="street_gaps">Продолжение улиц и соединение разрывов (эксперимент)</option>
             <option value="street_extend">Продолжение существующих улиц (эксперимент)</option>
             <option value="street_first">Приоритет существующих улиц (новый эксперимент)</option>
             <option value="integrated">С учётом существующих улиц (эксперимент)</option>
@@ -163,7 +164,9 @@ export function PlanningConfigPanel({ values, source, disabled, onChange, onSour
             <option value="grid">Растровые трассы (контроль)</option>
           </select>
         </label>
-        <p className="helper-text">{values.road_geometry_profile === 'street_extend'
+        <p className="helper-text">{values.road_geometry_profile === 'street_gaps'
+          ? 'При восстановлении связности предпочтительны короткие разрывы между сонаправленными существующими тупиками. Ограничения проверяются; иначе применяется обычная маршрутизация.'
+          : values.road_geometry_profile === 'street_extend'
           ? 'При подключении новых дорог предпочтение отдаётся короткому продолжению существующего тупика, если направление и ограничения позволяют. Иначе применяется обычная маршрутизация.'
           : values.road_geometry_profile === 'street_first'
           ? 'При расширении города опорные точки с коротким доступом к существующей улице не требуют новой дороги. Проверяются ограничения и препятствия. Режим экспериментальный.'

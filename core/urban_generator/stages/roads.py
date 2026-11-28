@@ -59,7 +59,7 @@ from core.urban_generator.roads.fixed_network_attachment import (
     FixedNetworkAttachmentConnector,
     FixedNetworkAttachmentPolicy,
     FixedNetworkAttachmentResult,
-    propose_component_links,
+    propose_component_links_detailed,
 )
 from core.urban_generator.roads.geometry_refinement import (
     refine_road_geometry,
@@ -358,8 +358,9 @@ class RoadStage:
         proposed_links = 0
         accepted_links = 0
         eligible_nodes: tuple[int, ...] = ()
+        proposed_gaps = accepted_gaps = 0
         if context.mode is RunMode.EXPANSION and config.fixed_attachment_policy is not None:
-            links, eligible_nodes, access_cuts = propose_component_links(
+            proposal = propose_component_links_detailed(
                 graph=graph,
                 ground_road_ids=frozenset(
                     road.road_id for road in all_roads
@@ -370,7 +371,12 @@ class RoadStage:
                 policy=config.fixed_attachment_policy,
                 pair_policy=config.least_cost_policy,
                 forbidden=value.forbidden_geometries,
+                extension_road_ids=eligible_ids,
             )
+            links, eligible_nodes, access_cuts = (
+                proposal.links, proposal.eligible_nodes, proposal.access_cuts,
+            )
+            proposed_gaps = len(proposal.aligned_gap_indices)
             proposed_links = len(links)
             if links:
                 repairs = tuple(
@@ -411,6 +417,10 @@ class RoadStage:
                                 RoadClassificationOrigin.BASELINE_GENERATED
                             )
                             accepted_links += 1
+                    accepted_gaps = sum(
+                        repairs[index].road_id in retained_ids
+                        for index in proposal.aligned_gap_indices
+                    )
 
         # Refine the actual final graph, not its visual representation. All downstream
         # stages (blocks, buildings, accessibility, metrics) consume this same geometry.
@@ -580,6 +590,19 @@ class RoadStage:
                 message=f"Preferred existing dead-end continuations: {extensions} proposed",
                 level=StageDiagnosticLevel.INFO,
             ),)
+        gap_diagnostics: tuple[StageDiagnostic, ...] = ()
+        if (
+            context.mode is RunMode.EXPANSION and config.fixed_attachment_policy is not None
+            and config.fixed_attachment_policy.prefer_aligned_component_gaps
+        ):
+            gap_diagnostics = (StageDiagnostic(
+                code="roads.aligned_component_gaps",
+                message=(
+                    f"Aligned gaps between disconnected existing streets: "
+                    f"{accepted_gaps}/{proposed_gaps} accepted after graph rebuild"
+                ),
+                level=StageDiagnosticLevel.INFO,
+            ),)
         if eligible_nodes:
             message += (
                 f"; component links: {accepted_links}/{proposed_links} accepted; "
@@ -613,6 +636,7 @@ class RoadStage:
                 *reuse_diagnostics,
                 *access_diagnostics,
                 *extension_diagnostics,
+                *gap_diagnostics,
             ),
         )
 

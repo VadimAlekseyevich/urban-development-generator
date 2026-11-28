@@ -16,6 +16,7 @@ from core.urban_generator.roads.fixed_network_attachment import (
     FixedNetworkAttachmentPolicy,
     FixedNetworkAttachmentStatus,
     propose_component_links,
+    propose_component_links_detailed,
 )
 from core.urban_generator.roads.road_graph_cleanup import RoadGraphCleanupPolicy
 from core.urban_generator.stages.roads import RoadStage, _retained_semantic_roads
@@ -374,3 +375,70 @@ def test_attachment_does_not_prefer_a_backward_or_sharp_turn() -> None:
     )
     assert result.complete
     assert not result.attachments[0].is_street_extension
+
+
+def _gap_graph(*, offset: float = 0.0):
+    return RoadGraphBuilder(working_srid=WORKING_SRID).build((
+        RoadGraphInput(
+            NodedRoad("left", (LineString(((0.2, 1.5), (0.8, 1.5))),)),
+            WorldStateContract.fixed_source(),
+        ),
+        RoadGraphInput(
+            NodedRoad("right", (LineString(((3.2, 1.5 + offset), (3.8, 1.5 + offset))),)),
+            WorldStateContract.fixed_source(),
+        ),
+    ))
+
+
+def test_component_repair_prefers_direct_gap_between_facing_fixed_dead_ends() -> None:
+    suitability, hard = _surface()
+    graph = _gap_graph()
+    kwargs = dict(
+        graph=graph, ground_road_ids=frozenset({"left", "right"}),
+        extension_road_ids=frozenset({"left", "right"}),
+        suitability=suitability, hard_mask=hard,
+        policy=FixedNetworkAttachmentPolicy(
+            max_distance_m=4, prefer_aligned_component_gaps=True,
+        ),
+        pair_policy=LeastCostConnectorPolicy(), forbidden=(),
+    )
+    proposal = propose_component_links_detailed(**kwargs)
+    assert proposal.aligned_gap_indices == (0,)
+    assert len(proposal.links) == 1
+    assert set(proposal.links[0].coords) == {(0.8, 1.5), (3.2, 1.5)}
+    assert abs(proposal.links[0].length - 2.4) < 1e-9
+    assert proposal == propose_component_links_detailed(**kwargs)
+    assert propose_component_links(**kwargs) == (
+        proposal.links, proposal.eligible_nodes, proposal.access_cuts,
+    )
+    rebuilt = RoadGraphBuilder(working_srid=WORKING_SRID).build(tuple(
+        RoadGraphInput(NodedRoad(edge.road_id, (edge.geometry,)), edge.state)
+        for edge in graph.edges
+    ) + (
+        RoadGraphInput(NodedRoad("gap", proposal.links), WorldStateContract.fixed_source()),
+    ))
+    assert rebuilt.diagnostics.component_count == 1
+    connected = propose_component_links_detailed(**{**kwargs, "graph": rebuilt})
+    assert not connected.links and not connected.aligned_gap_indices
+
+
+def test_component_gap_preference_rejects_obstacle_angle_or_ineligible_street() -> None:
+    suitability, hard = _surface()
+    common = dict(
+        ground_road_ids=frozenset({"left", "right"}),
+        suitability=suitability, hard_mask=hard,
+        policy=FixedNetworkAttachmentPolicy(
+            max_distance_m=4, prefer_aligned_component_gaps=True,
+        ),
+        pair_policy=LeastCostConnectorPolicy(),
+    )
+    for graph, ids, forbidden in (
+        (_gap_graph(), frozenset({"left", "right"}), (box(1.2, 1.4, 2.8, 1.6),)),
+        (_gap_graph(offset=1.9), frozenset({"left", "right"}), ()),
+        (_gap_graph(), frozenset({"left"}), ()),
+    ):
+        result = propose_component_links_detailed(
+            **common, graph=graph, extension_road_ids=ids, forbidden=forbidden,
+        )
+        assert not result.aligned_gap_indices
+        assert all(not line.intersects(item) for line in result.links for item in forbidden)
