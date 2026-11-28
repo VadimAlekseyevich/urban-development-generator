@@ -69,7 +69,7 @@ export function LayerTree({
                     <span className={'layer-kind-dot layer-kind-' + node.sourceKind} />
                     <span className="layer-tree-name">
                       <strong>{node.label}</strong>
-                      <small>{layerOwnerCaption(node.instance)} · {node.deliveryKind}</small>
+                      <small>{node.ownerCount > 1 ? `${node.ownerCount} версии` : layerOwnerCaption(node.instance)} · {node.deliveryKind}</small>
                     </span>
                     <span className="layer-count">{count ?? (bound ? '·' : '—')}</span>
                   </label>
@@ -94,7 +94,7 @@ export function LayerTree({
             className="button"
             type="button"
             onClick={onRefreshSource}
-            disabled={!selection.datasetVersionId}
+            disabled={!selection.datasetVersionId && !selection.sourceVersions}
           >
             Обновить source
           </button>

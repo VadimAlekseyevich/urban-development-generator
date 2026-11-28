@@ -96,7 +96,10 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
   const roadsInput = inputs.getByRole('checkbox', { name: /roads.*ready/ })
   const landuseInput = inputs.getByRole('checkbox', { name: /landuse.*ready/ })
   await roadsInput.check()
+  const landuseResponse = page.waitForResponse(response => response.ok() &&
+    response.url().includes(fixture.landuse_version_id + '/source-layers/landuse/geojson'))
   await landuseInput.check()
+  await landuseResponse
   await expect(inputs.locator('legend')).toContainText('2/32')
   await expect(inputs.locator('.run-input-selected li')).toHaveCount(2)
   const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).trim()

@@ -18,6 +18,7 @@ type RunsPanelProps = {
   projectId: string | null
   datasetVersionId: string | null
   demoInputIds?: string[]
+  onInputsChange?: (projectId: string, versions: DatasetVersionInfo[]) => void
   active: boolean
   mapRunId: string | null
   onMapRunChange: (runId: string | null) => void
@@ -44,7 +45,7 @@ function runOption(run: RunState): string {
 }
 
 export function RunsPanel({
-  apiBase, projectId, datasetVersionId, demoInputIds, active, mapRunId, onMapRunChange,
+  apiBase, projectId, datasetVersionId, demoInputIds, active, mapRunId, onMapRunChange, onInputsChange,
 }: RunsPanelProps) {
   const [refreshKey, setRefreshKey] = useState(0)
   const { runs, truncated, loading, error } = useRunPolling(apiBase, projectId, refreshKey)
@@ -72,6 +73,10 @@ export function RunsPanel({
   const [inputError, setInputError] = useState<string | null>(null)
   const [chosenInputs, setChosenInputs] = useState<DatasetVersionInfo[]>([])
   const appliedDemo = useRef<string[] | undefined>(undefined)
+
+  useEffect(() => {
+    if (projectId) onInputsChange?.(projectId, chosenInputs)
+  }, [projectId, chosenInputs, onInputsChange])
 
   useEffect(() => {
     if (!projectId || !active) return
@@ -318,7 +323,7 @@ export function RunsPanel({
         <fieldset className="run-inputs" disabled={!projectId || busy}>
           <legend>Исходные данные генерации ({chosenInputs.length}/32)</legend>
           <p className="helper-text">
-            Выберите готовые версии всех необходимых слоёв. Слой на карте не определяет состав запуска.
+            Выберите готовые версии всех необходимых слоёв. Отмеченные векторные слои отображаются вместе на карте.
           </p>
           <button type="button" className="button" disabled={inputLoading}
             onClick={() => setInputRefresh((value) => value + 1)}>Обновить исходные данные</button>

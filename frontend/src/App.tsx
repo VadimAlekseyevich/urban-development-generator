@@ -29,6 +29,7 @@ import { ProjectBoundaryPanel } from './ProjectBoundaryPanel'
 import { RunsPanel } from './RunsPanel'
 import { SuitabilityPanel } from './SuitabilityPanel'
 import { UploadPanel } from './UploadPanel'
+import type { DatasetVersionInfo } from './uploadApi'
 import { WorkspaceTabs } from './WorkspaceTabs'
 import {
   readWorkspaceSelection,
@@ -93,7 +94,7 @@ const MAP_LAYER_TO_SOURCE: Record<string, SourceLayerKey> = Object.fromEntries(
 ) as Record<string, SourceLayerKey>
 type ApiStatus = 'checking' | 'online' | 'offline'
 type LoadStatus = 'idle' | 'loading' | 'ready' | 'error'
-type SourceContext = { projectId: string; datasetVersionId: string }
+type SourceContext = { projectId: string; datasetVersionId: string | null; sourceVersions?: Partial<Record<LayerId, string[]>> }
 type SelectedFeature = { layer: SourceLayerKey; feature: GeoJsonFeature }
 type LayerStat = { count: number; truncated: boolean; error: string | null }
 type LayerStats = Record<SourceLayerApiName, LayerStat>
@@ -176,11 +177,26 @@ function App() {
   const [view, setView] = useState<WorkspaceView>(() =>
     readWorkspaceView(window.location.search),
   )
+  const [previewInputs, setPreviewInputs] = useState<{ projectId: string; versions: DatasetVersionInfo[] } | null>(null)
+  const [showInputs, setShowInputs] = useState(true)
+  const handleInputsChange = useCallback((owner: string, versions: DatasetVersionInfo[]) => {
+    setPreviewInputs({ projectId: owner, versions })
+  }, [])
+  const sourceVersions = useMemo(() => {
+    if ((!showInputs && view !== 'generation') || previewInputs?.projectId !== selection.projectId ||
+        !previewInputs?.versions.length) return undefined
+    const grouped: Partial<Record<LayerId, string[]>> = {}
+    for (const version of previewInputs.versions) {
+      const layer = SOURCE_LAYER_API_NAMES.find((key) => key === version.dataset_kind)
+      if (layer) (grouped[SOURCE_LAYER_IDS[layer]] ??= []).push(version.id)
+    }
+    return grouped
+  }, [showInputs, view, previewInputs, selection.projectId])
   const context = useMemo<SourceContext | null>(() =>
-    selection.projectId && selection.datasetVersionId
-      ? { projectId: selection.projectId, datasetVersionId: selection.datasetVersionId }
+    selection.projectId && (selection.datasetVersionId || sourceVersions)
+      ? { projectId: selection.projectId, datasetVersionId: selection.datasetVersionId, sourceVersions }
       : null,
-    [selection.projectId, selection.datasetVersionId],
+    [selection.projectId, selection.datasetVersionId, sourceVersions],
   )
   const mapRunId = selection.runId
   const [demoInputs, setDemoInputs] = useState<{ projectId: string; ids: string[] } | null>(null)
@@ -317,8 +333,10 @@ function App() {
     )
     const catalog = layerInstancesForContext({
       projectId: context.projectId, datasetVersionId: context.datasetVersionId,
+      sourceVersions: context.sourceVersions,
     })
-    const requested = SOURCE_LAYER_API_NAMES.filter((layer) => visibility[SOURCE_LAYER_IDS[layer]])
+    const requested = SOURCE_LAYER_API_NAMES.filter((layer) => visibility[SOURCE_LAYER_IDS[layer]] &&
+      catalog.some((item) => item.definition.id === SOURCE_LAYER_IDS[layer]))
     if (requested.length === 0) {
       setLoadStatus('ready')
       setLoadMessage('Все source layers скрыты.')
@@ -330,14 +348,16 @@ function App() {
 
     const results = await Promise.allSettled(
       requested.map(async (layer) => {
-        const entry = catalog.find((item) => item.definition.id === SOURCE_LAYER_IDS[layer])
-        if (!entry) throw new Error(`Missing catalog owner for ${layer}`)
-        const url = legacyBboxUrl(API_BASE, entry, bounds, VIEWPORT_LIMIT)
-        const response = await fetch(url, { signal: controller.signal })
-        if (!response.ok) {
-          throw new Error(`${layer}: HTTP ${response.status} ${await response.text()}`)
-        }
-        return (await response.json()) as SourceLayerResponse
+        const entries = catalog.filter((item) => item.definition.id === SOURCE_LAYER_IDS[layer])
+        const parts = await Promise.all(entries.map(async (entry) => {
+          const response = await fetch(legacyBboxUrl(API_BASE, entry, bounds, VIEWPORT_LIMIT),
+            { signal: controller.signal })
+          if (!response.ok) throw new Error(`${layer}: HTTP ${response.status} ${await response.text()}`)
+          return (await response.json()) as SourceLayerResponse
+        }))
+        const features = parts.flatMap((part) => part.features)
+        return { features: features.slice(0, VIEWPORT_LIMIT),
+          truncated: features.length > VIEWPORT_LIMIT || parts.some((part) => part.truncated) }
       }),
     )
     if (controller.signal.aborted) return
@@ -530,6 +550,7 @@ function App() {
   }
 
   function openDemo(nextProjectId: string, versionIds: string[]): void {
+    setShowInputs(true)
     cancelDrawing()
     setShowDemoArea(false)
     setDemoInputs({ projectId: nextProjectId, ids: [...versionIds] })
@@ -543,6 +564,7 @@ function App() {
   }
 
   function chooseVersion(versionId: string): void {
+    setShowInputs(false)
     cancelDrawing()
     const next = selectDatasetVersion(selection, versionId)
     setDatasetVersionId(next.datasetVersionId ?? '')
@@ -553,6 +575,7 @@ function App() {
   }
 
   function changeView(nextView: WorkspaceView): void {
+    if (nextView === 'generation') setShowInputs(true)
     cancelDrawing()
     setView(nextView)
     commitWorkspace(selection, nextView)
@@ -704,6 +727,7 @@ function App() {
           selection={{
             projectId: selection.projectId,
             datasetVersionId: selection.datasetVersionId,
+            sourceVersions,
             runId: mapRunId,
             suitabilityArtifactId,
           }}
@@ -826,6 +850,7 @@ function App() {
           apiBase={API_BASE}
           projectId={selection.projectId}
           datasetVersionId={selection.datasetVersionId}
+          onInputsChange={handleInputsChange}
           demoInputIds={demoInputs?.projectId === selection.projectId ? demoInputs?.ids : undefined}
         />
 
@@ -853,7 +878,7 @@ function App() {
       <section className="map-shell" aria-label="Карта исходных слоёв и suitability">
         <div className="map-overlay">
           <span className={`map-state map-state-${loadStatus}`}>
-            {mapRunId ? `run ${mapRunId.slice(0, 8)}` : context ? context.datasetVersionId.slice(0, 8) : 'no dataset'}
+            {mapRunId ? `run ${mapRunId.slice(0, 8)}` : sourceVersions ? 'Выбранные исходные слои' : context?.datasetVersionId?.slice(0, 8) ?? 'no dataset'}
           </span>
         </div>
         <div ref={mapContainer} className="map" />

@@ -141,3 +141,14 @@ test('artifact metadata/preview are independently identified, never invented pro
   assert.equal(artifact.owner.projectId, undefined)
   assert.throws(() => rasterMetadataUrl('/api/v1', entry('source.water')), /Not a raster/)
 })
+
+
+test('selected input layers retain distinct version owners without fallback', () => {
+  const other = '55555555-5555-4555-8555-555555555555'
+  const entries = layerInstancesForContext({ projectId, datasetVersionId,
+    sourceVersions: { 'source.roads': [datasetVersionId], 'source.buildings': [other],
+      'source.water': [datasetVersionId, other] } })
+  assert.equal(entries.find(x => x.definition.id === 'source.buildings').owner.datasetVersionId, other)
+  assert.equal(entries.filter(x => x.definition.id === 'source.water').length, 2)
+  assert.equal(entries.some(x => x.definition.id === 'source.landuse'), false)
+})

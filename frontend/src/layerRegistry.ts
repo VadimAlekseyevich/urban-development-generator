@@ -72,6 +72,7 @@ export function layerDefinition(id: LayerId): LayerDescriptor {
 export type LayerSelection = Readonly<{
   projectId?: string | null
   datasetVersionId?: string | null
+  sourceVersions?: Readonly<Partial<Record<LayerId, readonly string[]>>>
   runId?: string | null
   suitabilityArtifactId?: string | null
 }>
@@ -102,8 +103,18 @@ export function layerInstancesForContext(selection: LayerSelection): readonly La
   return LAYER_REGISTRY.flatMap((definition): LayerInstance[] => {
     let owner: LayerInstance['owner'] | undefined
     if (definition.ownerScope === 'project' && projectId) owner = { scope: 'project', projectId }
-    if (definition.ownerScope === 'dataset_version' && projectId && datasetVersionId) {
-      owner = { scope: 'dataset_version', projectId, datasetVersionId }
+    if (definition.ownerScope === 'dataset_version' && projectId) {
+      const ids = selection.sourceVersions === undefined
+        ? (datasetVersionId ? [datasetVersionId] : [])
+        : (selection.sourceVersions[definition.id as LayerId] ?? [])
+      return [...new Set(ids)].map((id): LayerInstance => {
+        const version = normalizedUuid(id, 'sourceVersion')
+        if (!version) throw new Error('Missing source version')
+        return {
+          definition, owner: { scope: 'dataset_version', projectId, datasetVersionId: version },
+          instanceKey: `${definition.id}@dataset_version:${projectId}:${version}`,
+        }
+      })
     }
     if (definition.ownerScope === 'run' && projectId && runId) {
       owner = { scope: 'run', projectId, runId }
