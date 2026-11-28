@@ -1,5 +1,6 @@
 import pytest
-from shapely.geometry import LineString, MultiPolygon, box
+from shapely.geometry import LineString, MultiPolygon, Polygon, box
+from shapely.ops import substring
 
 from core.urban_generator.blocks import (
     MAX_PLANNING_PARCEL_FRONTAGES,
@@ -212,4 +213,55 @@ def test_frontages_must_be_immutable_tuple() -> None:
             geometry=box(0, 0, 10, 10),
             buildable_envelope=box(1, 1, 9, 9),
             frontages=[],  # type: ignore[arg-type]
+        )
+
+
+def test_diagonal_utm_frontage_survives_overlay_roundoff() -> None:
+    geometry = Polygon([
+        (540000, 6050000), (540037, 6050013),
+        (540037, 6050043), (540000, 6050030),
+    ])
+    edge = LineString(list(geometry.exterior.coords)[:2])
+    segment = substring(edge, 0.2, 0.8, normalized=True)
+    # The computed endpoints are within numerical precision of the diagonal,
+    # but exact overlay can classify the entire segment as off-boundary.
+    parcel = PlanningParcel(
+        parcel_id="parcel:utm",
+        block_id="block:a",
+        working_srid=32637,
+        geometry=geometry,
+        buildable_envelope=geometry,
+        frontages=(ParcelFrontageSegment(road_id="road:a", geometry=segment),),
+    )
+    assert parcel.frontages[0].geometry.wkb == segment.wkb
+    assert parcel.geometry.wkb == geometry.wkb
+    assert parcel.frontage_length_m == pytest.approx(edge.length * 0.6)
+
+
+@pytest.mark.parametrize("offset", [-0.00001, 0.00001, 0.5])
+def test_boundary_position_tolerance_does_not_accept_displaced_frontage(offset: float) -> None:
+    geometry = box(540000, 6050000, 540010, 6050010)
+    frontage = _frontage("road:a", [(540001, 6050000 + offset), (540009, 6050000 + offset)])
+    with pytest.raises(ParcelDomainError, match="must lie on parcel boundary"):
+        PlanningParcel(
+            parcel_id="parcel:displaced",
+            block_id="block:a",
+            working_srid=32637,
+            geometry=geometry,
+            buildable_envelope=geometry,
+            frontages=(frontage,),
+        )
+
+
+def test_frontage_with_boundary_endpoints_cannot_cross_parcel_interior() -> None:
+    geometry = box(540000, 6050000, 540010, 6050010)
+    frontage = _frontage("road:a", [(540000, 6050000), (540010, 6050010)])
+    with pytest.raises(ParcelDomainError, match="must lie on parcel boundary"):
+        PlanningParcel(
+            parcel_id="parcel:chord",
+            block_id="block:a",
+            working_srid=32637,
+            geometry=geometry,
+            buildable_envelope=geometry,
+            frontages=(frontage,),
         )

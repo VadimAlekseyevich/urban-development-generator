@@ -17,6 +17,7 @@ _AREA_REL_TOLERANCE = 1e-9
 _AREA_ABS_TOLERANCE_M2 = 1e-6
 _LENGTH_REL_TOLERANCE = 1e-9
 _LENGTH_ABS_TOLERANCE_M = 1e-6
+_BOUNDARY_POSITION_TOLERANCE_M = 1e-6
 
 
 class ParcelDomainError(ValueError):
@@ -25,7 +26,7 @@ class ParcelDomainError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class ParcelFrontageSegment:
-    """One road-backed frontage segment lying on a planning parcel boundary."""
+    """One road-backed frontage segment lying on a planning parcel boundary within numerical tolerance."""
 
     road_id: str
     geometry: BaseGeometry
@@ -99,6 +100,7 @@ class PlanningParcel:
             raise ParcelDomainError("frontages must be unique")
 
         parcel_boundary = self.geometry.boundary
+        boundary_band: BaseGeometry | None = None
         for frontage in self.frontages:
             tolerance_m = max(
                 _LENGTH_ABS_TOLERANCE_M,
@@ -107,7 +109,15 @@ class PlanningParcel:
             off_boundary_length_m = float(
                 frontage.geometry.difference(parcel_boundary).length
             )
-            if off_boundary_length_m > tolerance_m:
+            if off_boundary_length_m <= tolerance_m:
+                continue
+            # Overlay can round new vertices off their original diagonal edge.
+            # Exact line difference then reports the entire frontage as outside.
+            # Require the whole segment (not just its endpoints) to remain within
+            # a fixed micrometre-wide metric tolerance; do not move either geometry.
+            if boundary_band is None:
+                boundary_band = parcel_boundary.buffer(_BOUNDARY_POSITION_TOLERANCE_M)
+            if not boundary_band.covers(frontage.geometry):
                 raise ParcelDomainError(
                     f"frontage for road {frontage.road_id!r} must lie on parcel boundary"
                 )
