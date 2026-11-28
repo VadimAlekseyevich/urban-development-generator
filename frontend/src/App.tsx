@@ -74,7 +74,7 @@ import {
 } from './layerRegistry'
 import { SOURCE_MAP_LEGEND } from './layerStyles'
 import { installCatalogGeoJson, layerStyleIds } from './mapLayerAdapter'
-import { resetLayerVisibility, showDevelopmentLayers, showMapMode, useLayerVisibilitySnapshot } from './layerVisibility'
+import { getLayerVisibilitySnapshot, showDevelopmentLayers, showMapMode, useLayerVisibilitySnapshot } from './layerVisibility'
 import { MAP_MODES, activeMapMode } from './mapModes'
 import { LAYER_LABELS } from './layerTree'
 import { MapLegend, MapObjectCard, objectTitle } from './MapPresentation'
@@ -213,6 +213,8 @@ function App() {
     [selection.projectId, selection.datasetVersionId, sourceVersions],
   )
   const mapRunId = selection.runId
+  // Do not implicitly mix historical runs when opening an unpinned project.
+  useEffect(() => { if (!mapRunId) showMapMode('source') }, [selection.projectId, mapRunId])
   const [demoInputs, setDemoInputs] = useState<{ projectId: string; ids: string[] } | null>(null)
   const [contextError, setContextError] = useState<string | null>(null)
   const [apiStatus, setApiStatus] = useState<ApiStatus>('checking')
@@ -637,6 +639,7 @@ function App() {
   }
 
   function handleMapRunChange(runId: string | null): void {
+    if (runId && activeMapMode(getLayerVisibilitySnapshot()) === 'source') showDevelopmentLayers()
     commitWorkspace(selectMapRun(selection, runId))
   }
 
@@ -795,8 +798,8 @@ function App() {
           <h2>Карта и объекты</h2>
           <p>Управляйте видимостью слоёв в одном месте. Подробные свойства и инструменты — ниже.</p>
           <div className="workspace-inline-actions">
-            <button type="button" className="button" onClick={showDevelopmentLayers}>План застройки</button>
-            <button type="button" className="button" onClick={resetLayerVisibility}>Обычные слои</button>
+            <button type="button" className="button" disabled={!mapRunId} onClick={showDevelopmentLayers}>План застройки</button>
+            <button type="button" className="button" onClick={() => showMapMode('source')}>Исходные данные</button>
           </div>
         </div>
         <LayerTree
@@ -995,7 +998,7 @@ function App() {
         <div className="map-overlay">
           <div className="map-toolbar">
             <div className="map-toolbar-title">
-              <span>{mapRunId ? 'Результат · ' + mapRunId.slice(0, 8) : 'Исходная территория'}</span>
+              <span>{mapRunId ? 'Результат · ' + mapRunId.slice(0, 8) : activeMapMode(visibility) === 'source' ? 'Исходная территория' : 'Запуск не закреплён'}</span>
               <small>{activeMapMode(visibility) ? MAP_MODES.find(mode => mode.id === activeMapMode(visibility))?.label : 'Свои слои'}</small>
             </div>
             <div className="map-mode-buttons" role="group" aria-label="Режим карты">

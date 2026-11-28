@@ -69,6 +69,7 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
   await page.locator('[data-map-panel="buildings"] > summary').click()
   await expect(page.locator('.buildings-panel')).toBeHidden()
 
+  await expect(page.getByRole('group', { name: 'Режим карты' }).getByRole('button', { name: 'Исходные' })).toHaveAttribute('aria-pressed', 'true')
   // Real MapLibre feature selection with a fully offline base style.
   await page.waitForTimeout(650) // the source boundary fitBounds animation is 450ms
   const canvas = page.locator('.maplibregl-canvas')

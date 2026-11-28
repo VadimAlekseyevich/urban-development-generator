@@ -129,3 +129,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   .map-legend-card .map-result-legend { max-height: 16vh; }
   .map-object-card { left: 8px; bottom: 27px; max-height: 36%; }
 }
+
+/* Keep the map readable on compact desktop windows as well. */
+@media (max-height: 720px) and (min-width: 821px) {
+  .map-legend-card .map-result-legend { max-height: 21vh; }
+}

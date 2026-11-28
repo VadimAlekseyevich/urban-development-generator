@@ -9,7 +9,7 @@ import {
   type RunState,
 } from './runApi'
 import { useRunPolling } from './runPolling'
-import { showDevelopmentLayers } from './layerVisibility'
+import { showDevelopmentLayers, showMapMode } from './layerVisibility'
 import { buildPlanningConfig, initialPlanningValues, PlanningConfigPanel } from './PlanningConfigPanel'
 import { fetchDatasetVersions, type DatasetVersionInfo, type DatasetVersionPage } from './uploadApi'
 import './runs.css'
@@ -428,7 +428,10 @@ export function RunsPanel({
               aria-pressed={mapRunId === selected.id}
               onClick={() => {
                 autoShowRun.current = null
-                if (mapRunId !== selected.id && selected.status === 'succeeded') showDevelopmentLayers()
+                if (mapRunId !== selected.id) {
+                  if (selected.status === 'succeeded') showDevelopmentLayers()
+                  else if (selected.status === 'failed') showMapMode('validation')
+                }
                 onMapRunChange(mapRunId === selected.id ? null : selected.id)
               }}>
               {mapRunId === selected.id ? 'Открепить от карты'

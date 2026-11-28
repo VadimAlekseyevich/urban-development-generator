@@ -4,7 +4,7 @@ const base: readonly LayerId[] = ['project.boundary', 'source.water', 'source.bu
 const development: readonly LayerId[] = [...base, 'generated.buildings', 'generated.roads', 'generated.facilities', 'run.existing_facilities']
 
 export const MAP_MODES = [
-  { id: 'source', label: 'Исходные', layers: [...base, 'source.landuse', 'source.facilities', 'source.constraints'] },
+  { id: 'source', label: 'Исходные', layers: [...base, 'source.landuse'] },
   { id: 'development', label: 'Застройка', layers: development },
   { id: 'zoning', label: 'Зоны', layers: [...base, 'generated.zones', 'generated.roads'] },
   { id: 'blocks', label: 'Кварталы', layers: [...base, 'generated.blocks', 'generated.parcels', 'generated.roads'] },
