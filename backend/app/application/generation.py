@@ -38,6 +38,17 @@ from core.urban_generator.domain.errors import (
     PermanentError,
     UrbanGeneratorError,
 )
+from core.urban_generator.infrastructure import (
+    ExistingInfrastructureError,
+    InfrastructureAccessibilityError,
+    InfrastructureCandidateGeometryError,
+    InfrastructureCandidateSiteError,
+    InfrastructureFeasibilityError,
+    InfrastructureMetricsError,
+    InfrastructureNetworkSnapError,
+    InfrastructurePlacementError,
+    UnmetDemandError,
+)
 from core.urban_generator.stages.registry import (
     StageAny,
     StageRegistry,
@@ -77,13 +88,27 @@ _PUBLIC_BUILDING_ERRORS = (
 )
 
 
+_PUBLIC_INFRASTRUCTURE_ERRORS = (
+    ExistingInfrastructureError,
+    InfrastructureAccessibilityError,
+    InfrastructureCandidateGeometryError,
+    InfrastructureCandidateSiteError,
+    InfrastructureFeasibilityError,
+    InfrastructureMetricsError,
+    InfrastructureNetworkSnapError,
+    InfrastructurePlacementError,
+    UnmetDemandError,
+)
+
+
 def _public_stage_error(exc: Exception, stage_name: str | None) -> PermanentError:
     message = f"generation execution failed at stage: {stage_name or 'assembly'}"
     # Domain geometry validation messages are intended for diagnostics.
-    # Do not expose arbitrary infrastructure exceptions, SQL or tracebacks.
+    # Do not expose arbitrary exceptions, SQL or tracebacks.
     if (
         (stage_name == "blocks_and_parcels" and isinstance(exc, _PUBLIC_GEOMETRY_ERRORS))
         or (stage_name == "buildings" and isinstance(exc, _PUBLIC_BUILDING_ERRORS))
+        or (stage_name == "infrastructure" and isinstance(exc, _PUBLIC_INFRASTRUCTURE_ERRORS))
     ):
         reason = " ".join(str(exc).split())[:500]
         return PermanentError(f"{message}: {type(exc).__name__}: {reason}")

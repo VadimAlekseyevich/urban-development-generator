@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from shapely.affinity import rotate, translate
 from shapely.geometry import box
 
 from core.urban_generator.demography import DemographicDemandCategory
@@ -18,6 +19,7 @@ from core.urban_generator.infrastructure.site_geometry import (
     InfrastructureCandidateGeometryBuilder,
     InfrastructureCandidateGeometryError,
     InfrastructureCandidateGeometryKind,
+    _site_within_source,
 )
 from core.urban_generator.zoning import ZoneClass
 
@@ -272,3 +274,25 @@ def test_site_metadata_preserves_source_and_zone_context() -> None:
     assert geometry.zone_id == "zone-7"
     assert geometry.block_id == "block-9"
     assert geometry.working_srid == WORKING_SRID
+
+
+@pytest.mark.parametrize("angle", [15, 25, 35, 40, 60, 70])
+def test_rotated_projected_school_site_handles_overlay_roundoff(angle: int) -> None:
+    source = translate(rotate(box(0, 0, 90, 50), angle), 500_000, 6_050_000)
+    candidate = _candidate(InfrastructureCandidateSource.BLOCK, "block-utm", geometry=source)
+    result = InfrastructureCandidateGeometryBuilder().build(
+        _result((candidate,)), infrastructure_type=_type(target_site_area_m2=3000),
+    )
+    site = result.candidates[0].site_geometry
+    assert site is not None
+    assert site.is_valid and site.covers(candidate.anchor)
+    assert site.area == pytest.approx(3000, rel=1e-6)
+    assert source.buffer(1e-7).covers(site)
+    assert site.difference(source).area <= 1e-6
+
+
+def test_site_containment_still_rejects_real_exterior_geometry() -> None:
+    source = box(0, 0, 100, 100)
+    assert _site_within_source(source, box(0, 0, 10, 10))
+    assert not _site_within_source(source, box(-0.0001, 0, 10, 10))
+    assert not _site_within_source(source, box(-1, 0, 10, 10))

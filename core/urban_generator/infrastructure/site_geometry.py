@@ -399,11 +399,23 @@ class InfrastructureCandidateGeometryBuilder:
             raise InfrastructureCandidateGeometryError(
                 "generated site area did not converge to target area"
             )
-        if not source.covers(site):
+        if not _site_within_source(source, site):
             raise InfrastructureCandidateGeometryError(
                 "generated site must stay inside source geometry"
             )
         return site, True
+
+
+def _site_within_source(source: BaseGeometry, site: BaseGeometry) -> bool:
+    # Overlay can round a boundary intersection a few ULPs outside the
+    # original segment at projected UTM coordinates. Require both an absolute
+    # sub-micrometre distance bound and a negligible exterior area; this is
+    # numerical precision handling, not a planning setback or permission to
+    # extend a site outside its source.
+    return source.covers(site) or (
+        source.buffer(1e-7).covers(site)
+        and site.difference(source).area <= 1e-6
+    )
 
 
 def _polygonal_part(geometry: BaseGeometry) -> BaseGeometry:

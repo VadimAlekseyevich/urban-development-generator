@@ -53,6 +53,7 @@ from core.urban_generator.domain.errors import (
     TransientError,
     UrbanGeneratorError,
 )
+from core.urban_generator.infrastructure import InfrastructureCandidateGeometryError
 from core.urban_generator.stages import StageRegistry, StageSkipReason
 from core.urban_generator.stages.registry import StageAny
 from worker.tasks import (
@@ -593,6 +594,24 @@ def test_known_building_geometry_error_is_visible_in_run_failure() -> None:
         ).run(run_id=RUN_ID)
     assert isinstance(store.failure_error, PermanentError)
     assert "BuildingPlacementCandidateError: off boundary" in store.failure_error.message
+
+
+def test_known_infrastructure_geometry_error_is_visible_in_run_failure() -> None:
+    runtime, _ = _runtime((
+        DummyStage(
+            "infrastructure",
+            failure=InfrastructureCandidateGeometryError("site outside source"),
+        ),
+    ))
+    store = FakeStateStore()
+    with pytest.raises(GenerationExecutionError):
+        GenerationJobService(
+            state_store=store, runtime_factory=StaticFactory(runtime)
+        ).run(run_id=RUN_ID)
+    assert isinstance(store.failure_error, PermanentError)
+    assert "InfrastructureCandidateGeometryError: site outside source" in (
+        store.failure_error.message
+    )
 
 
 class TransientAssemblyFactory:
