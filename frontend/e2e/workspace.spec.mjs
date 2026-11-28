@@ -105,7 +105,11 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
   await expect(buildingProfile).toHaveValue('mixed')
   await expect(infrastructureProfile).toHaveValue('clinic_school')
   const roadGeometry = planning.getByRole('combobox', { name: 'Геометрия дорог', exact: true })
-  await expect(roadGeometry).toHaveValue('balanced')
+  await expect(roadGeometry).toHaveValue('integrated')
+  await runForm.getByLabel('Режим').selectOption('FROM_SCRATCH')
+  await expect(roadGeometry).toHaveValue('straight')
+  await runForm.getByLabel('Режим').selectOption('EXPANSION')
+  await expect(roadGeometry).toHaveValue('integrated')
   await roadGeometry.selectOption('grid')
   const previewResponse = page.waitForResponse((response) =>
     response.url().endsWith('/generation/planning-config') && response.request().method() === 'POST',

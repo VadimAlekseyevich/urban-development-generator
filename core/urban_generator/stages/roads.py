@@ -66,6 +66,7 @@ from core.urban_generator.roads.geometry_refinement import (
     straighten_generated_routes,
 )
 from core.urban_generator.roads.semantic_noding import NodedRoad, _split_at_projected_points
+from core.urban_generator.roads.street_reuse import StreetReuseResult, reuse_existing_streets
 from core.urban_generator.stages.catalog import ROADS_STAGE, ZONING_STAGE
 from core.urban_generator.stages.zoning import ZoningStageOutput
 from core.urban_generator.suitability import (
@@ -120,12 +121,15 @@ class RoadStageConfig:
     fixed_attachment_policy: FixedNetworkAttachmentPolicy | None = None
     geometry_simplification_cell_fraction: float = 0.0
     straighten_routes_before_noding: bool = False
+    reuse_existing_street_corridors: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.endpoint_snapping, EndpointRoadSnappingPolicy):
             raise TypeError("endpoint_snapping must be EndpointRoadSnappingPolicy")
         if not isinstance(self.straighten_routes_before_noding, bool):
             raise TypeError("straighten_routes_before_noding must be bool")
+        if not isinstance(self.reuse_existing_street_corridors, bool):
+            raise TypeError("reuse_existing_street_corridors must be bool")
         fraction = self.geometry_simplification_cell_fraction
         if isinstance(fraction, bool) or not isfinite(fraction) or not 0 <= fraction <= 1:
             raise ValueError("geometry_simplification_cell_fraction must be between 0 and 1")
@@ -385,6 +389,33 @@ class RoadStage:
             semantics=road_semantics, cell_fraction=config.geometry_simplification_cell_fraction,
         )
         graph = refinement.graph
+        reuse = StreetReuseResult(graph)
+        if context.mode is RunMode.EXPANSION and config.reuse_existing_street_corridors:
+            ground = frozenset(
+                road.road_id for road in road_semantics.values()
+                if road.layer == 0 and not road.bridge and not road.tunnel
+            )
+            # Exclude pedestrian-only / unknown source classes from reuse.
+            street_classes = {
+                "motorway", "trunk", "primary", "secondary", "tertiary",
+                "residential", "unclassified", "living_street", "service",
+                "local", "collector", "arterial",
+            }
+            source_ids = frozenset(
+                key for key, item in fixed_by_id.items()
+                if key in ground and item.existing_class.lower() in street_classes
+            )
+            reuse = reuse_existing_streets(
+                graph, ground_source_ids=source_ids,
+                ground_generated_ids=ground.difference(fixed_by_id),
+                protected_points=tuple(Point(anchor.point.x_m, anchor.point.y_m)
+                                       for anchor in anchors.anchors),
+                protection_radius_m=config.endpoint_snapping.tolerance_m + 1e-6,
+                corridor_radius_m=min(20.0, 1.5 * min(
+                    routing_suitability.grid.cell_width_m, routing_suitability.grid.cell_height_m,
+                )),
+            )
+            graph = reuse.graph
 
         classification = _classify_final_graph(
             graph=graph,
@@ -477,6 +508,11 @@ class RoadStage:
                 f"{refinement.rejected_constraints} constraint rejections, "
                 f"{refinement.rejected_intersections} intersection rejections, "
                 f"network length {before_length:.2f} -> {graph.diagnostics.total_length_m:.2f} m"
+            )
+        if config.reuse_existing_street_corridors and context.mode is RunMode.EXPANSION:
+            message += (
+                f"; existing street reuse: {reuse.removed_corridors} corridors, "
+                f"{reuse.removed_edges} edges, {reuse.removed_length_m:.2f} m avoided"
             )
         if eligible_nodes:
             message += (

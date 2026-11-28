@@ -2,7 +2,7 @@ import uuid
 from dataclasses import replace
 
 import numpy as np
-from shapely.geometry import LineString, box
+from shapely.geometry import LineString, Point, box
 
 from core.urban_generator.constraints import ConstraintRegistry, RegisteredConstraintEngine
 from core.urban_generator.domain import (
@@ -33,6 +33,7 @@ from core.urban_generator.roads.geometry_refinement import (
 )
 from core.urban_generator.roads.road_graph import RoadGraph, RoadGraphBuilder, RoadGraphInput
 from core.urban_generator.roads.semantic_noding import NodedRoad
+from core.urban_generator.roads.street_reuse import reuse_existing_streets
 from core.urban_generator.stages import (
     ConstraintMaskStage,
     ConstraintMaskStageConfig,
@@ -472,3 +473,62 @@ def test_straight_routes_do_not_replace_cheaper_suitability_detour() -> None:
         forbidden=(), suitability_penalty_weight=10,
     )
     assert result.roads[0].geometry.length > 5
+
+
+def test_reuse_existing_street_removes_nearby_bypass_preserves_source_and_nodes() -> None:
+    main = LineString(((0, 0), (100, 0)))
+    first = LineString(((0, 0), (50, 5)))
+    second = LineString(((50, 5), (100, 0)))
+    graph, _ = _refinement_graph(
+        ("fixed", main, True), ("first", first, False), ("second", second, False),
+    )
+    result = reuse_existing_streets(
+        graph, ground_source_ids=frozenset({"fixed"}),
+        ground_generated_ids=frozenset({"first", "second"}),
+        protected_points=(), protection_radius_m=1, corridor_radius_m=15,
+    )
+    assert result.removed_corridors == 1
+    assert result.removed_edges == 2
+    assert result.graph.diagnostics.component_count == 1
+    assert len(result.graph.nodes) == 2
+    assert result.graph.edges == tuple(edge for edge in graph.edges if edge.is_source)
+    assert result.removed_length_m == first.length + second.length
+
+
+def test_reuse_keeps_anchor_access_junction_and_distinct_corridor() -> None:
+    main = LineString(((0, 0), (100, 0)))
+    first = LineString(((0, 0), (50, 40)))
+    second = LineString(((50, 40), (100, 0)))
+    graph, _ = _refinement_graph(
+        ("fixed", main, True), ("first", first, False), ("second", second, False),
+    )
+    for points, radius in (((), 15), ((Point(50, 40),), 100)):
+        result = reuse_existing_streets(
+            graph, ground_source_ids=frozenset({"fixed"}),
+            ground_generated_ids=frozenset({"first", "second"}),
+            protected_points=points, protection_radius_m=1, corridor_radius_m=radius,
+        )
+        assert result.graph == graph
+
+    branched, _ = _refinement_graph(
+        ("fixed", main, True), ("first", first, False), ("second", second, False),
+        ("branch", LineString(((50, 40), (50, 60))), False),
+    )
+    result = reuse_existing_streets(
+        branched, ground_source_ids=frozenset({"fixed"}),
+        ground_generated_ids=frozenset({"first", "second", "branch"}),
+        protected_points=(), protection_radius_m=1, corridor_radius_m=100,
+    )
+    assert result.graph == branched
+
+
+def test_reuse_never_substitutes_an_ineligible_source_or_excessive_detour() -> None:
+    fixed = LineString(((0, 0), (50, 100), (100, 0)))
+    bypass = LineString(((0, 0), (100, 0)))
+    graph, _ = _refinement_graph(("fixed", fixed, True), ("new", bypass, False))
+    for ids in (frozenset(), frozenset({"fixed"})):
+        result = reuse_existing_streets(
+            graph, ground_source_ids=ids, ground_generated_ids=frozenset({"new"}),
+            protected_points=(), protection_radius_m=1, corridor_radius_m=200,
+        )
+        assert result.graph == graph

@@ -173,3 +173,11 @@ def test_balanced_road_profile_changes_only_growth_policy_relative_to_straight()
     assert new["growth_policy"]["minimum_detour_ratio"] == 1.5
     assert {key for key in straight["stages"]
             if straight["stages"][key] != balanced["stages"][key]} == {"roads"}
+
+
+def test_integrated_road_profile_only_adds_source_reuse_to_balanced() -> None:
+    balanced = build_planning_config(PlanningParameters(road_geometry_profile="balanced"))
+    integrated = build_planning_config(PlanningParameters(road_geometry_profile="integrated"))
+    old, new = (item["stages"]["roads"]["config"] for item in (balanced, integrated))
+    assert {key for key in old if old[key] != new[key]} == {"reuse_existing_street_corridors"}
+    assert new["reuse_existing_street_corridors"] is True

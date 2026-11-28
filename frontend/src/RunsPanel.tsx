@@ -284,7 +284,11 @@ export function RunsPanel({
       <form className="run-form" noValidate onSubmit={(event) => { void submitCreate(event) }}>
         <label>
           Режим
-          <select value={mode} onChange={(event) => setMode(event.target.value as RunState['mode'])}>
+          <select value={mode} onChange={(event) => {
+            const next = event.target.value as RunState['mode']
+            setMode(next)
+            setPlanningValues(current => ({ ...current, road_geometry_profile: next === 'EXPANSION' ? 'integrated' : 'straight' }))
+          }}>
             <option value="EXPANSION">Расширение города</option>
             <option value="FROM_SCRATCH">С нуля</option>
           </select>
