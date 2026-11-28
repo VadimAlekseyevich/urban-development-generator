@@ -4,8 +4,7 @@ import pytest
 from shapely.geometry import LineString
 
 from core.urban_generator.domain import WorldStateContract
-from core.urban_generator.roads import NodedRoad, RoadGraphBuilder, RoadGraphInput
-from core.urban_generator.roads import road_quality
+from core.urban_generator.roads import NodedRoad, RoadGraphBuilder, RoadGraphInput, road_quality
 from core.urban_generator.roads.road_quality import measure_road_geometry
 from core.urban_generator.roads.semantic_noding import SemanticRoad
 

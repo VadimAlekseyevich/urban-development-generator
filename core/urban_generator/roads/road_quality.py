@@ -7,11 +7,12 @@ Only ground-level roads with known semantics are examined.
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass
 from math import atan2, cos, hypot, pi, radians
-from typing import Mapping
 
 from shapely.geometry import LineString
+from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
@@ -57,9 +58,9 @@ def _near_lengths(segments: list[_Segment]) -> tuple[float, float, float, float]
     for segment in segments:
         if segment.is_source:
             continue
-        source = []
-        generated = []
-        exact = []
+        source: list[BaseGeometry] = []
+        generated: list[BaseGeometry] = []
+        exact: list[BaseGeometry] = []
         matches = index.query(segment.line, predicate="dwithin", distance=_PARALLEL_RADIUS_M)
         neighbors += len(matches)
         if neighbors > _MAX_NEIGHBORS:
@@ -112,7 +113,7 @@ def measure_road_geometry(
         if not edge.is_source:
             generated_length += edge.geometry.length
         coords = tuple(edge.geometry.coords)
-        directions = []
+        directions: list[tuple[float, float]] = []
         for a, b in zip(coords, coords[1:], strict=False):
             dx, dy = b[0] - a[0], b[1] - a[1]
             length = hypot(dx, dy)
