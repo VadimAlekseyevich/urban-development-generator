@@ -8,13 +8,17 @@ from core.urban_generator.roads import (
     NodedRoad,
     RoadGraphBuilder,
     RoadGraphInput,
+    SemanticRoad,
 )
+from core.urban_generator.roads.endpoint_snapping import EndpointRoadSnappingPolicy
 from core.urban_generator.roads.fixed_network_attachment import (
     FixedNetworkAttachmentConnector,
     FixedNetworkAttachmentPolicy,
     FixedNetworkAttachmentStatus,
     propose_component_links,
 )
+from core.urban_generator.roads.road_graph_cleanup import RoadGraphCleanupPolicy
+from core.urban_generator.stages.roads import RoadStage, _retained_semantic_roads
 from core.urban_generator.suitability import (
     HardExclusionMask,
     SuitabilityGridSpec,
@@ -212,7 +216,8 @@ def test_final_component_links_join_isolated_source_roads_without_moving_endpoin
         pair_policy=LeastCostConnectorPolicy(),
         forbidden=(),
     )
-    links, eligible = propose_component_links(**kwargs)
+    links, eligible, cuts = propose_component_links(**kwargs)
+    assert cuts == {}
     assert eligible == (2, 2)
     assert len(links) == 1
     assert set((links[0].coords[0], links[0].coords[-1])) == {(0.8, 0.5), (3.2, 0.5)}
@@ -223,10 +228,10 @@ def test_final_component_links_join_isolated_source_roads_without_moving_endpoin
         RoadGraphInput(NodedRoad("link", links), WorldStateContract.fixed_source()),
     ))
     assert result.diagnostics.component_count == 1
-    assert propose_component_links(**kwargs) == (links, eligible)
+    assert propose_component_links(**kwargs) == (links, eligible, {})
 
     kwargs["ground_road_ids"] = frozenset({"a"})
-    assert propose_component_links(**kwargs) == ((), (2, 0))
+    assert propose_component_links(**kwargs) == ((), (2, 0), {})
 
 
 def test_final_component_links_respect_raster_wall_and_vector_guard() -> None:
@@ -257,14 +262,51 @@ def test_final_component_links_respect_raster_wall_and_vector_guard() -> None:
         policy=FixedNetworkAttachmentPolicy(max_distance_m=4.0),
         pair_policy=LeastCostConnectorPolicy(),
     )
-    links, eligible = propose_component_links(
+    links, eligible, cuts = propose_component_links(
         **common, suitability=suitability, hard_mask=hard, forbidden=(),
     )
     assert links == ()
     assert eligible == (2, 2)
+    assert cuts == {}
     suitability, hard = _surface()
-    links, _ = propose_component_links(
+    links, _, _ = propose_component_links(
         **common, suitability=suitability, hard_mask=hard,
         forbidden=(box(1.0, 0.0, 2.0, 4.0),),
     )
     assert links == ()
+
+
+def test_component_without_eligible_endpoints_can_attach_inside_ground_edge() -> None:
+    suitability, hard = _surface()
+    source = WorldStateContract.fixed_source()
+    roads = (
+        SemanticRoad("main", LineString(((0.2, 0.5), (0.8, 0.5)))),
+        SemanticRoad("isolated", LineString(((2.5, -1.0), (2.5, 5.0)))),
+    )
+    inputs = []
+    for road in roads:
+        assert isinstance(road.geometry, LineString)
+        inputs.append(RoadGraphInput(NodedRoad(road.road_id, (road.geometry,)), source))
+    graph = RoadGraphBuilder(working_srid=WORKING_SRID).build(tuple(inputs))
+    links, eligible, cuts = propose_component_links(
+        graph=graph, ground_road_ids=frozenset({"main", "isolated"}),
+        suitability=suitability, hard_mask=hard,
+        policy=FixedNetworkAttachmentPolicy(max_distance_m=4.0),
+        pair_policy=LeastCostConnectorPolicy(), forbidden=(),
+    )
+    assert len(links) == 1
+    assert all(eligible)
+    assert len(cuts) == 1
+    retained = _retained_semantic_roads(graph, roads, cuts)
+    repair = SemanticRoad("repair", links[0])
+    rebuilt = RoadStage._build_graph(
+        roads=retained + (repair,),
+        states={road.road_id: source for road in (*roads, repair)},
+        working_srid=WORKING_SRID,
+        endpoint_policy=EndpointRoadSnappingPolicy(tolerance_m=0),
+        cleanup_policy=RoadGraphCleanupPolicy(),
+    )
+    assert rebuilt is not None
+    assert rebuilt.diagnostics.component_count == 1
+    assert abs(sum(edge.length_m for edge in rebuilt.edges if edge.road_id == "isolated")
+               - roads[1].geometry.length) < 1e-9

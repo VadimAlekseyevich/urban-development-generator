@@ -3,12 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from heapq import nsmallest
-from math import floor, hypot, isfinite
+from math import ceil, floor, hypot, isfinite
 
-import networkx as nx
 import numpy as np
 from scipy.ndimage import label
-from shapely.geometry import LineString
+from shapely.geometry import LineString, Point
 from shapely.geometry.base import BaseGeometry
 from shapely.strtree import STRtree
 
@@ -368,29 +367,32 @@ def propose_component_links(
     policy: FixedNetworkAttachmentPolicy,
     pair_policy: LeastCostConnectorPolicy,
     forbidden: tuple[BaseGeometry, ...],
-) -> tuple[tuple[LineString, ...], tuple[int, ...]]:
+) -> tuple[tuple[LineString, ...], tuple[int, ...], dict[str, tuple[Point, ...]]]:
     """Propose bounded A* links between actual post-noding graph components.
 
-    Only exact nodes on ground-level roads in traversable raster cells are
-    eligible. Rank components by size and link each to an earlier component
+    Prefer exact nodes on ground-level roads in traversable raster cells.
+    If a component has none, sample its ground edges for interior access.
+    Return selected interior cut points by existing edge ID for exact noding.
+    Rank components by size and link each to an earlier component
     when possible. Do not infer junctions from proximity or remove source roads.
     The caller must re-node, apply the vector guard and validate the result.
     """
     if graph.diagnostics.component_count <= 1:
-        return (), ()
+        return (), (), {}
     if (
         graph.diagnostics.component_count > policy.max_attachments + 1
         or len(graph.nodes) > policy.max_fixed_nodes
     ):
-        return (), ()
+        return (), (), {}
 
-    topology = nx.Graph()
-    topology.add_nodes_from(node.node.node_id for node in graph.nodes)
-    topology.add_edges_from(
-        (edge.source.node_id, edge.target.node_id) for edge in graph.edges
-    )
+    parent = {node.node.node_id: node.node.node_id for node in graph.nodes}
+    for edge in graph.edges:
+        _union(parent, edge.source.node_id, edge.target.node_id)
+    by_root: dict[str, list[str]] = {}
+    for node_id in parent:
+        by_root.setdefault(_find(parent, node_id), []).append(node_id)
     groups = sorted(
-        (tuple(sorted(group)) for group in nx.connected_components(topology)),
+        (tuple(sorted(group)) for group in by_root.values()),
         key=lambda group: (-len(group), group),
     )
     ranks = {node_id: index for index, group in enumerate(groups) for node_id in group}
@@ -421,7 +423,52 @@ def propose_component_links(
             node_id, node.point, row, col, _cell_center(suitability, row=row, col=col),
         )
 
-    eligible = tuple(sum(node_id in targets for node_id in group) for group in groups)
+    # A road can pass through a traversable cell even when both graph
+    # endpoints are outside it. Sample only components without node access.
+    access_ids: list[list[str]] = [
+        [node_id for node_id in group if node_id in targets] for group in groups
+    ]
+    missing = {rank for rank, ids in enumerate(access_ids) if not ids}
+    access_edges: dict[str, str] = {}
+    sampled_cells: set[tuple[int, int, int]] = set()
+    spacing = min(suitability.grid.cell_width_m, suitability.grid.cell_height_m) / 2
+    sample_budget = 100_000
+    for edge in graph.edges:
+        rank = ranks[edge.source.node_id]
+        if rank not in missing or edge.road_id not in ground_road_ids:
+            continue
+        # Bound sampling work even for very long source roads.
+        count = max(1, ceil(edge.length_m / spacing))
+        if count > sample_budget:
+            continue
+        sample_budget -= count
+        for step in range(1, count):
+            point = edge.geometry.interpolate(step / count, normalized=True)
+            position = NetworkPoint(x_m=float(point.x), y_m=float(point.y))
+            cell = _cell_for_point(position, suitability)
+            if cell is None or not valid[cell] or (rank, *cell) in sampled_cells:
+                continue
+            if len(targets) >= policy.max_fixed_nodes:
+                break
+            row, col = cell
+            target_id = f"access:{edge.edge_id}:{step}"
+            targets[target_id] = _FixedTarget(
+                target_id, position, row, col,
+                _cell_center(suitability, row=row, col=col),
+            )
+            ranks[target_id] = rank
+            access_ids[rank].append(target_id)
+            access_edges[target_id] = edge.edge_id
+            sampled_cells.add((rank, row, col))
+
+    eligible = tuple(len(ids) for ids in access_ids)
+    selected_cuts: dict[str, list[Point]] = {}
+
+    def result() -> tuple[tuple[LineString, ...], tuple[int, ...], dict[str, tuple[Point, ...]]]:
+        return tuple(links), eligible, {
+            edge_id: tuple(points) for edge_id, points in selected_cuts.items()
+        }
+
     index = SpatialSnapIndex(
         targets=tuple(
             SpatialSnapTarget(target.node_id, target.point) for target in targets.values()
@@ -433,7 +480,7 @@ def propose_component_links(
     connector = LeastCostConnector()
     links: list[LineString] = []
     comparisons = 0
-    for rank, group in enumerate(groups[1:], start=1):
+    for rank, group in enumerate(access_ids[1:], start=1):
         pairs: list[tuple[float, str, str]] = []
         for node_id in group:
             start = targets.get(node_id)
@@ -443,7 +490,7 @@ def propose_component_links(
             matches = index.candidates(start.point, tolerance_m=policy.max_distance_m)
             comparisons += len(matches)
             if comparisons > 1_000_000:
-                return tuple(links), eligible
+                return result()
             for match in matches:
                 other_id = match.target.target_id
                 if ranks[other_id] >= rank:
@@ -472,8 +519,14 @@ def propose_component_links(
             ):
                 continue
             links.append(line)
+            for target in (a, b):
+                edge_id = access_edges.get(target.node_id)
+                if edge_id is not None:
+                    selected_cuts.setdefault(edge_id, []).append(
+                        Point(target.point.x_m, target.point.y_m)
+                    )
             break
-    return tuple(links), eligible
+    return result()
 
 
 def _route_graph_nodes(

@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from math import fsum
 
 import numpy as np
-from shapely.geometry import LineString, box
+from shapely.geometry import LineString, MultiLineString, Point, box
 from shapely.geometry.base import BaseGeometry
 from shapely.strtree import STRtree
 
@@ -61,7 +61,7 @@ from core.urban_generator.roads.fixed_network_attachment import (
     FixedNetworkAttachmentResult,
     propose_component_links,
 )
-from core.urban_generator.roads.semantic_noding import NodedRoad
+from core.urban_generator.roads.semantic_noding import NodedRoad, _split_at_projected_points
 from core.urban_generator.stages.catalog import ROADS_STAGE, ZONING_STAGE
 from core.urban_generator.stages.zoning import ZoningStageOutput
 from core.urban_generator.suitability import (
@@ -278,7 +278,7 @@ class RoadStage:
         accepted_links = 0
         eligible_nodes: tuple[int, ...] = ()
         if context.mode is RunMode.EXPANSION and config.fixed_attachment_policy is not None:
-            links, eligible_nodes = propose_component_links(
+            links, eligible_nodes, access_cuts = propose_component_links(
                 graph=graph,
                 ground_road_ids=frozenset(
                     road.road_id for road in all_roads
@@ -296,8 +296,9 @@ class RoadStage:
                     SemanticRoad(road_id=f"generated:component_link:{index:04d}", geometry=line)
                     for index, line in enumerate(links)
                 )
+                retained_roads = _retained_semantic_roads(graph, all_roads, access_cuts)
                 candidate = self._build_graph(
-                    roads=all_roads + repairs,
+                    roads=retained_roads + repairs,
                     states={
                         **states,
                         **{
@@ -306,7 +307,9 @@ class RoadStage:
                         },
                     },
                     working_srid=working_srid,
-                    endpoint_policy=config.endpoint_snapping,
+                    # The retained graph is already snapped; preserve exact
+                    # access cuts and avoid reintroducing rejected road edges.
+                    endpoint_policy=replace(config.endpoint_snapping, tolerance_m=0),
                     cleanup_policy=config.cleanup_policy,
                 )
                 assert candidate is not None
@@ -393,7 +396,7 @@ class RoadStage:
         if eligible_nodes:
             message += (
                 f"; component links: {accepted_links}/{proposed_links} accepted; "
-                f"eligible ground nodes by pre-repair component: {eligible_nodes}"
+                f"eligible ground access points by pre-repair component: {eligible_nodes}"
             )
         if fixed_attachment is not None:
             attachment = fixed_attachment.diagnostics
@@ -553,6 +556,26 @@ def _remove_forbidden_generated_edges(
         for road_id in sorted(parts)
     )
     return RoadGraphBuilder(working_srid=graph.working_crs.srid).build(retained), removed
+
+
+def _retained_semantic_roads(
+    graph: RoadGraph,
+    original: tuple[SemanticRoad, ...],
+    access_cuts: dict[str, tuple[Point, ...]],
+) -> tuple[SemanticRoad, ...]:
+    """Re-node retained parts with explicit access cuts and original grade metadata."""
+    parts: dict[str, list[LineString]] = {}
+    for edge in graph.edges:
+        points = access_cuts.get(edge.edge_id)
+        pieces = (edge.geometry,)
+        if points:
+            unique = {(point.x, point.y): point for point in points}
+            pieces = _split_at_projected_points(edge.geometry, tuple(unique.values()))
+        parts.setdefault(edge.road_id, []).extend(pieces)
+    return tuple(
+        replace(road, geometry=MultiLineString(parts[road.road_id]))
+        for road in original if road.road_id in parts
+    )
 
 
 def _generated_semantic_roads(
