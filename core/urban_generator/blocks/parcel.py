@@ -26,7 +26,7 @@ class ParcelDomainError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class ParcelFrontageSegment:
-    """One road-backed frontage segment lying on a planning parcel boundary within numerical tolerance."""
+    """Road-backed frontage on a planning parcel boundary within numerical tolerance."""
 
     road_id: str
     geometry: BaseGeometry
