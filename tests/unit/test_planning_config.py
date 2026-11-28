@@ -123,3 +123,19 @@ def test_optional_profiles_use_existing_strategies_and_preserve_baseline() -> No
     assert mixed == build_planning_config(PlanningParameters(
         building_profile="mixed", infrastructure_profile="clinic_school",
     ))
+
+
+@pytest.mark.parametrize(("profile", "changed_stage"), [
+    ({"building_profile": "mixed"}, "buildings"),
+    ({"infrastructure_profile": "clinic_school"}, "infrastructure"),
+])
+def test_optional_profiles_change_only_the_selected_stage(
+    profile: dict[str, str], changed_stage: str,
+) -> None:
+    baseline = build_planning_config(PlanningParameters())
+    variant = build_planning_config(PlanningParameters.model_validate(profile))
+    assert variant["schema_version"] == baseline["schema_version"]
+    assert {
+        name for name, stage in baseline["stages"].items()
+        if stage != variant["stages"][name]
+    } == {changed_stage}
