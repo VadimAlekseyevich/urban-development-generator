@@ -41,7 +41,7 @@ def _source_alternative(
             continue
         if node == end:
             return True
-        for edge in adjacency.get(node, ()):
+        for edge in adjacency.get(node, []):
             if not corridor.covers(edge.geometry):
                 continue
             neighbor = _other(edge, node)

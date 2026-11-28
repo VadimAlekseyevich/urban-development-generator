@@ -287,7 +287,10 @@ export function RunsPanel({
           <select value={mode} onChange={(event) => {
             const next = event.target.value as RunState['mode']
             setMode(next)
-            setPlanningValues(current => ({ ...current, road_geometry_profile: next === 'EXPANSION' ? 'integrated' : 'straight' }))
+            // Use the recommended profile when changing the planning mode.
+            setPlanningValues(current => ({
+              ...current, road_geometry_profile: next === 'EXPANSION' ? 'integrated' : 'straight',
+            }))
           }}>
             <option value="EXPANSION">Расширение города</option>
             <option value="FROM_SCRATCH">С нуля</option>

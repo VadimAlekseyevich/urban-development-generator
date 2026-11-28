@@ -507,13 +507,20 @@ class RoadStage:
                 f"{refinement.duplicate_edges} same-grade duplicates removed, "
                 f"{refinement.rejected_constraints} constraint rejections, "
                 f"{refinement.rejected_intersections} intersection rejections, "
-                f"network length {before_length:.2f} -> {graph.diagnostics.total_length_m:.2f} m"
+                f"network length {before_length:.2f} -> "
+                f"{refinement.graph.diagnostics.total_length_m:.2f} m"
             )
+        reuse_diagnostics: tuple[StageDiagnostic, ...] = ()
         if config.reuse_existing_street_corridors and context.mode is RunMode.EXPANSION:
-            message += (
-                f"; existing street reuse: {reuse.removed_corridors} corridors, "
-                f"{reuse.removed_edges} edges, {reuse.removed_length_m:.2f} m avoided"
-            )
+            reuse_diagnostics = (StageDiagnostic(
+                code="roads.existing_street_reuse",
+                message=(
+                    f"Existing street reuse: {reuse.removed_corridors} corridors, "
+                    f"{reuse.removed_edges} edges, {reuse.removed_length_m:.2f} m avoided; "
+                    f"final network length {graph.diagnostics.total_length_m:.2f} m"
+                ),
+                level=StageDiagnosticLevel.INFO,
+            ),)
         if eligible_nodes:
             message += (
                 f"; component links: {accepted_links}/{proposed_links} accepted; "
@@ -544,6 +551,7 @@ class RoadStage:
                     message=message,
                     level=level,
                 ),
+                *reuse_diagnostics,
             ),
         )
 

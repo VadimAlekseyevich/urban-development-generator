@@ -267,15 +267,19 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
             ),
             least_cost_policy=LeastCostConnectorPolicy(max_visited_cells=100_000),
             growth_policy=RuleBasedRoadGrowthPolicy(
-                max_anchor_degree=4 if p.road_geometry_profile in ("balanced", "integrated") else None,
-                minimum_detour_ratio=1.5 if p.road_geometry_profile in ("balanced", "integrated") else None,
+                max_anchor_degree=(
+                    4 if p.road_geometry_profile in ("balanced", "integrated") else None
+                ),
+                minimum_detour_ratio=(
+                    1.5 if p.road_geometry_profile in ("balanced", "integrated") else None
+                ),
             ),
             validation_policy=RoadValidationPolicy(
                 max_component_count=1, max_dead_end_ratio=1,
             ),
             fixed_attachment_policy=FixedNetworkAttachmentPolicy(max_distance_m=500),
             geometry_simplification_cell_fraction=(
-                0.75 if p.road_geometry_profile in ("refined", "straight", "balanced", "integrated") else 0.0
+                0.0 if p.road_geometry_profile == "grid" else 0.75
             ),
             straighten_routes_before_noding=p.road_geometry_profile in (
                 "straight", "balanced", "integrated",
