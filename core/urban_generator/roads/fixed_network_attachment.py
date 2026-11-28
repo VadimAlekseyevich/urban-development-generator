@@ -211,7 +211,9 @@ class FixedNetworkAttachmentConnector:
             if self.policy.prefer_street_extensions else {}
         )
         obstacle_index = STRtree(forbidden) if directions else None
-        source_index = STRtree([edge.geometry for edge in fixed_graph.edges]) if directions else None
+        source_index = (
+            STRtree([edge.geometry for edge in fixed_graph.edges]) if directions else None
+        )
 
         attachments = tuple(
             self._attach_component(

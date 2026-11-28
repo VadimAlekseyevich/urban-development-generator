@@ -296,7 +296,9 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
             reuse_existing_street_corridors=p.road_geometry_profile in (
                 "integrated", "street_first", "street_extend",
             ),
-            screen_existing_street_access=p.road_geometry_profile in ("street_first", "street_extend"),
+            screen_existing_street_access=p.road_geometry_profile in (
+                "street_first", "street_extend",
+            ),
         )),
         ("blocks_and_parcels", BlocksAndParcelsStageConfig(
             frontage_policy=BlockFrontagePolicy(

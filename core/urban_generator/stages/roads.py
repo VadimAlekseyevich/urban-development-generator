@@ -572,7 +572,9 @@ class RoadStage:
             context.mode is RunMode.EXPANSION and config.fixed_attachment_policy is not None
             and config.fixed_attachment_policy.prefer_street_extensions
         ):
-            extensions = fixed_attachment.diagnostics.street_extension_count if fixed_attachment else 0
+            extensions = (
+                fixed_attachment.diagnostics.street_extension_count if fixed_attachment else 0
+            )
             extension_diagnostics = (StageDiagnostic(
                 code="roads.street_extensions",
                 message=f"Preferred existing dead-end continuations: {extensions} proposed",
