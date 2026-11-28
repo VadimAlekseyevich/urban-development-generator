@@ -512,7 +512,7 @@ function App() {
       <aside className="sidebar">
         <header className="brand">
           <p className="eyebrow">Urban Development Generator</p>
-          <h1>Urban workspace</h1>
+          <h1>Генератор городской застройки</h1>
           <p className="muted">Проекты, геоданные, генерация, карта и аналитика</p>
         </header>
 
@@ -529,6 +529,13 @@ function App() {
         />
 
         <div className="workspace-section" hidden={view !== 'data'} aria-label="Данные и проекты">
+        <section className="panel" aria-label="Как начать">
+          <h2>1. Подготовьте территорию</h2>
+          <p className="helper-text">Создайте или выберите проект, сохраните границу территории и импортируйте исходные слои. Для Рязани рабочая система координат — EPSG:32637.</p>
+          <p className="helper-text">Дороги, здания, землепользование и другие векторные слои загружаются отдельно. Для расчёта уклонов нужен GeoTIFF высот. После готовности данных перейдите в «Генерация».</p>
+          <button type="button" className="button" disabled={!selection.projectId || !boundaryAvailable}
+            onClick={() => changeView('generation')}>Перейти к генерации</button>
+        </section>
         <ProjectPanel
           apiBase={API_BASE}
           selectedProjectId={selection.projectId}
@@ -542,13 +549,8 @@ function App() {
           onSaved={() => setBoundaryRevision((value) => value + 1)}
         />
 
-        <section className="panel">
-          <div className="section-heading">
-            <div>
-              <p className="section-kicker">Контекст</p>
-              <h2>Проект и версия данных</h2>
-            </div>
-          </div>
+        <details className="panel">
+          <summary>Дополнительно: открыть проект или версию по UUID</summary>
           <form className="context-form" onSubmit={applyContext}>
             <label>
               <span>Project ID</span>
@@ -574,7 +576,7 @@ function App() {
             </button>
           </form>
           <p className="helper-text">Контекст сохраняется в URL и подходит для повторной проверки.</p>
-        </section>
+        </details>
 
         <UploadPanel
           key={selection.projectId ?? 'no-project-uploads'}
@@ -699,6 +701,12 @@ function App() {
         </div>
 
         <div className="workspace-section" hidden={view !== 'generation'} aria-label="Параметры и задания">
+        <section className="panel" aria-label="Как запустить генерацию">
+          <h2>2. Настройте и запустите генерацию</h2>
+          <p className="helper-text">Задайте население и этажность в профиле района, выберите источник пригодности и нажмите «Сформировать конфигурацию». Остальные параметры профиля можно оставить без изменений для первого пробного запуска.</p>
+          <p className="helper-text">Выберите режим и готовые исходные данные, затем создайте запуск. После успешного завершения нажмите «Показать на карте».</p>
+          <button type="button" className="button" onClick={() => changeView('data')}>Вернуться к исходным данным</button>
+        </section>
         <RunsPanel
           active={view === 'generation'}
           mapRunId={mapRunId}
