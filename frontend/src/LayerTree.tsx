@@ -38,7 +38,7 @@ export function LayerTree({
     <section className="panel layer-tree-panel">
       <div className="section-heading section-heading-row">
         <div>
-          <p className="section-kicker">S13 · Layer catalog</p>
+          <p className="section-kicker">Видимость</p>
           <h2>Слои карты</h2>
         </div>
         <span className="badge">{boundCount}/18</span>
@@ -46,7 +46,7 @@ export function LayerTree({
 
       <div className="layer-tree">
         {groups.map((group) => (
-          <details className="layer-tree-group" key={group.id} open>
+          <details className="layer-tree-group" key={group.id} open={group.id === 'source' || group.id === 'generated'}>
             <summary>
               <span>{group.label}</span>
               <span>{group.nodes.length}</span>
@@ -69,7 +69,7 @@ export function LayerTree({
                     <span className={'layer-kind-dot layer-kind-' + node.sourceKind} />
                     <span className="layer-tree-name">
                       <strong>{node.label}</strong>
-                      <small>{node.ownerCount > 1 ? `${node.ownerCount} версии` : layerOwnerCaption(node.instance)} · {node.deliveryKind}</small>
+                      <small>{node.ownerCount > 1 ? `${node.ownerCount} версии` : layerOwnerCaption(node.instance)}</small>
                     </span>
                     <span className="layer-count">{count ?? (bound ? '·' : '—')}</span>
                   </label>
@@ -88,7 +88,7 @@ export function LayerTree({
             onClick={onFitSource}
             disabled={!selection.projectId}
           >
-            Fit source
+            По исходной территории
           </button>
           <button
             className="button"
@@ -96,7 +96,7 @@ export function LayerTree({
             onClick={onRefreshSource}
             disabled={!selection.datasetVersionId && !selection.sourceVersions}
           >
-            Обновить source
+            Обновить карту
           </button>
         </div>
       )}

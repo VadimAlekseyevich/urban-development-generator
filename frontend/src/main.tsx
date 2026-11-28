@@ -11,6 +11,7 @@ import './infrastructure.css'
 import './metrics.css'
 import './violations.css'
 import App from './App'
+import './workspace-ui.css'
 import { RuntimeDiagnostics } from './RuntimeDiagnostics'
 import { installGlobalDiagnostics } from './diagnostics'
 

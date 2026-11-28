@@ -293,6 +293,46 @@ export function RunsPanel({
           disabled={!projectId || busy || configLoading || customConfig}
           onChange={setPlanningValues} onSourceChange={setSource} />
         {customConfig && <p className="warning-text">Используется импортированный или отредактированный JSON вместо полей района.</p>}
+        {revisionError && <p role="alert" className="form-error">{revisionError}</p>}
+        <fieldset className="run-inputs" disabled={!projectId || busy}>
+          <legend>Исходные данные генерации ({chosenInputs.length}/32)</legend>
+          <p className="helper-text">
+            Выберите готовые версии всех необходимых слоёв. Отмеченные векторные слои отображаются вместе на карте.
+          </p>
+          <button type="button" className="button" disabled={inputLoading}
+            onClick={() => setInputRefresh((value) => value + 1)}>Обновить исходные данные</button>
+          {inputLoading && <p role="status" className="helper-text">Загрузка наборов данных…</p>}
+          {inputError && <p role="alert" className="form-error">{inputError}</p>}
+          {inputPage?.versions.length === 0 && <p className="helper-text">На этой странице нет наборов данных.</p>}
+          <div className="run-input-options">
+          {inputPage?.versions.map((version) => {
+            const checked = chosenInputs.some((item) => item.id === version.id)
+            return (
+              <label className="run-input-option" key={version.id}>
+                <input type="checkbox" checked={checked}
+                  disabled={version.status !== 'ready' || (!checked && chosenInputs.length >= 32)}
+                  onChange={() => toggleInput(version)} />
+                <span>{version.dataset_kind} · v{version.version} · {shortId(version.id)} · {version.status}
+                  {version.id === datasetVersionId ? ' · на карте' : ''}</span>
+              </label>
+            )
+          })}
+          </div>
+          <div className="upload-version-nav">
+            <button type="button" className="button" disabled={inputLoading || inputOffset === 0}
+              onClick={() => setInputOffset((value) => Math.max(0, value - 20))}>Назад</button>
+            <span>Страница {Math.floor(inputOffset / 20) + 1}</span>
+            <button type="button" className="button" disabled={inputLoading || !inputPage?.truncated}
+              onClick={() => setInputOffset((value) => value + 20)}>Далее</button>
+          </div>
+          {chosenInputs.length > 0 && <ul className="run-input-selected">
+            {chosenInputs.map((version) => <li key={version.id}>
+              <span>{version.dataset_kind} · v{version.version} · {shortId(version.id)}</span>
+              <button type="button" className="button" aria-label={`Удалить ${version.id}`}
+                onClick={() => toggleInput(version)}>Убрать</button>
+            </li>)}
+          </ul>}
+        </fieldset>
         <details className="run-advanced">
           <summary>Технические настройки и JSON</summary>
         <label>
@@ -334,44 +374,6 @@ export function RunsPanel({
             Использовать параметры района
           </button>}
         </details>
-        {revisionError && <p role="alert" className="form-error">{revisionError}</p>}
-        <fieldset className="run-inputs" disabled={!projectId || busy}>
-          <legend>Исходные данные генерации ({chosenInputs.length}/32)</legend>
-          <p className="helper-text">
-            Выберите готовые версии всех необходимых слоёв. Отмеченные векторные слои отображаются вместе на карте.
-          </p>
-          <button type="button" className="button" disabled={inputLoading}
-            onClick={() => setInputRefresh((value) => value + 1)}>Обновить исходные данные</button>
-          {inputLoading && <p role="status" className="helper-text">Загрузка наборов данных…</p>}
-          {inputError && <p role="alert" className="form-error">{inputError}</p>}
-          {inputPage?.versions.length === 0 && <p className="helper-text">На этой странице нет наборов данных.</p>}
-          {inputPage?.versions.map((version) => {
-            const checked = chosenInputs.some((item) => item.id === version.id)
-            return (
-              <label className="run-input-option" key={version.id}>
-                <input type="checkbox" checked={checked}
-                  disabled={version.status !== 'ready' || (!checked && chosenInputs.length >= 32)}
-                  onChange={() => toggleInput(version)} />
-                <span>{version.dataset_kind} · v{version.version} · {shortId(version.id)} · {version.status}
-                  {version.id === datasetVersionId ? ' · на карте' : ''}</span>
-              </label>
-            )
-          })}
-          <div className="upload-version-nav">
-            <button type="button" className="button" disabled={inputLoading || inputOffset === 0}
-              onClick={() => setInputOffset((value) => Math.max(0, value - 20))}>Назад</button>
-            <span>Страница {Math.floor(inputOffset / 20) + 1}</span>
-            <button type="button" className="button" disabled={inputLoading || !inputPage?.truncated}
-              onClick={() => setInputOffset((value) => value + 20)}>Далее</button>
-          </div>
-          {chosenInputs.length > 0 && <ul className="run-input-selected">
-            {chosenInputs.map((version) => <li key={version.id}>
-              <span>{version.dataset_kind} · v{version.version} · {shortId(version.id)}</span>
-              <button type="button" className="button" aria-label={`Удалить ${version.id}`}
-                onClick={() => toggleInput(version)}>Убрать</button>
-            </li>)}
-          </ul>}
-        </fieldset>
         <p className="helper-text">Конфигурация строится автоматически при запуске. {customConfig ? 'Выбран ручной JSON.' : 'Технические настройки можно оставить без изменений.'}</p>
         <button className="button button-primary" disabled={!projectId || chosenInputs.length === 0 || busy || configLoading || !revisionReady}
           type="submit">{busy ? 'Подготовка запуска…' : 'Создать запуск'}</button>
@@ -443,7 +445,12 @@ export function RunsPanel({
           {selected.status === 'failed' && <p className="warning-text">
             Доступны только сохранённые результаты этапов. Это не успешная генерация.
           </p>}
-          <p className="section-kicker">Авторитетные этапы · {selected.stages.length}</p>
+          <div className="run-progress-summary">
+            <span>Выполнено этапов</span><strong>{selected.stages.filter(stage => stage.status === 'succeeded').length} / 12</strong>
+            <progress max={12} value={selected.stages.filter(stage => stage.status === 'succeeded').length} aria-label="Выполнено этапов" />
+          </div>
+          <details className="run-advanced" open={selected.status === 'failed'}>
+            <summary>Подробности этапов · {selected.stages.length}</summary>
           {selected.stages.length === 0 && <p className="helper-text">
             Worker ещё не опубликовал прогресс этапов.
           </p>}
@@ -464,6 +471,7 @@ export function RunsPanel({
               </li>
             ))}
           </ol>
+          </details>
         </div>
       )}
       {actionError && <p className="form-error" role="alert">{actionError}</p>}

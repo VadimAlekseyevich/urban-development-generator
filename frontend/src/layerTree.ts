@@ -28,42 +28,42 @@ export type LayerTreeGroup = Readonly<{
 }>
 
 const GROUP_LABELS: Readonly<Record<LayerTreeGroupId, string>> = {
-  analysis: 'Analysis',
-  source: 'Source / fixed',
-  generated: 'Generated',
-  validation: 'Validation',
+  analysis: 'Аналитические слои',
+  source: 'Исходные данные',
+  generated: 'Результат генерации',
+  validation: 'Проверка',
 }
 
 const LAYER_LABELS: Readonly<Record<LayerId, string>> = {
-  'analysis.suitability': 'Suitability',
-  'project.boundary': 'Project boundary',
-  'source.landuse': 'Land use',
-  'source.water': 'Water',
-  'source.constraints': 'Constraints',
-  'source.facilities': 'Source facilities',
-  'source.buildings': 'Source buildings',
-  'source.roads': 'Source roads',
-  'generated.zones': 'Generated zones',
-  'generated.demography': 'Demography',
-  'generated.blocks': 'Generated blocks',
-  'generated.parcels': 'Planning parcels',
-  'generated.buildings': 'Generated buildings',
-  'generated.roads': 'Generated roads',
-  'run.existing_facilities': 'Run existing facilities',
-  'generated.facilities': 'Generated facilities',
-  'generated.infrastructure_demand': 'Infrastructure demand',
-  'validation.violations': 'Violations',
+  'analysis.suitability': 'Пригодность территории',
+  'project.boundary': 'Граница проекта',
+  'source.landuse': 'Землепользование',
+  'source.water': 'Водоёмы',
+  'source.constraints': 'Ограничения',
+  'source.facilities': 'Исходная инфраструктура',
+  'source.buildings': 'Существующие здания',
+  'source.roads': 'Существующие дороги',
+  'generated.zones': 'Функциональные зоны',
+  'generated.demography': 'Население',
+  'generated.blocks': 'Кварталы',
+  'generated.parcels': 'Участки',
+  'generated.buildings': 'Новые здания',
+  'generated.roads': 'Новые дороги',
+  'run.existing_facilities': 'Учтённая инфраструктура',
+  'generated.facilities': 'Новые объекты инфраструктуры',
+  'generated.infrastructure_demand': 'Оставшийся спрос',
+  'validation.violations': 'Нарушения',
 }
 
 export function layerOwnerCaption(instance: LayerInstance | null): string {
-  if (!instance) return 'owner not selected'
+  if (!instance) return 'Нет выбранных данных'
   const owner = instance.owner
-  if (owner.scope === 'project') return `project ${owner.projectId?.slice(0, 8)}`
+  if (owner.scope === 'project') return `проект ${owner.projectId?.slice(0, 8)}`
   if (owner.scope === 'dataset_version') {
-    return `version ${owner.datasetVersionId?.slice(0, 8)}`
+    return `версия ${owner.datasetVersionId?.slice(0, 8)}`
   }
-  if (owner.scope === 'run') return `run ${owner.runId?.slice(0, 8)}`
-  return `artifact ${owner.artifactId?.slice(0, 8)}`
+  if (owner.scope === 'run') return `запуск ${owner.runId?.slice(0, 8)}`
+  return `расчёт ${owner.artifactId?.slice(0, 8)}`
 }
 
 export function buildLayerTree(

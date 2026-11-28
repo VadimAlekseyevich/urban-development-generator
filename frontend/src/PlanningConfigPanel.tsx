@@ -91,28 +91,52 @@ export function PlanningConfigPanel({ values, source, disabled, onChange, onSour
         Модельные допущения, не градостроительные нормы. Рекреация без зданий.
         Контрольный профиль сохраняет прежние параметры.
       </p>
-      {['target_population', 'floors', 'coverage_ratio', 'residential_percent',
-        'mixed_percent', 'public_percent', 'recreation_percent'].map((key) =>
-        fieldInput(FIELDS.find((field) => field.key === key)!))}
+      <section className="planning-group">
+        <h3>Застройка и население</h3>
+        <div className="planning-grid">
+          {['target_population', 'floors', 'coverage_ratio'].map((key) =>
+            fieldInput(FIELDS.find((field) => field.key === key)!))}
+          <div className="planning-readout"><span>Целевой FAR</span><strong>{Number.isFinite(far) ? far.toFixed(2) : '—'}</strong></div>
+        </div>
       <label>Типы зданий
         <select aria-label="Типы зданий" value={values.building_profile ?? 'point'} onChange={(event) =>
           onChange({ ...values, building_profile: event.target.value })}>
-          <option value="point">Точечные 12 × 12 м (контрольный)</option>
-          <option value="mixed">Точечные и протяжённые 24 × 12 м (эксперимент)</option>
+          <option value="point">Точечные · 12 × 12 м</option>
+          <option value="mixed">Смешанные · 12 × 12 и 24 × 12 м</option>
         </select>
       </label>
+      </section>
+      <section className="planning-group">
+        <h3>Функциональные зоны</h3>
+        <div className="planning-grid">
+          {['residential_percent', 'mixed_percent', 'public_percent', 'recreation_percent'].map((key) =>
+            fieldInput(FIELDS.find((field) => field.key === key)!))}
+        </div>
+        {zoneTotal(values) === 100 && ['residential_percent', 'mixed_percent', 'public_percent', 'recreation_percent'].every(key => Number(values[key]) >= 0) &&
+          <div className="planning-zone-bar" aria-hidden="true">
+            {['residential_percent', 'mixed_percent', 'public_percent', 'recreation_percent'].map((key, index) =>
+              <span key={key} style={{ width: values[key] + '%', background: ['#ea580c', '#7c3aed', '#2563eb', '#16a34a'][index] }} />)}
+          </div>}
+        <p className={zoneTotal(values) === 100 ? 'planning-total' : 'form-error'}>
+          Сумма зон: {zoneTotal(values)}% {zoneTotal(values) === 100 ? '· готово' : '· требуется 100%'}
+        </p>
+      </section>
+      <section className="planning-group">
+        <h3>Инфраструктура</h3>
       <label>Инфраструктура
         <select aria-label="Инфраструктура" value={values.infrastructure_profile ?? 'clinic'} onChange={(event) =>
           onChange({ ...values, infrastructure_profile: event.target.value })}>
-          <option value="clinic">Поликлиника (контрольный)</option>
-          <option value="clinic_school">Поликлиника и школа (эксперимент)</option>
+          <option value="clinic">Поликлиника</option>
+          <option value="clinic_school">Поликлиника и школа</option>
         </select>
       </label>
       {values.infrastructure_profile === 'clinic_school' && <p className="helper-text">
         Школа: модельные 200 мест, до 1000 м по сети, участок 1500–3000 м².
         При отсутствии допустимого участка спрос останется неудовлетворённым.
       </p>}
-      <p className="helper-text">Сумма зон: {zoneTotal(values)}% · целевой FAR: {Number.isFinite(far) ? far.toFixed(2) : '—'}</p>
+      </section>
+      <section className="planning-group">
+        <h3>Условия территории</h3>
       <label>Источник пригодности территории
         <select aria-label="Источник пригодности территории" value={source} onChange={(event) => onSourceChange(event.target.value)}>
           <option value="slope">Уклон (нужен готовый DEM)</option>
@@ -123,9 +147,10 @@ export function PlanningConfigPanel({ values, source, disabled, onChange, onSour
         {source === 'slope' ? 'Уклон оценивается от 0 до 30 градусов.'
           : 'Распознаются residential, grass, meadow, farmland; неизвестные классы не оцениваются.'}
       </p>
+      </section>
       <details className="run-advanced">
         <summary>Дополнительные параметры алгоритмов</summary>
-        {FIELDS.filter((field) => !BASIC.has(field.key)).map(fieldInput)}
+        <div className="planning-grid">{FIELDS.filter((field) => !BASIC.has(field.key)).map(fieldInput)}</div>
       </details>
     </fieldset>
   )

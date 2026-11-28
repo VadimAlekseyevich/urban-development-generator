@@ -175,6 +175,7 @@ test('real uploads → ingest worker → ' + scenario + ' → all stages → GIS
     expect(new URL(page.url()).searchParams.get('map_run_id')).toBe(run.id)
     await expect(page.locator('.map-result-legend')).toContainText('Новые протяжённые')
     await page.getByRole('button', { name: 'Карта', exact: true }).click()
+    await page.locator('[data-map-panel="buildings"] > summary').click()
     const buildingPanel = page.locator('.buildings-panel')
     await expect(buildingPanel.locator('select')).toHaveValue(run.id)
     await expect(buildingPanel.locator('select')).toBeDisabled()
@@ -272,21 +273,15 @@ test('real uploads → ingest worker → ' + scenario + ' → all stages → GIS
     console.log('FROM_SCRATCH: same seed geometry and score replay passed')
   }
   if (scenario === 'PLANNING_PROFILE') {
-    // No reload after execution. The layer catalog must discover the new run.
+    // The earlier check already proved the automatic pin and loaded geometry.
+    // Do not wait for a second manual pin (which would now unpin the result).
+    await page.getByRole('button', { name: 'Генерация', exact: true }).click()
     const detail = page.locator('.run-detail')
-    await expect(detail.locator('.run-status')).toHaveText('Завершён', { timeout: 30_000 })
+    await expect(detail.locator('.run-status')).toHaveText('Завершён')
     await expect(detail).toContainText(run.id.slice(0, 8))
-    const buildingResponse = page.waitForResponse(response =>
-      response.url().includes('/building-runs/' + run.id + '/buildings/geojson') && response.status() === 200)
-    await detail.getByRole('button', { name: 'Показать на карте' }).click()
-    const panel = page.locator('.buildings-panel')
-    // Ensure the generated layer is visible even if it defaults to off.
-    const toggle = panel.locator('.buildings-layer-row input')
-    if (!(await toggle.isChecked())) await toggle.check()
-    const mapBuildings = await (await buildingResponse).json()
-    expect(mapBuildings.features.length).toBeGreaterThan(0)
-    await expect(panel.locator('select')).toHaveValue(run.id)
-    await expect(page.locator('.workspace-context-summary')).toContainText(run.id.slice(0, 8))
+    await expect(detail.getByRole('button', { name: 'Открепить от карты' })).toBeVisible()
+    expect(new URL(page.url()).searchParams.get('map_run_id')).toBe(run.id)
+
   }
 })
 }

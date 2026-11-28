@@ -155,6 +155,7 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
   await failedDetail.getByRole('button', { name: 'Показать диагностику на карте' }).click()
   await expect(page.locator('.workspace-context-summary')).toContainText(fixture.failed_run_id.slice(0, 8))
   await page.getByRole('button', { name: 'Карта', exact: true }).click()
+  await page.locator('[data-map-panel="validation"] > summary').click()
   const validationPanel = page.locator('.violations-panel')
   await expect(validationPanel.locator('select')).toHaveValue(fixture.failed_run_id)
   await expect(validationPanel.locator('select')).toBeDisabled()
@@ -164,6 +165,7 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
 
   // Compare two persisted, canonical successful runs without any response mocks.
   await page.getByRole('button', { name: 'Анализ' }).click()
+  await page.locator('[data-analysis-panel="compare"] > summary').click()
   const compare = page.locator('section.compare-panel')
   await compare.getByRole('button', { name: 'Обновить' }).click()
   await expect(compare.locator('.compare-option')).toHaveCount(2)

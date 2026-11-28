@@ -154,6 +154,7 @@ function addSourceLayers(map: MapLibreMap): void {
 function App() {
   const mapContainer = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
+  const workspaceScroll = useRef<HTMLDivElement | null>(null)
   const viewportAbortRef = useRef<AbortController | null>(null)
   const boundaryAbortRef = useRef<AbortController | null>(null)
   const boundaryRef = useRef<ProjectBoundaryResponse | null>(null)
@@ -177,6 +178,7 @@ function App() {
   const [view, setView] = useState<WorkspaceView>(() =>
     readWorkspaceView(window.location.search),
   )
+  useEffect(() => { workspaceScroll.current?.scrollTo(0, 0) }, [view])
   const [previewInputs, setPreviewInputs] = useState<{ projectId: string; versions: DatasetVersionInfo[] } | null>(null)
   const [showInputs, setShowInputs] = useState(true)
   const handleInputsChange = useCallback((owner: string, versions: DatasetVersionInfo[]) => {
@@ -634,16 +636,21 @@ function App() {
   return (
     <main className="layout">
       <aside className="sidebar">
-        <header className="brand">
-          <p className="eyebrow">Urban Development Generator</p>
-          <h1>Генератор городской застройки</h1>
-          <p className="muted">Проекты, геоданные, генерация, карта и аналитика</p>
+        <header className="brand workspace-brand">
+          <div className="workspace-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" fill="none">
+              <path d="M5 26V13l7-4v17M12 26V5h9v21M21 26V15l6 3v8M3 26h26" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+              <path d="M16 9h2M16 13h2M16 17h2" stroke="currentColor" strokeWidth="2" />
+            </svg>
+          </div>
+          <div><p className="eyebrow">Urban Development Generator</p>
+            <h1>Городская застройка</h1>
+          </div>
+          <div className={`status status-${apiStatus}`} title={`API: ${apiStatus}`}>
+            <span className="status-dot" />
+            {apiStatus === 'online' ? 'В сети' : apiStatus === 'checking' ? 'Связь…' : 'Нет связи'}
+          </div>
         </header>
-
-        <div className={`status status-${apiStatus}`}>
-          <span className="status-dot" /> API: {apiStatus}
-        </div>
-
         <WorkspaceTabs
           active={view}
           onChange={changeView}
@@ -652,24 +659,18 @@ function App() {
           runId={mapRunId}
         />
 
+        <div className="workspace-scroll" ref={workspaceScroll}>
         <div className="workspace-section" hidden={view !== 'data'} aria-label="Данные и проекты">
-        <LocalDemoPanel apiBase={API_BASE} onOpen={openDemo}
-          bounds={demoBounds} mapReady={mapReady} drawing={drawing}
-          drawingHint={firstCorner ? 'Укажите противоположный угол.' : 'Укажите первый угол участка.'}
-          drawError={drawError} onDraw={startDrawing} onCancelDraw={cancelDrawing}
-          onSelectBounds={(bounds) => {
-            cancelDrawing()
-            setDemoBounds(bounds)
-            setShowDemoArea(true)
-            if (mapRef.current) fitMap(mapRef.current, bounds)
-          }} />
-        <section className="panel" aria-label="Как начать">
-          <h2>1. Подготовьте территорию</h2>
-          <p className="helper-text">Создайте или выберите проект, сохраните границу территории и импортируйте исходные слои. Для Рязани рабочая система координат — EPSG:32637.</p>
-          <p className="helper-text">Дороги, здания, землепользование и другие векторные слои загружаются отдельно. Для расчёта уклонов нужен GeoTIFF высот. После готовности данных перейдите в «Генерация».</p>
-          <button type="button" className="button" disabled={!selection.projectId || !boundaryAvailable}
+        <div className="workspace-intro">
+          <h2>Территория и данные</h2>
+          <p>Выберите проект, задайте границу и подготовьте геоданные.</p>
+          <div className="workspace-readiness">
+            <span className={selection.projectId ? 'ready' : ''}>Проект {selection.projectId ? 'выбран' : 'не выбран'}</span>
+            <span className={boundaryAvailable ? 'ready' : ''}>Граница {boundaryAvailable ? 'готова' : 'не задана'}</span>
+          </div>
+          <button type="button" className="button button-primary" disabled={!selection.projectId || !boundaryAvailable}
             onClick={() => changeView('generation')}>Перейти к генерации</button>
-        </section>
+        </div>
         <ProjectPanel
           apiBase={API_BASE}
           selectedProjectId={selection.projectId}
@@ -683,8 +684,29 @@ function App() {
           onSaved={() => setBoundaryRevision((value) => value + 1)}
         />
 
-        <details className="panel">
-          <summary>Дополнительно: открыть проект или версию по UUID</summary>
+        <UploadPanel
+          key={selection.projectId ?? 'no-project-uploads'}
+          apiBase={API_BASE}
+          projectId={selection.projectId}
+          onVersionSelect={chooseVersion}
+          selectedVersionId={selection.datasetVersionId}
+        />
+        <details className="workspace-fold"><summary>Быстрый старт на примере Рязани</summary>
+          <div className="workspace-fold-body">
+        <LocalDemoPanel apiBase={API_BASE} onOpen={openDemo}
+          bounds={demoBounds} mapReady={mapReady} drawing={drawing}
+          drawingHint={firstCorner ? 'Укажите противоположный угол.' : 'Укажите первый угол участка.'}
+          drawError={drawError} onDraw={startDrawing} onCancelDraw={cancelDrawing}
+          onSelectBounds={(bounds) => {
+            cancelDrawing()
+            setDemoBounds(bounds)
+            setShowDemoArea(true)
+            if (mapRef.current) fitMap(mapRef.current, bounds)
+          }} />
+          </div>
+        </details>
+        <details className="workspace-fold">
+          <summary>Открыть по идентификатору (UUID)</summary>
           <form className="context-form" onSubmit={applyContext}>
             <label>
               <span>Project ID</span>
@@ -712,17 +734,18 @@ function App() {
           <p className="helper-text">Контекст сохраняется в URL и подходит для повторной проверки.</p>
         </details>
 
-        <UploadPanel
-          key={selection.projectId ?? 'no-project-uploads'}
-          apiBase={API_BASE}
-          projectId={selection.projectId}
-          onVersionSelect={chooseVersion}
-          selectedVersionId={selection.datasetVersionId}
-        />
 
         </div>
 
         <div key={[selection.projectId ?? 'no-project', selection.datasetVersionId ?? 'no-version'].join(':')} className="workspace-section" hidden={view !== 'map'} aria-label="Слои и карта">
+        <div className="workspace-intro">
+          <h2>Карта и объекты</h2>
+          <p>Управляйте видимостью слоёв в одном месте. Подробные свойства и инструменты — ниже.</p>
+          <div className="workspace-inline-actions">
+            <button type="button" className="button" onClick={showDevelopmentLayers}>План застройки</button>
+            <button type="button" className="button" onClick={resetLayerVisibility}>Обычные слои</button>
+          </div>
+        </div>
         <LayerTree
           selection={{
             projectId: selection.projectId,
@@ -738,62 +761,6 @@ function App() {
           sourceLimit={VIEWPORT_LIMIT}
           onFitSource={fitVisibleData}
           onRefreshSource={() => void loadViewport()}
-        />
-
-        <SuitabilityPanel
-          key={[selection.projectId ?? 'no-project', selection.datasetVersionId ?? 'no-version'].join(':')}
-          apiBase={API_BASE}
-          map={mapReady ? mapRef.current : null}
-          onArtifactChange={setSuitabilityArtifactId}
-        />
-
-        <ZoningPanel
-          pinnedRunId={mapRunId}
-          apiBase={API_BASE}
-          map={mapReady ? mapRef.current : null}
-          projectId={selection.projectId}
-        />
-
-        <RoadsPanel
-          pinnedRunId={mapRunId}
-          apiBase={API_BASE}
-          map={mapReady ? mapRef.current : null}
-          projectId={selection.projectId}
-        />
-
-        <BlockParcelsPanel
-          pinnedRunId={mapRunId}
-          apiBase={API_BASE}
-          map={mapReady ? mapRef.current : null}
-          projectId={selection.projectId}
-        />
-
-        <BuildingsPanel
-          pinnedRunId={mapRunId}
-          apiBase={API_BASE}
-          map={mapReady ? mapRef.current : null}
-          projectId={selection.projectId}
-        />
-
-        <DemographyPanel
-          pinnedRunId={mapRunId}
-          apiBase={API_BASE}
-          map={mapReady ? mapRef.current : null}
-          projectId={selection.projectId}
-        />
-
-        <InfrastructurePanel
-          pinnedRunId={mapRunId}
-          apiBase={API_BASE}
-          map={mapReady ? mapRef.current : null}
-          projectId={selection.projectId}
-        />
-
-        <ViolationsPanel
-          pinnedRunId={mapRunId}
-          apiBase={API_BASE}
-          map={mapReady ? mapRef.current : null}
-          projectId={selection.projectId}
         />
 
         <section className="panel inspector-panel">
@@ -833,15 +800,103 @@ function App() {
             </p>
           )}
         </section>
+        <h3 className="workspace-subheading">Подробности и инструменты</h3>
+        <details className="workspace-fold" data-map-panel="suitability">
+          <summary>Пригодность территории</summary>
+          <div className="workspace-fold-body">
+        <SuitabilityPanel
+          key={[selection.projectId ?? 'no-project', selection.datasetVersionId ?? 'no-version'].join(':')}
+          apiBase={API_BASE}
+          map={mapReady ? mapRef.current : null}
+          onArtifactChange={setSuitabilityArtifactId}
+        />
+          </div>
+        </details>
+        <details className="workspace-fold" data-map-panel="zones">
+          <summary>Функциональные зоны</summary>
+          <div className="workspace-fold-body">
+        <ZoningPanel
+          pinnedRunId={mapRunId}
+          apiBase={API_BASE}
+          map={mapReady ? mapRef.current : null}
+          projectId={selection.projectId}
+        />
+          </div>
+        </details>
+        <details className="workspace-fold" data-map-panel="roads">
+          <summary>Дорожная сеть</summary>
+          <div className="workspace-fold-body">
+        <RoadsPanel
+          pinnedRunId={mapRunId}
+          apiBase={API_BASE}
+          map={mapReady ? mapRef.current : null}
+          projectId={selection.projectId}
+        />
+          </div>
+        </details>
+        <details className="workspace-fold" data-map-panel="blocks">
+          <summary>Кварталы и участки</summary>
+          <div className="workspace-fold-body">
+        <BlockParcelsPanel
+          pinnedRunId={mapRunId}
+          apiBase={API_BASE}
+          map={mapReady ? mapRef.current : null}
+          projectId={selection.projectId}
+        />
+          </div>
+        </details>
+        <details className="workspace-fold" data-map-panel="buildings">
+          <summary>Здания</summary>
+          <div className="workspace-fold-body">
+        <BuildingsPanel
+          pinnedRunId={mapRunId}
+          apiBase={API_BASE}
+          map={mapReady ? mapRef.current : null}
+          projectId={selection.projectId}
+        />
+          </div>
+        </details>
+        <details className="workspace-fold" data-map-panel="demography">
+          <summary>Население</summary>
+          <div className="workspace-fold-body">
+        <DemographyPanel
+          pinnedRunId={mapRunId}
+          apiBase={API_BASE}
+          map={mapReady ? mapRef.current : null}
+          projectId={selection.projectId}
+        />
+          </div>
+        </details>
+        <details className="workspace-fold" data-map-panel="infrastructure">
+          <summary>Инфраструктура</summary>
+          <div className="workspace-fold-body">
+        <InfrastructurePanel
+          pinnedRunId={mapRunId}
+          apiBase={API_BASE}
+          map={mapReady ? mapRef.current : null}
+          projectId={selection.projectId}
+        />
+          </div>
+        </details>
+        <details className="workspace-fold" data-map-panel="validation">
+          <summary>Нарушения и проверка</summary>
+          <div className="workspace-fold-body">
+        <ViolationsPanel
+          pinnedRunId={mapRunId}
+          apiBase={API_BASE}
+          map={mapReady ? mapRef.current : null}
+          projectId={selection.projectId}
+        />
+          </div>
+        </details>
         </div>
 
         <div className="workspace-section" hidden={view !== 'generation'} aria-label="Параметры и задания">
-        <section className="panel" aria-label="Как запустить генерацию">
-          <h2>2. Настройте и запустите генерацию</h2>
-          <p className="helper-text">Задайте население, этажность и доли зон. Остальные параметры можно оставить без изменений для первого пробного запуска.</p>
-          <p className="helper-text">Выберите режим и готовые исходные данные, затем нажмите «Создать запуск». Конфигурация формируется автоматически. После успешного завершения новый запуск автоматически отображается на карте.</p>
-          <button type="button" className="button" onClick={() => changeView('data')}>Вернуться к исходным данным</button>
-        </section>
+        <div className="workspace-intro">
+          <h2>Настройка генерации</h2>
+          <p>Задайте параметры района и выберите готовые исходные данные. Результат появится на карте автоматически.</p>
+          <button type="button" className="button" onClick={() => changeView('data')}>К исходным данным</button>
+        </div>
         <RunsPanel
           active={view === 'generation'}
           mapRunId={mapRunId}
@@ -857,6 +912,8 @@ function App() {
         </div>
 
         <div className="workspace-section" hidden={view !== 'analysis'} aria-label="Метрики и сравнение">
+        <div className="workspace-intro"><h2>Анализ результатов</h2>
+          <p>Показатели выбранного запуска, проверка качества и сравнение вариантов.</p></div>
         <MetricsDashboard
           pinnedRunId={mapRunId}
           onMapRunChange={handleMapRunChange}
@@ -864,6 +921,9 @@ function App() {
           projectId={selection.projectId}
         />
 
+        <details className="workspace-fold" data-analysis-panel="compare">
+          <summary>Сравнение вариантов и экспорт</summary>
+          <div className="workspace-fold-body">
         <ComparePanel
           key={selection.projectId ?? 'no-compare-project'}
           apiBase={API_BASE}
@@ -872,6 +932,9 @@ function App() {
           onMapRunChange={handleMapRunChange}
         />
 
+          </div>
+        </details>
+        </div>
         </div>
       </aside>
 
@@ -885,8 +948,8 @@ function App() {
               <button type="button" className="button" onClick={showDevelopmentLayers}>Застройка</button>
               <button type="button" className="button" onClick={resetLayerVisibility}>Обычные слои</button>
             </div>
+            <details className="map-legend-fold" open><summary>Условные обозначения</summary>
             <div className="map-result-legend">
-              <strong>Условные обозначения</strong>
               {visibility['source.buildings'] && <span><i style={{ background: '#94a3b8' }} /> Существующие здания</span>}
               {visibility['generated.buildings'] && <>
                 <span><i className="legend-square" style={{ background: '#f97316' }} /> Новые точечные</span>
@@ -903,6 +966,7 @@ function App() {
                 <span><i className="legend-road" style={{ background: '#0ea5e9' }} /> Местные</span>
               </>}
             </div>
+            </details>
           </div>}
         </div>
         <div ref={mapContainer} className="map" />
