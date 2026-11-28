@@ -241,6 +241,8 @@ def test_urban_profile_reuses_all_implemented_geometry_strategies() -> None:
     buildings = urban["stages"]["buildings"]["config"]
     assert buildings["adaptive_archetype_selection"] is True
     assert buildings["compare_block_layouts"] is True
+    assert buildings["coherent_block_grid"] is True
+    assert control["stages"]["buildings"]["config"]["coherent_block_grid"] is False
     assert {item["archetype"] for item in buildings["building"]["archetypes"]} == {
         "point", "bar", "perimeter", "courtyard", "public",
     }

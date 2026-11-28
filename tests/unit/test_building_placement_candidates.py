@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from shapely.affinity import rotate
 from shapely.geometry import LineString, MultiPolygon, Polygon, box
 from shapely.ops import substring
 
@@ -290,3 +291,21 @@ def test_transverse_crossing_is_not_envelope_frontage() -> None:
         BuildingPlacementCandidateGenerator(working_srid=WORKING_SRID).generate(
             _ready_envelope(geometry), frontages=(chord,),
         )
+
+
+def test_rotated_grid_preserves_rows_and_original_envelope() -> None:
+    generator = BuildingPlacementCandidateGenerator(
+        working_srid=WORKING_SRID,
+        policy=BuildingPlacementCandidatePolicy(grid_spacing_m=9.9, include_frontage=False),
+    )
+    original = box(-20, -10, 20, 10)
+    envelope = _ready_envelope(rotate(original, 30, origin=(0, 0)))
+    result = generator.generate(envelope, grid_angle_degrees=30)
+    assert result == generator.generate(envelope, grid_angle_degrees=30)
+    local = [rotate(item.point, -30, origin=(0, 0)) for item in result.candidates]
+    assert len(local) == 8
+    assert len({round(point.x, 6) for point in local}) == 4
+    assert len({round(point.y, 6) for point in local}) == 2
+    assert all(envelope.candidate_geometry.covers(item.point) for item in result.candidates)
+    with pytest.raises(BuildingPlacementCandidateError, match="grid angle"):
+        generator.generate(envelope, grid_angle_degrees=float("nan"))

@@ -60,6 +60,7 @@ from core.urban_generator.buildings import (
     RectangularPointFootprintSpec,
     RectangularPointFootprintStrategy,
 )
+from core.urban_generator.buildings.orientation import block_layout_axis
 from core.urban_generator.buildings.placement import frontages_on_envelope
 from core.urban_generator.domain import (
     RunContext,
@@ -252,8 +253,11 @@ class BuildingStageConfig:
     adaptive_archetype_selection: bool = False
     compare_block_layouts: bool = False
     reserve_school_sites: bool = False
+    coherent_block_grid: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.coherent_block_grid, bool):
+            raise TypeError("coherent_block_grid must be bool")
         if not isinstance(self.reserve_school_sites, bool):
             raise TypeError("reserve_school_sites must be bool")
         if not isinstance(self.compare_block_layouts, bool):
@@ -320,6 +324,7 @@ class BuildingSourceStageResult:
     candidate_count: int
     proposal_count: int
     placement: BuildingPlacementConvergenceResult | None
+    coherent_grid: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -479,6 +484,20 @@ class BuildingStage:
             for item in value.reserved_school_sites if item.site_geometry is not None
         ])
 
+        shared_axes: dict[str, BuildingOrientationAxis] = {}
+        if (config.coherent_block_grid and config.candidate_policy.include_grid
+                and not config.candidate_policy.include_frontage):
+            frontages_by_block: dict[str, list[BuildingPlacementFrontage]] = {}
+            for resolved in sources:
+                frontages_by_block.setdefault(resolved.block_id, []).extend(resolved.frontages)
+            for item in value.blocks.association.blocks:
+                block_id = item.cleaned_block.block_id
+                if block_id in frontages_by_block:
+                    shared_axes[block_id] = block_layout_axis(
+                        item.cleaned_block.geometry, block_id=block_id,
+                        working_srid=context.working_srid,
+                        frontages=tuple(frontages_by_block[block_id]),
+                    )
         attempted_types: Counter[str] = Counter()
         feasible_types: Counter[str] = Counter()
 
@@ -548,32 +567,46 @@ class BuildingStage:
                         stage_spec=stage_spec,
                         source_kind=resolved.source.source_kind,
                     )
-                    proposals, candidate_count = _proposals_for_source(
-                        resolved=resolved,
-                        envelope=envelope,
-                        profile_strategy=candidate_profile.footprint_strategy,
-                        stage_spec=stage_spec,
-                        candidate_generator=candidate_generator,
-                        orientation_strategy=orientation_strategy,
-                        working_srid=context.working_srid,
-                    )
-                    if value.reserved_school_sites:
-                        proposals = tuple(
-                            item for item in proposals
-                            if not len(reserved_index.query(item.geometry, predicate="intersects"))
+                    variant_trials: list[_ArchetypeTrial] = []
+                    axis = shared_axes.get(resolved.block_id)
+                    axes: tuple[BuildingOrientationAxis | None, ...] = (None,)
+                    if axis is not None and candidate_profile.footprint_strategy in (
+                        BuildingFootprintStrategy.BAR, BuildingFootprintStrategy.RECTANGULAR_POINT,
+                    ):
+                        axes += (axis,)
+                    for layout_axis in axes:
+                        proposals, candidate_count = _proposals_for_source(
+                            resolved=resolved,
+                            envelope=envelope,
+                            profile_strategy=candidate_profile.footprint_strategy,
+                            stage_spec=stage_spec,
+                            candidate_generator=candidate_generator,
+                            orientation_strategy=orientation_strategy,
+                            working_srid=context.working_srid,
+                            layout_axis=layout_axis,
                         )
-                    placement = converger.converge(
-                        proposals,
-                        targets=target_policy.targets(site_area_m2=resolved.site_area_m2),
-                        baseline=baseline.placement,
-                        existing_footprints=occupied,
-                    )
-                    attempted_types[candidate_profile.archetype.value] += 1
-                    if placement.accepted:
-                        feasible_types[candidate_profile.archetype.value] += 1
-                    trials.append(_ArchetypeTrial(
-                        candidate_profile, candidate_count, len(proposals), placement,
-                    ))
+                        if value.reserved_school_sites:
+                            proposals = tuple(
+                                item for item in proposals
+                                if not len(reserved_index.query(
+                                    item.geometry, predicate="intersects",
+                                ))
+                            )
+                        placement = converger.converge(
+                            proposals,
+                            targets=target_policy.targets(site_area_m2=resolved.site_area_m2),
+                            baseline=baseline.placement,
+                            existing_footprints=occupied,
+                        )
+                        attempted_types[candidate_profile.archetype.value] += 1
+                        if placement.accepted:
+                            feasible_types[candidate_profile.archetype.value] += 1
+                        variant_trials.append(_ArchetypeTrial(
+                            candidate_profile, candidate_count, len(proposals), placement,
+                            coherent_grid=layout_axis is not None,
+                        ))
+                    # Compare the same type/size, never mix two orientation grids.
+                    trials.append(_prefer_coherent_trial(variant_trials))
             chosen = _choose_archetype_trial(trials)
             profile = chosen.profile
             candidate_count = chosen.candidate_count
@@ -587,6 +620,7 @@ class BuildingStage:
                 candidate_count=candidate_count,
                 proposal_count=chosen.proposal_count,
                 placement=placement,
+                coherent_grid=chosen.coherent_grid,
             )
 
         # Compare alternative layouts of the same land, never stack them.
@@ -752,6 +786,13 @@ class BuildingStage:
                     level=StageDiagnosticLevel.INFO,
                 ),
                 StageDiagnostic(
+                    code="buildings.coherent_grid",
+                    message=("Shared block orientation: "
+                             f"{sum(item.coherent_grid for item in source_results)} "
+                             f"selected sources; {len(shared_axes)} eligible blocks"),
+                    level=StageDiagnosticLevel.INFO,
+                ),
+                StageDiagnostic(
                     code="buildings.school_reservations",
                     message=(f"Reserved school sites before building placement: "
                              f"{len(value.reserved_school_sites)}"),
@@ -810,6 +851,7 @@ class _ArchetypeTrial:
     candidate_count: int
     proposal_count: int
     placement: BuildingPlacementConvergenceResult
+    coherent_grid: bool = False
 
     @property
     def floor_area(self) -> float:
@@ -819,6 +861,20 @@ class _ArchetypeTrial:
     def mean_footprint(self) -> float:
         accepted = self.placement.accepted
         return math.fsum(item.footprint_area_m2 for item in accepted) / max(1, len(accepted))
+
+
+def _prefer_coherent_trial(trials: list[_ArchetypeTrial]) -> _ArchetypeTrial:
+    if len(trials) == 1:
+        return trials[0]
+    control, aligned = trials
+    if (
+        aligned.placement.accepted
+        and (aligned.placement.diagnostics.targets_met
+             or not control.placement.diagnostics.targets_met)
+        and aligned.floor_area >= 0.95 * control.floor_area
+    ):
+        return aligned
+    return control
 
 
 def _choose_archetype_trial(trials: list[_ArchetypeTrial]) -> _ArchetypeTrial:
@@ -1148,6 +1204,7 @@ def _proposals_for_source(
     candidate_generator: BuildingPlacementCandidateGenerator,
     orientation_strategy: BuildingOrientationStrategy,
     working_srid: int,
+    layout_axis: BuildingOrientationAxis | None = None,
 ) -> tuple[tuple[BuildingPlacementProposal, ...], int]:
     spec = stage_spec.footprint_spec
     if profile_strategy in {
@@ -1184,6 +1241,7 @@ def _proposals_for_source(
     candidates = candidate_generator.generate(
         envelope,
         frontages=frontages_on_envelope(buildable, resolved.frontages),
+        grid_angle_degrees=layout_axis.angle_degrees if layout_axis is not None else 0.0,
     )
     frontage_axes = tuple(
         BuildingOrientationAxis(
@@ -1201,6 +1259,7 @@ def _proposals_for_source(
             candidate,
             envelope=envelope,
             frontage_axes=frontage_axes,
+            layout_axis=layout_axis,
         )
         geometry = _candidate_footprint(
             candidate=candidate,
@@ -1371,6 +1430,7 @@ def _fingerprint(
         str(config.adaptive_archetype_selection),
         str(config.compare_block_layouts),
         str(config.reserve_school_sites),
+        str(config.coherent_block_grid),
         "|".join(evaluator_ids),
         "|".join(ref.source_ref for ref in snapshot.buildings),
     ]

@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 from enum import StrEnum
 
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import LineString, MultiLineString, Point, Polygon
 from shapely.geometry.base import BaseGeometry
 
 from core.urban_generator.buildings.envelope import (
@@ -15,6 +15,7 @@ from core.urban_generator.buildings.envelope import (
 from core.urban_generator.buildings.placement import (
     BuildingPlacementCandidate,
     BuildingPlacementCandidateKind,
+    BuildingPlacementFrontage,
 )
 from core.urban_generator.domain.crs import require_working_crs
 
@@ -51,6 +52,10 @@ class BuildingOrientationAxis:
         _require_id("source_ref", self.source_ref)
         require_working_crs(self.working_srid)
         _require_axis_geometry(self.geometry)
+
+    @property
+    def angle_degrees(self) -> float:
+        return _axis_angle_degrees(self.geometry)
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +141,7 @@ class BuildingOrientationStrategy:
         envelope: BuildingEnvelopeResult,
         frontage_axes: tuple[BuildingOrientationAxis, ...] = (),
         road_axes: tuple[BuildingOrientationAxis, ...] = (),
+        layout_axis: BuildingOrientationAxis | None = None,
     ) -> BuildingOrientationResult:
         geometry = self._validate_inputs(
             candidate=candidate,
@@ -143,6 +149,16 @@ class BuildingOrientationStrategy:
             frontage_axes=frontage_axes,
             road_axes=road_axes,
         )
+
+        if layout_axis is not None:
+            if (
+                not isinstance(layout_axis, BuildingOrientationAxis)
+                or layout_axis.working_srid != self.working_crs.srid
+                or layout_axis.source is BuildingOrientationSource.FRONTAGE
+            ):
+                raise BuildingOrientationError("invalid shared layout axis")
+            if candidate.kind is BuildingPlacementCandidateKind.GRID:
+                return self._result(candidate=candidate, axis=layout_axis)
 
         if candidate.kind is BuildingPlacementCandidateKind.FRONTAGE:
             matching = tuple(
@@ -276,6 +292,47 @@ class BuildingOrientationStrategy:
             angle_degrees=_axis_angle_degrees(axis.geometry),
             distance_to_anchor_m=float(axis.geometry.distance(candidate.point)),
         )
+
+
+def block_layout_axis(
+    geometry: BaseGeometry,
+    *,
+    block_id: str,
+    working_srid: int,
+    frontages: tuple[BuildingPlacementFrontage, ...],
+) -> BuildingOrientationAxis:
+    """Use the longest straight road-backed frontage, not its curved chord.
+
+    All sources in the block share this direction. Without a road-backed
+    frontage use the block's principal axis, never an invented road.
+    """
+    best: tuple[float, str, float, str] | None = None
+    selected: BuildingOrientationAxis | None = None
+    for frontage in frontages:
+        parts = (
+            (frontage.geometry,) if isinstance(frontage.geometry, LineString)
+            else tuple(frontage.geometry.geoms)
+            if isinstance(frontage.geometry, MultiLineString) else ()
+        )
+        for part in parts:
+            coords = tuple(part.coords)
+            for first, second in zip(coords, coords[1:], strict=False):
+                line = LineString(sorted((first, second)))
+                if line.length <= 1e-6:
+                    continue
+                key = (-round(line.length, 6), frontage.road_id,
+                       round(_axis_angle_degrees(line), 9), line.wkb_hex)
+                if best is None or key < best:
+                    best = key
+                    selected = BuildingOrientationAxis(
+                        BuildingOrientationSource.ROAD, frontage.road_id, line, working_srid,
+                    )
+    if selected is not None:
+        return selected
+    return BuildingOrientationAxis(
+        BuildingOrientationSource.PRINCIPAL_AXIS, block_id,
+        _principal_axis(geometry), working_srid,
+    )
 
 
 def _principal_axis(geometry: BaseGeometry) -> LineString:

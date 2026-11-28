@@ -14,7 +14,9 @@ from core.urban_generator.buildings import (
     BuildingOrientationStrategy,
     BuildingPlacementCandidate,
     BuildingPlacementCandidateKind,
+    BuildingPlacementFrontage,
 )
+from core.urban_generator.buildings.orientation import block_layout_axis
 
 WORKING_SRID = 3857
 
@@ -259,3 +261,25 @@ def test_orientation_policy_and_axis_contract_validate_metric_inputs() -> None:
         )
     with pytest.raises(ValueError, match="not projected"):
         BuildingOrientationStrategy(working_srid=4326)
+
+
+def test_shared_block_axis_uses_longest_straight_frontage_and_is_deterministic() -> None:
+    frontages = (
+        BuildingPlacementFrontage("road:short", LineString(((0, 0), (0, 10)))),
+        BuildingPlacementFrontage("road:main", LineString(((0, 0), (30, 30), (30, 35)))),
+    )
+    kwargs = dict(block_id="block:test", working_srid=WORKING_SRID)
+    axis = block_layout_axis(box(0, 0, 100, 50), frontages=frontages, **kwargs)
+    assert axis.source_ref == "road:main"
+    assert axis.angle_degrees == pytest.approx(45)
+    assert axis == block_layout_axis(
+        box(0, 0, 100, 50), frontages=tuple(reversed(frontages)), **kwargs,
+    )
+    strategy = BuildingOrientationStrategy(working_srid=WORKING_SRID)
+    for x, y in ((10, 5), (30, 15)):
+        result = strategy.orient(_candidate(x=x, y=y), envelope=_envelope(), layout_axis=axis)
+        assert result.angle_degrees == pytest.approx(45)
+        assert result.source is BuildingOrientationSource.ROAD
+    fallback = block_layout_axis(box(0, 0, 100, 50), frontages=(), **kwargs)
+    assert fallback.source is BuildingOrientationSource.PRINCIPAL_AXIS
+    assert fallback.angle_degrees == pytest.approx(0)

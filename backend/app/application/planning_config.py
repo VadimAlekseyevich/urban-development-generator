@@ -390,6 +390,7 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
             archetype_specs=specs,
             adaptive_archetype_selection=p.building_profile == "urban",
             compare_block_layouts=p.building_profile == "urban",
+            coherent_block_grid=p.building_profile == "urban",
             reserve_school_sites=(p.building_profile == "urban"
                                   and p.infrastructure_profile == "clinic_school"),
             zone_targets=tuple(

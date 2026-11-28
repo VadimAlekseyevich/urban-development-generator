@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 from enum import StrEnum
 
+from shapely.affinity import rotate
 from shapely.geometry import LineString, MultiLineString, Point
 from shapely.geometry.base import BaseGeometry
 
@@ -227,14 +228,27 @@ class BuildingPlacementCandidateGenerator:
         envelope: BuildingEnvelopeResult,
         *,
         frontages: tuple[BuildingPlacementFrontage, ...] = (),
+        grid_angle_degrees: float = 0.0,
     ) -> BuildingPlacementCandidateResult:
         geometry = self._validate_inputs(envelope, frontages)
+        if not math.isfinite(grid_angle_degrees) or not 0 <= grid_angle_degrees < 180:
+            raise BuildingPlacementCandidateError("grid angle must be finite in [0, 180)")
         drafts: list[tuple[BuildingPlacementCandidateKind, Point, str | None]] = []
         grid_scan_cell_count = 0
         frontage_sample_count = 0
 
         if self.policy.include_grid:
-            grid_points, grid_scan_cell_count = self._grid_points(geometry)
+            if grid_angle_degrees == 0:
+                grid_points, grid_scan_cell_count = self._grid_points(geometry)
+            else:
+                origin = (float(geometry.centroid.x), float(geometry.centroid.y))
+                local = rotate(geometry, -grid_angle_degrees, origin=origin)
+                local_points, grid_scan_cell_count = self._grid_points(local)
+                grid_points = tuple(
+                    point for item in local_points
+                    if isinstance(point := rotate(item, grid_angle_degrees, origin=origin), Point)
+                    and geometry.covers(point)
+                )
             drafts.extend(
                 (BuildingPlacementCandidateKind.GRID, point, None)
                 for point in grid_points
