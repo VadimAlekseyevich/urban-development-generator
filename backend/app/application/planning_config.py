@@ -111,7 +111,7 @@ class PlanningParameters(BaseModel):
     zoning_seeds: int = Field(default=16, ge=1, le=128)
     road_anchors: int = Field(default=24, ge=3, le=64)
     road_geometry_profile: Literal[
-        "grid", "refined", "straight", "balanced", "integrated", "street_first",
+        "grid", "refined", "straight", "balanced", "integrated", "street_first", "street_extend",
     ] = "grid"
     max_block_area_m2: float = Field(default=20000, ge=400, le=100000)
     building_profile: Literal["point", "mixed"] = "point"
@@ -270,28 +270,33 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
             least_cost_policy=LeastCostConnectorPolicy(max_visited_cells=100_000),
             growth_policy=RuleBasedRoadGrowthPolicy(
                 max_anchor_degree=(
-                    4 if p.road_geometry_profile in ("balanced", "integrated", "street_first")
-                    else None
+                    4 if p.road_geometry_profile in (
+                        "balanced", "integrated", "street_first", "street_extend",
+                    ) else None
                 ),
                 minimum_detour_ratio=(
-                    1.5 if p.road_geometry_profile in ("balanced", "integrated", "street_first")
-                    else None
+                    1.5 if p.road_geometry_profile in (
+                        "balanced", "integrated", "street_first", "street_extend",
+                    ) else None
                 ),
             ),
             validation_policy=RoadValidationPolicy(
                 max_component_count=1, max_dead_end_ratio=1,
             ),
-            fixed_attachment_policy=FixedNetworkAttachmentPolicy(max_distance_m=500),
+            fixed_attachment_policy=FixedNetworkAttachmentPolicy(
+                max_distance_m=500,
+                prefer_street_extensions=p.road_geometry_profile == "street_extend",
+            ),
             geometry_simplification_cell_fraction=(
                 0.0 if p.road_geometry_profile == "grid" else 0.75
             ),
             straighten_routes_before_noding=p.road_geometry_profile in (
-                "straight", "balanced", "integrated", "street_first",
+                "straight", "balanced", "integrated", "street_first", "street_extend",
             ),
             reuse_existing_street_corridors=p.road_geometry_profile in (
-                "integrated", "street_first",
+                "integrated", "street_first", "street_extend",
             ),
-            screen_existing_street_access=p.road_geometry_profile == "street_first",
+            screen_existing_street_access=p.road_geometry_profile in ("street_first", "street_extend"),
         )),
         ("blocks_and_parcels", BlocksAndParcelsStageConfig(
             frontage_policy=BlockFrontagePolicy(

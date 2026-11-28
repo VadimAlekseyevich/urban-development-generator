@@ -231,6 +231,11 @@ class RoadStage:
             suitability=routing_suitability,
             policy=config.anchor_policy,
         )
+        eligible_ids = frozenset(
+            key for key, item in fixed_by_id.items()
+            if item.road.layer == 0 and not item.road.bridge and not item.road.tunnel
+            and item.existing_class.lower() in LOCAL_ACCESS_CLASSES
+        )
         screened = SourceAnchorScreen(anchors.anchors)
         access_radius = min(20.0, 2 * min(
             routing_suitability.grid.cell_width_m, routing_suitability.grid.cell_height_m,
@@ -239,11 +244,6 @@ class RoadStage:
             context.mode is RunMode.EXPANSION and fixed_graph is not None
             and config.screen_existing_street_access
         ):
-            eligible_ids = frozenset(
-                key for key, item in fixed_by_id.items()
-                if item.road.layer == 0 and not item.road.bridge and not item.road.tunnel
-                and item.existing_class.lower() in LOCAL_ACCESS_CLASSES
-            )
             screened = screen_source_served_anchors(
                 anchors.anchors, fixed_graph=fixed_graph, eligible_road_ids=eligible_ids,
                 suitability=routing_suitability, forbidden=value.forbidden_geometries,
@@ -286,6 +286,8 @@ class RoadStage:
                 suitability=routing_suitability,
                 hard_mask=routing_mask,
                 pair_policy=config.least_cost_policy,
+                extension_road_ids=eligible_ids,
+                forbidden=value.forbidden_geometries,
             )
             for road_id, geometry in fixed_attachment.generated_geometries:
                 generated_roads.append(
@@ -565,6 +567,17 @@ class RoadStage:
                 ),
                 level=StageDiagnosticLevel.INFO,
             ),)
+        extension_diagnostics: tuple[StageDiagnostic, ...] = ()
+        if (
+            context.mode is RunMode.EXPANSION and config.fixed_attachment_policy is not None
+            and config.fixed_attachment_policy.prefer_street_extensions
+        ):
+            extensions = fixed_attachment.diagnostics.street_extension_count if fixed_attachment else 0
+            extension_diagnostics = (StageDiagnostic(
+                code="roads.street_extensions",
+                message=f"Preferred existing dead-end continuations: {extensions} proposed",
+                level=StageDiagnosticLevel.INFO,
+            ),)
         if eligible_nodes:
             message += (
                 f"; component links: {accepted_links}/{proposed_links} accepted; "
@@ -597,6 +610,7 @@ class RoadStage:
                 ),
                 *reuse_diagnostics,
                 *access_diagnostics,
+                *extension_diagnostics,
             ),
         )
 

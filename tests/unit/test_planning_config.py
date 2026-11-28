@@ -191,3 +191,14 @@ def test_street_first_profile_only_adds_pre_routing_anchor_screen() -> None:
     assert new["screen_existing_street_access"] is True
     assert {key for key in integrated["stages"]
             if integrated["stages"][key] != street_first["stages"][key]} == {"roads"}
+
+
+def test_street_extend_profile_only_changes_attachment_policy() -> None:
+    first = build_planning_config(PlanningParameters(road_geometry_profile="street_first"))
+    extend = build_planning_config(PlanningParameters(road_geometry_profile="street_extend"))
+    old, new = (item["stages"]["roads"]["config"] for item in (first, extend))
+    assert {key for key in old if old[key] != new[key]} == {"fixed_attachment_policy"}
+    assert new["fixed_attachment_policy"]["prefer_street_extensions"] is True
+    assert old["fixed_attachment_policy"]["prefer_street_extensions"] is False
+    assert {key for key in first["stages"]
+            if first["stages"][key] != extend["stages"][key]} == {"roads"}

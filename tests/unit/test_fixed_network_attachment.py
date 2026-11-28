@@ -310,3 +310,67 @@ def test_component_without_eligible_endpoints_can_attach_inside_ground_edge() ->
     assert rebuilt.diagnostics.component_count == 1
     assert abs(sum(edge.length_m for edge in rebuilt.edges if edge.road_id == "isolated")
                - roads[1].geometry.length) < 1e-9
+
+
+def _extension_graph():
+    source = WorldStateContract.fixed_source()
+    return RoadGraphBuilder(working_srid=WORKING_SRID).build((
+        RoadGraphInput(
+            NodedRoad("main", (LineString(((0.5, 1.5), (1.5, 1.5))),)), source,
+        ),
+        RoadGraphInput(
+            NodedRoad("near", (LineString(((2.5, 0.2), (2.5, 0.6))),)), source,
+        ),
+    ))
+
+
+def test_attachment_prefers_short_aligned_existing_street_continuation() -> None:
+    suitability, hard = _surface()
+    connector = FixedNetworkAttachmentConnector(
+        policy=FixedNetworkAttachmentPolicy(max_distance_m=4, prefer_street_extensions=True),
+    )
+    result = connector.attach(
+        anchors=(_anchor("a", 2.5, 1.5, 2, 2),), connected_pairs=(),
+        fixed_graph=_extension_graph(), suitability=suitability, hard_mask=hard,
+        extension_road_ids=frozenset({"main"}),
+    )
+    attachment = result.attachments[0]
+    assert attachment.is_street_extension
+    assert attachment.geometry is not None
+    assert tuple(attachment.geometry.coords) == ((2.5, 1.5), (1.5, 1.5))
+    assert result.diagnostics.street_extension_count == 1
+    assert result.complete
+
+
+def test_attachment_falls_back_when_extension_is_blocked_or_ineligible() -> None:
+    suitability, hard = _surface()
+    connector = FixedNetworkAttachmentConnector(
+        policy=FixedNetworkAttachmentPolicy(max_distance_m=4, prefer_street_extensions=True),
+    )
+    for ids, obstacles in (
+        (frozenset({"main"}), (box(1.9, 1.4, 2.1, 1.6),)),
+        (frozenset(), ()),
+    ):
+        result = connector.attach(
+            anchors=(_anchor("a", 2.5, 1.5, 2, 2),), connected_pairs=(),
+            fixed_graph=_extension_graph(), suitability=suitability, hard_mask=hard,
+            extension_road_ids=ids, forbidden=obstacles,
+        )
+        attachment = result.attachments[0]
+        assert not attachment.is_street_extension
+        assert result.complete
+        assert attachment.geometry is not None
+        assert attachment.geometry.coords[-1] == (2.5, 0.6)
+
+
+def test_attachment_does_not_prefer_a_backward_or_sharp_turn() -> None:
+    suitability, hard = _surface()
+    result = FixedNetworkAttachmentConnector(
+        policy=FixedNetworkAttachmentPolicy(max_distance_m=4, prefer_street_extensions=True),
+    ).attach(
+        anchors=(_anchor("a", 1.5, 2.5, 1, 1),), connected_pairs=(),
+        fixed_graph=_extension_graph(), suitability=suitability, hard_mask=hard,
+        extension_road_ids=frozenset({"main"}),
+    )
+    assert result.complete
+    assert not result.attachments[0].is_street_extension

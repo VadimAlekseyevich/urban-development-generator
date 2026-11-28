@@ -117,6 +117,12 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
   await runForm.getByRole('button', { name: 'Сформировать конфигурацию' }).click()
   const streetConfig = await (await streetPreview).json()
   expect(streetConfig.stages.roads.config.screen_existing_street_access).toBe(true)
+  await roadGeometry.selectOption('street_extend')
+  const extendPreview = page.waitForResponse(response =>
+    response.url().endsWith('/generation/planning-config') && response.request().method() === 'POST')
+  await runForm.getByRole('button', { name: 'Сформировать конфигурацию' }).click()
+  const extendConfig = await (await extendPreview).json()
+  expect(extendConfig.stages.roads.config.fixed_attachment_policy.prefer_street_extensions).toBe(true)
   await roadGeometry.selectOption('grid')
   const previewResponse = page.waitForResponse((response) =>
     response.url().endsWith('/generation/planning-config') && response.request().method() === 'POST',

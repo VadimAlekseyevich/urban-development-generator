@@ -13,12 +13,13 @@ from shapely.strtree import STRtree
 
 from core.urban_generator.domain import NetworkPoint
 from core.urban_generator.roads.candidate_anchors import CandidateRoadAnchor
+from core.urban_generator.roads.geometry_refinement import _segment_cost, _within_valid_cells
 from core.urban_generator.roads.least_cost_connector import (
     LeastCostConnectionStatus,
     LeastCostConnector,
     LeastCostConnectorPolicy,
 )
-from core.urban_generator.roads.road_graph import RoadGraph
+from core.urban_generator.roads.road_graph import RoadGraph, RoadGraphEdge
 from core.urban_generator.roads.spatial_snapping import (
     DEFAULT_MAX_SNAP_TARGETS,
     SpatialSnapIndex,
@@ -29,6 +30,10 @@ from core.urban_generator.zoning import ZoneClass
 
 # Keep fallback routing bounded even on dense imported road networks.
 _MAX_ROUTE_ATTEMPTS = 8
+# Experimental continuation preference, not a street design standard.
+_EXTENSION_MAX_M = 40.0
+_EXTENSION_DISTANCE_FACTOR = 1.25
+_EXTENSION_MIN_COSINE = 0.8660254037844386  # 30 degrees
 
 
 class FixedNetworkAttachmentError(ValueError):
@@ -48,6 +53,7 @@ class FixedNetworkAttachmentPolicy:
     max_distance_m: float
     max_attachments: int = 64
     max_fixed_nodes: int = DEFAULT_MAX_SNAP_TARGETS
+    prefer_street_extensions: bool = False
 
     def __post_init__(self) -> None:
         if (
@@ -59,6 +65,8 @@ class FixedNetworkAttachmentPolicy:
             raise FixedNetworkAttachmentError(
                 "max_distance_m must be a finite non-negative number"
             )
+        if not isinstance(self.prefer_street_extensions, bool):
+            raise FixedNetworkAttachmentError("prefer_street_extensions must be bool")
         for field_name in ("max_attachments", "max_fixed_nodes"):
             value = getattr(self, field_name)
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
@@ -77,6 +85,7 @@ class FixedNetworkAttachment:
     geometry: LineString | None
     length_m: float | None
     visited_cell_count: int
+    is_street_extension: bool = False
 
     @property
     def attached(self) -> bool:
@@ -97,6 +106,7 @@ class FixedNetworkAttachmentDiagnostics:
     valid_fixed_node_count: int
     routed_attachment_count: int
     visited_cell_count: int
+    street_extension_count: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +171,8 @@ class FixedNetworkAttachmentConnector:
         suitability: WeightedSuitabilityResult,
         hard_mask: HardExclusionMask,
         pair_policy: LeastCostConnectorPolicy | None = None,
+        extension_road_ids: frozenset[str] = frozenset(),
+        forbidden: tuple[BaseGeometry, ...] = (),
     ) -> FixedNetworkAttachmentResult:
         ordered_anchors = _validate_anchors(anchors)
         if not isinstance(fixed_graph, RoadGraph):
@@ -194,6 +206,12 @@ class FixedNetworkAttachmentConnector:
         )
         fixed_by_id = {target.node_id: target for target in fixed_targets}
         anchor_by_id = {anchor.anchor_id: anchor for anchor in ordered_anchors}
+        directions = (
+            _dead_end_directions(fixed_graph, extension_road_ids)
+            if self.policy.prefer_street_extensions else {}
+        )
+        obstacle_index = STRtree(forbidden) if directions else None
+        source_index = STRtree([edge.geometry for edge in fixed_graph.edges]) if directions else None
 
         attachments = tuple(
             self._attach_component(
@@ -205,6 +223,7 @@ class FixedNetworkAttachmentConnector:
                 suitability=suitability,
                 hard_mask=hard_mask,
                 pair_policy=pair_policy,
+                directions=directions, obstacle_index=obstacle_index, source_index=source_index,
             )
             for index_value, component in enumerate(components)
         )
@@ -227,6 +246,9 @@ class FixedNetworkAttachmentConnector:
         suitability: WeightedSuitabilityResult,
         hard_mask: HardExclusionMask,
         pair_policy: LeastCostConnectorPolicy | None,
+        directions: dict[str, tuple[float, float]],
+        obstacle_index: STRtree | None,
+        source_index: STRtree | None,
     ) -> FixedNetworkAttachment:
         # A nearest node in Euclidean distance need not be reachable on the raster.
         # Keep only the closest bounded set across all anchors; one extra pair
@@ -254,6 +276,40 @@ class FixedNetworkAttachmentConnector:
                 length_m=None,
                 visited_cell_count=0,
             )
+
+        # Prefer a short natural continuation, but never at the price of a large
+        # detour. The usual nearest-node A* search is the fallback.
+        if directions and np.array_equal(suitability.hard_excluded_mask, hard_mask.excluded):
+            grid = suitability.grid
+            limit = min(
+                _EXTENSION_MAX_M, 4 * min(grid.cell_width_m, grid.cell_height_m),
+                candidates[0][0] * _EXTENSION_DISTANCE_FACTOR,
+            )
+            weight = (pair_policy or LeastCostConnectorPolicy()).suitability_penalty_weight
+            for distance, anchor_id, node_id in candidates[:_MAX_ROUTE_ATTEMPTS]:
+                if distance > limit:
+                    break
+                direction = directions.get(node_id)
+                if direction is None:
+                    continue
+                anchor = anchor_by_id[anchor_id]
+                fixed = fixed_by_id[node_id]
+                line = _extension_segment(
+                    fixed.point, anchor.point, direction, suitability, weight, limit,
+                    obstacle_index, source_index,
+                )
+                if line is not None:
+                    return FixedNetworkAttachment(
+                        component_index=component_index,
+                        component_anchor_ids=component_anchor_ids,
+                        selected_anchor_id=anchor_id,
+                        fixed_node_id=node_id,
+                        status=FixedNetworkAttachmentStatus.CONNECTED,
+                        geometry=LineString(list(reversed(line.coords))),
+                        length_m=float(line.length),
+                        visited_cell_count=0,
+                        is_street_extension=True,
+                    )
 
         first_failure: FixedNetworkAttachment | None = None
         limited = len(candidates) > _MAX_ROUTE_ATTEMPTS
@@ -356,6 +412,67 @@ class FixedNetworkAttachmentConnector:
             length_m=float(geometry.length),
             visited_cell_count=connection.visited_cell_count,
         )
+
+
+def _dead_end_directions(
+    graph: RoadGraph, eligible_ids: frozenset[str],
+) -> dict[str, tuple[float, float]]:
+    """Outward local tangent at degree-one nodes of eligible fixed streets."""
+    incident: dict[str, list[RoadGraphEdge]] = {}
+    for edge in graph.edges:
+        for node_id in (edge.source.node_id, edge.target.node_id):
+            incident.setdefault(node_id, []).append(edge)
+    result: dict[str, tuple[float, float]] = {}
+    for node_id, edges in incident.items():
+        if len(edges) != 1:
+            continue
+        edge = edges[0]
+        if not edge.is_fixed or edge.road_id not in eligible_ids:
+            continue
+        coords = list(edge.geometry.coords)
+        if edge.source.node_id == node_id:
+            coords.reverse()
+        x, y = coords[-1]
+        for px, py in reversed(coords[:-1]):
+            length = hypot(x - px, y - py)
+            if length > 1e-9:
+                result[node_id] = ((x - px) / length, (y - py) / length)
+                break
+    return result
+
+
+def _extension_segment(
+    endpoint: NetworkPoint,
+    target: NetworkPoint,
+    direction: tuple[float, float],
+    suitability: WeightedSuitabilityResult,
+    weight: float,
+    limit: float,
+    obstacles: STRtree | None,
+    source_index: STRtree | None,
+) -> LineString | None:
+    start = (endpoint.x_m, endpoint.y_m)
+    end = (target.x_m, target.y_m)
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    length = hypot(dx, dy)
+    if length <= 1e-9 or length > limit:
+        return None
+    if (dx * direction[0] + dy * direction[1]) / length < _EXTENSION_MIN_COSINE:
+        return None
+    line = LineString((start, end))
+    if not _within_valid_cells(line, suitability):
+        return None
+    if obstacles is not None and len(obstacles.query(line, predicate="intersects")):
+        return None
+    if _segment_cost(start, end, suitability, weight) > limit + 1e-9:
+        return None
+    # An extension may meet its own source endpoint, but must not duplicate or
+    # cross another existing street. The regular noder remains authoritative.
+    if source_index is not None:
+        for index in source_index.query(line, predicate="intersects"):
+            if not line.intersection(source_index.geometries[index]).equals(Point(start)):
+                return None
+    return line
 
 
 def propose_component_links(
@@ -771,6 +888,7 @@ def _diagnostics(
             item.geometry is not None and item.attached for item in attachments
         ),
         visited_cell_count=sum(item.visited_cell_count for item in attachments),
+        street_extension_count=sum(item.is_street_extension for item in attachments),
     )
 
 
