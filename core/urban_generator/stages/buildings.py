@@ -4,6 +4,7 @@ import hashlib
 import math
 from collections import Counter
 from dataclasses import dataclass, replace
+from typing import Literal
 
 from shapely.affinity import rotate
 from shapely.geometry import LineString, Polygon
@@ -325,6 +326,7 @@ class BuildingSourceStageResult:
     placement: BuildingPlacementConvergenceResult | None
     coherent_grid: bool = False
     cross_grid: bool = False
+    wing_form: Literal["l", "u"] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -695,6 +697,65 @@ class BuildingStage:
                     trials.append(_prefer_coherent_trial(previous))
                 if 2 in mixed_trials:
                     trials.append(mixed_trials[2])
+
+                # Retain ring trials; offer smaller orthogonal buildings in the
+                # current adaptive perimeter profile as independent alternatives.
+                if (
+                    config.adaptive_archetype_selection
+                    and candidate_profile.footprint_strategy is BuildingFootprintStrategy.PERIMETER
+                    and isinstance(spec.footprint_spec, PerimeterCourtyardFootprintSpec)
+                    and spec.footprint_spec.require_usable_court
+                ):
+                    center = resolved.source.geometry.centroid
+                    origin = (float(center.x), float(center.y))
+                    wing_axis = axis or block_layout_axis(
+                        resolved.source.geometry, block_id=resolved.block_id,
+                        working_srid=context.working_srid, frontages=resolved.frontages,
+                    )
+                    anchors = candidate_generator.generate(
+                        envelope, grid_angle_degrees=wing_axis.angle_degrees,
+                        grid_origin=origin,
+                    ).candidates
+                    wing_strategy = PerimeterCourtyardFootprintStrategy(
+                        working_srid=context.working_srid,
+                    )
+                    forms: tuple[Literal["l", "u"], ...] = ("l", "u")
+                    for form in forms:
+                        geometries = wing_strategy.create_open_wings(
+                            envelope, spec=spec.footprint_spec, form=form,
+                            anchors=tuple(item.point for item in anchors),
+                            angle_degrees=wing_axis.angle_degrees,
+                            target_footprint_area_m2=(
+                                target_policy.target_coverage_ratio * resolved.site_area_m2
+                            ),
+                        )
+                        proposals = tuple(
+                            _proposal(
+                                source_id=resolved.source.source_id,
+                                archetype=spec.archetype, index=index,
+                                geometry=geometry, working_srid=context.working_srid,
+                                stage_spec=spec,
+                            )
+                            for index, geometry in enumerate(geometries)
+                            if not value.reserved_school_sites
+                            or not len(reserved_index.query(geometry, predicate="intersects"))
+                        )
+                        proposals = _rank_grid_proposals(
+                            proposals, axis=wing_axis, origin=origin,
+                        )
+                        placement = converger.converge(
+                            proposals,
+                            targets=target_policy.targets(site_area_m2=resolved.site_area_m2),
+                            baseline=baseline.placement,
+                            existing_footprints=occupied,
+                        )
+                        attempted_types[candidate_profile.archetype.value] += 1
+                        if placement.accepted:
+                            feasible_types[candidate_profile.archetype.value] += 1
+                        trials.append(_ArchetypeTrial(
+                            candidate_profile, len(anchors), len(proposals), placement,
+                            coherent_grid=True, wing_form=form,
+                        ))
             chosen = _choose_archetype_trial(trials)
             profile = chosen.profile
             candidate_count = chosen.candidate_count
@@ -710,6 +771,7 @@ class BuildingStage:
                 placement=placement,
                 coherent_grid=chosen.coherent_grid,
                 cross_grid=chosen.cross_grid,
+                wing_form=chosen.wing_form,
             )
 
         # Compare alternative layouts of the same land, never stack them.
@@ -881,6 +943,15 @@ class BuildingStage:
                     level=StageDiagnosticLevel.INFO,
                 ),
                 StageDiagnostic(
+                    code="buildings.open_wing_layouts",
+                    message=(
+                        "Selected open-wing sources: "
+                        f"L={sum(item.wing_form == 'l' for item in source_results)}, "
+                        f"U={sum(item.wing_form == 'u' for item in source_results)}"
+                    ),
+                    level=StageDiagnosticLevel.INFO,
+                ),
+                StageDiagnostic(
                     code="buildings.residential_morphology",
                     message=(
                         f"Residential/mixed-zone buildings: {len(residential_areas)}; "
@@ -972,6 +1043,7 @@ class _ArchetypeTrial:
     placement: BuildingPlacementConvergenceResult
     coherent_grid: bool = False
     cross_grid: bool = False
+    wing_form: Literal["l", "u"] | None = None
 
     @property
     def floor_area(self) -> float:

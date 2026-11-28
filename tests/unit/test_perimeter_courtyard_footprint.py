@@ -254,3 +254,40 @@ def test_urban_ring_guard_rejects_triangular_block_but_keeps_rectangles(kind) ->
     assert strategy.create(
         _block_envelope(triangle), spec=replace(spec, require_usable_court=False),
     ).is_ready
+
+
+@pytest.mark.parametrize(("form", "area"), [("l", 275), ("u", 400)])
+def test_open_wings_fit_rotated_site_with_clear_open_core(form, area) -> None:
+    angle = 33
+    geometry = rotate(box(-20, -20, 20, 20), angle, origin=(0, 0))
+    strategy = PerimeterCourtyardFootprintStrategy(working_srid=WORKING_SRID)
+    spec = PerimeterCourtyardFootprintSpec.perimeter(
+        edge_setback_m=2, wing_depth_m=5, opening_width_m=6,
+    )
+    kwargs = dict(
+        spec=spec, form=form, anchors=(Point(0, 0), Point(100, 100)),
+        angle_degrees=angle, target_footprint_area_m2=area,
+    )
+    result = strategy.create_open_wings(_block_envelope(geometry), **kwargs)
+    assert len(result) == 1
+    footprint = result[0]
+    assert footprint.is_valid and len(footprint.interiors) == 0
+    assert footprint.area == pytest.approx(area)
+    assert geometry.buffer(-2, join_style="mitre").covers(footprint)
+    assert not footprint.covers(Point(0, 0))
+    assert result == strategy.create_open_wings(_block_envelope(geometry), **kwargs)
+
+
+def test_open_wings_reject_narrow_core_or_unfit_footprint() -> None:
+    strategy = PerimeterCourtyardFootprintStrategy(working_srid=WORKING_SRID)
+    spec = PerimeterCourtyardFootprintSpec.perimeter(
+        edge_setback_m=2, wing_depth_m=5, opening_width_m=6,
+    )
+    assert not strategy.create_open_wings(
+        _block_envelope(box(-20, -20, 20, 20)), spec=spec, form="u",
+        anchors=(Point(0, 0),), angle_degrees=0, target_footprint_area_m2=100,
+    )
+    assert not strategy.create_open_wings(
+        _block_envelope(box(-8, -30, 8, 30)), spec=spec, form="l",
+        anchors=(Point(0, 0),), angle_degrees=0, target_footprint_area_m2=275,
+    )

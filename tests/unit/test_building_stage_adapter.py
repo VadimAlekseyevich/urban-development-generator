@@ -617,3 +617,57 @@ def test_coherent_grid_fills_one_row_before_next_at_partial_density() -> None:
     assert result.fingerprint == stage.execute(
         snapshot=snapshot, context=context, stage_input=stage_input, config=config,
     ).fingerprint
+
+
+def test_open_l_building_replaces_small_parcel_houses_at_same_block_density() -> None:
+    snapshot, context = _snapshot(), _context()
+    blocks = _blocks_output(snapshot, context, size=40)
+    original = _config()
+    config = replace(
+        original,
+        building=replace(original.building, archetypes=original.building.archetypes + (
+            BuildingArchetypeConfig(
+                archetype=BuildingArchetype.PERIMETER,
+                footprint_strategy=BuildingFootprintStrategy.PERIMETER,
+                placement_scope=BuildingPlacementScope.BLOCK,
+                allowed_zones=(ZoneClass.RESIDENTIAL,),
+            ),
+        )),
+        attributes=replace(original.attributes, rules=original.attributes.rules + (
+            BuildingAttributeRule(
+                zone_class=ZoneClass.RESIDENTIAL, archetype=BuildingArchetype.PERIMETER,
+                use=BuildingUse.RESIDENTIAL, min_floors=2, max_floors=2,
+            ),
+        )),
+        archetype_specs=original.archetype_specs + (
+            BuildingArchetypeStageSpec(
+                archetype=BuildingArchetype.PERIMETER,
+                footprint_spec=replace(
+                    PerimeterCourtyardFootprintSpec.perimeter(
+                        edge_setback_m=2, wing_depth_m=5, opening_width_m=6,
+                    ),
+                    require_usable_court=True,
+                ),
+                planning_floor_area_multiplier=2,
+            ),
+        ),
+        zone_targets=(BuildingZoneTarget(
+            zone_class=ZoneClass.RESIDENTIAL, target_coverage_ratio=0.14,
+            target_far=0.28, coverage_tolerance=0, far_tolerance=0,
+        ),),
+        adaptive_archetype_selection=True, compare_block_layouts=True,
+    )
+    stage = BuildingStage()
+    result = stage.execute(
+        snapshot=snapshot, context=context,
+        stage_input=BuildingStageInput(blocks=blocks), config=config,
+    )
+    assert len(result.output.accepted_proposals) == 1
+    assert result.output.sources[0].wing_form == "l"
+    assert abs(result.output.accepted_proposals[0].geometry.area - 224) < 1e-6
+    assert abs(result.output.area_metrics.summary.coverage_ratio - 0.14) < 1e-9
+    assert abs(result.output.area_metrics.summary.far - 0.28) < 1e-9
+    assert result.fingerprint == stage.execute(
+        snapshot=snapshot, context=context,
+        stage_input=BuildingStageInput(blocks=blocks), config=config,
+    ).fingerprint

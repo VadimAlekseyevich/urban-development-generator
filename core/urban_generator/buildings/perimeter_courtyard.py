@@ -4,8 +4,10 @@ import math
 import re
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Literal
 
-from shapely.geometry import MultiPolygon, Polygon, box
+from shapely.affinity import rotate, translate
+from shapely.geometry import MultiPolygon, Point, Polygon, box
 from shapely.geometry.base import BaseGeometry
 
 from core.urban_generator.buildings.config import BuildingFootprintStrategy
@@ -324,6 +326,63 @@ class PerimeterCourtyardFootprintStrategy:
             status=PerimeterCourtyardFootprintStatus.READY,
             proposed_geometry=opened,
         )
+
+    def create_open_wings(
+        self,
+        envelope: BuildingEnvelopeResult,
+        *,
+        spec: PerimeterCourtyardFootprintSpec,
+        form: Literal["l", "u"],
+        anchors: tuple[Point, ...],
+        angle_degrees: float,
+        target_footprint_area_m2: float,
+    ) -> tuple[Polygon, ...]:
+        """Fit bounded orthogonal wings without tracing irregular block edges.
+
+        The 12 m open core and 56 m span limit are experimental morphology
+        parameters, not regulatory requirements. Each proposal is a connected
+        building; the existing placement converger chooses non-overlapping
+        proposals and enforces the aggregate density targets.
+        """
+        geometry = self._validate_inputs(envelope=envelope, spec=spec)
+        if spec.kind is not PerimeterCourtyardKind.PERIMETER:
+            raise PerimeterCourtyardFootprintError("open wings require perimeter spec")
+        if form not in ("l", "u"):
+            raise PerimeterCourtyardFootprintError("unsupported open wing form")
+        if not math.isfinite(angle_degrees):
+            raise PerimeterCourtyardFootprintError("wing angle must be finite")
+        target = _require_non_negative_finite(
+            "target_footprint_area_m2", target_footprint_area_m2,
+        )
+        depth = spec.wing_depth_m
+        sides = 2 if form == "l" else 3
+        # Area = sides * depth * span - (sides - 1) * depth**2.
+        span = min(56.0, (target + (sides - 1) * depth**2) / (sides * depth))
+        if span < 2 * depth + 12:
+            return ()
+        half = span / 2
+        north = box(-half, half - depth, half, half)
+        west = box(-half, -half, -half + depth, half)
+        template = north.union(west)
+        if form == "u":
+            template = template.union(box(half - depth, -half, half, half))
+        assert isinstance(template, Polygon)
+        template = rotate(template, angle_degrees, origin=(0, 0))
+        allowed = geometry if spec.edge_setback_m == 0 else geometry.buffer(
+            -spec.edge_setback_m, join_style="mitre",
+        )
+        if allowed.is_empty:
+            return ()
+        proposals: list[Polygon] = []
+        for anchor in anchors:
+            proposed = translate(template, xoff=anchor.x, yoff=anchor.y)
+            if (
+                isinstance(proposed, Polygon)
+                and allowed.covers(proposed)
+                and geometry.covers(proposed)
+            ):
+                proposals.append(proposed)
+        return tuple(proposals)
 
     def _validate_inputs(
         self,
