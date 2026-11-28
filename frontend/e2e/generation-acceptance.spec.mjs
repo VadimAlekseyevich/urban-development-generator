@@ -212,6 +212,17 @@ test('real uploads → ingest worker → ' + scenario + ' → all stages → GIS
     expect(raw[id], id).toEqual(expect.any(Number))
   }
   expect(raw['demography.total_population']).toBeGreaterThan(0)
+  const infraRoot = root + '/infrastructure-runs/' + run.id
+  const infra = await checked(await request.get(infraRoot + '/metrics'), 200)
+  expect(infra.run_id).toBe(run.id)
+  expect(infra.read_model_version).toBe('infrastructure-ui-v1')
+  const infraRaw = Object.fromEntries(infra.raw_metrics.map(row => [row.metric_id, row.scalar_value]))
+  expect(infraRaw['infrastructure.unmet_demand']).toBeCloseTo(raw['infrastructure.unmet_demand'])
+  const demand = await checked(await request.get(infraRoot + '/demand/geojson?limit=5000&bbox=' + bbox), 200)
+  expect(demand.run_id).toBe(run.id)
+  expect(demand.truncated).toBe(false)
+  expect(demand.features.length).toBeGreaterThan(0)
+  expect(demand.features.every(feature => Array.isArray(feature.properties.demands))).toBe(true)
   console.log(scenario + ' actual scalar metrics: ' + JSON.stringify(raw))
   const provenance = await request.get(root + '/exports/provenance/' + run.id)
   const manifest = await checked(provenance, 200)

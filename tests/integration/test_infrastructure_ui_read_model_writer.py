@@ -433,3 +433,32 @@ def test_writer_requires_persisted_generated_rows_to_match_accepted_facilities()
         match="persisted generated infrastructure must match accepted facilities",
     ):
         _write(run_id)
+
+
+def test_writer_skips_blocks_without_zone_and_rejects_missing_associated_demand() -> None:
+    run_id, _block_id, _generated_id = _seed()
+    extra_id = uuid.uuid4()
+    with Session(engine) as session:
+        session.add(GeneratedBlock(
+            id=extra_id,
+            run_id=run_id,
+            block_key="block-unassociated",
+            area_m2=100.0,
+            attributes_json={"zone_class": None, "infrastructure": {"stale": True}},
+            geometry=from_shape(box(300.0, 0.0, 310.0, 10.0), srid=WORKING_SRID),
+        ))
+        session.commit()
+
+    assert _write(run_id).updated_block_rows == 1
+    with Session(engine) as session:
+        extra = session.get(GeneratedBlock, extra_id)
+        assert extra is not None
+        assert "infrastructure" not in extra.attributes_json
+        extra.association_status = "ASSOCIATED"
+        session.commit()
+
+    with pytest.raises(
+        InfrastructureUiReadModelPersistenceError,
+        match="identical block ids",
+    ):
+        _write(run_id)

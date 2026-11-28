@@ -180,6 +180,14 @@ class SqlAlchemyInfrastructureUiReadModelWriter:
                         summaries=generated_summaries,
                     )
 
+                    # Blocks without a zone are deliberately absent from demographic
+                    # demand. Do not fabricate zero-demand rows for them.
+                    for block in blocks:
+                        if block.block_key not in block_by_key:
+                            attributes = dict(block.attributes_json or {})
+                            attributes.pop("infrastructure", None)
+                            block.attributes_json = attributes
+
                     for block_key, payload in block_payloads.items():
                         block = block_by_key[block_key]
                         attributes = dict(block.attributes_json or {})
@@ -422,15 +430,23 @@ def _validate_blocks(
     payloads: dict[str, dict[str, Any]],
 ) -> dict[str, GeneratedBlock]:
     by_key: dict[str, GeneratedBlock] = {}
+    seen: set[str] = set()
     for block in blocks:
         if block.block_key is None or not block.block_key:
             raise InfrastructureUiReadModelPersistenceError(
                 "generated block must have block_key before infrastructure read-model persistence"
             )
-        if block.block_key in by_key:
+        if block.block_key in seen:
             raise InfrastructureUiReadModelPersistenceError(
                 f"duplicate generated block_key: {block.block_key}"
             )
+        seen.add(block.block_key)
+        if (
+            block.association_status != "ASSOCIATED"
+            and block.zone_id is None
+            and (block.attributes_json or {}).get("zone_class") is None
+        ):
+            continue
         by_key[block.block_key] = block
     if set(by_key) != set(payloads):
         raise InfrastructureUiReadModelPersistenceError(

@@ -15,6 +15,7 @@ from backend.app.db.generated_demography_writer import SqlAlchemyGeneratedDemogr
 from backend.app.db.generated_infrastructure_writer import SqlAlchemyGeneratedInfrastructureWriter
 from backend.app.db.generated_road_writer import SqlAlchemyGeneratedRoadWriter
 from backend.app.db.generated_zone_writer import SqlAlchemyGeneratedZoneWriter
+from backend.app.db.infrastructure_ui_read_model_writer import SqlAlchemyInfrastructureUiReadModelWriter
 from backend.app.db.run_metrics_writer import SqlAlchemyRunMetricsWriter
 from backend.app.db.run_validation_writer import SqlAlchemyRunValidationWriter
 from backend.app.db.session import SessionLocal
@@ -108,6 +109,15 @@ class SpatialOutputPublisher:
                     run_id=run_id, state=item.placement, candidate_geometry=item.candidate_geometry,
                     candidate_snaps=item.snaps, infrastructure_type=item.infrastructure_type,
                 )
+            SqlAlchemyInfrastructureUiReadModelWriter(
+                session_factory=self._session_factory,
+            ).replace(
+                run_id=run_id, unmet_demand=output.demand,
+                placements=tuple(item.placement for item in output.types),
+                existing_accessibility=tuple(item.existing_accessibility for item in output.types),
+                existing=output.existing,
+                infrastructure_types=tuple(item.infrastructure_type for item in output.types),
+            )
         elif stage_name == FinalValidationStage.name and isinstance(
             output, FinalValidationStageOutput,
         ):
