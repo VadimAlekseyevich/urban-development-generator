@@ -485,6 +485,7 @@ class BuildingStage:
         ])
 
         shared_axes: dict[str, BuildingOrientationAxis] = {}
+        shared_origins: dict[str, tuple[float, float]] = {}
         if (config.coherent_block_grid and config.candidate_policy.include_grid
                 and not config.candidate_policy.include_frontage):
             frontages_by_block: dict[str, list[BuildingPlacementFrontage]] = {}
@@ -493,8 +494,10 @@ class BuildingStage:
             for item in value.blocks.association.blocks:
                 block_id = item.cleaned_block.block_id
                 if block_id in frontages_by_block:
+                    geometry = item.cleaned_block.geometry
+                    shared_origins[block_id] = (float(geometry.centroid.x), float(geometry.centroid.y))
                     shared_axes[block_id] = block_layout_axis(
-                        item.cleaned_block.geometry, block_id=block_id,
+                        geometry, block_id=block_id,
                         working_srid=context.working_srid,
                         frontages=tuple(frontages_by_block[block_id]),
                     )
@@ -584,6 +587,9 @@ class BuildingStage:
                             orientation_strategy=orientation_strategy,
                             working_srid=context.working_srid,
                             layout_axis=layout_axis,
+                            grid_origin=(
+                                shared_origins[resolved.block_id] if layout_axis is not None else None
+                            ),
                         )
                         if value.reserved_school_sites:
                             proposals = tuple(
@@ -787,7 +793,7 @@ class BuildingStage:
                 ),
                 StageDiagnostic(
                     code="buildings.coherent_grid",
-                    message=("Shared block orientation: "
+                    message=("Shared block orientation and lattice: "
                              f"{sum(item.coherent_grid for item in source_results)} "
                              f"selected sources; {len(shared_axes)} eligible blocks"),
                     level=StageDiagnosticLevel.INFO,
@@ -1205,6 +1211,7 @@ def _proposals_for_source(
     orientation_strategy: BuildingOrientationStrategy,
     working_srid: int,
     layout_axis: BuildingOrientationAxis | None = None,
+    grid_origin: tuple[float, float] | None = None,
 ) -> tuple[tuple[BuildingPlacementProposal, ...], int]:
     spec = stage_spec.footprint_spec
     if profile_strategy in {
@@ -1242,6 +1249,7 @@ def _proposals_for_source(
         envelope,
         frontages=frontages_on_envelope(buildable, resolved.frontages),
         grid_angle_degrees=layout_axis.angle_degrees if layout_axis is not None else 0.0,
+        grid_origin=grid_origin,
     )
     frontage_axes = tuple(
         BuildingOrientationAxis(

@@ -309,3 +309,40 @@ def test_rotated_grid_preserves_rows_and_original_envelope() -> None:
     assert all(envelope.candidate_geometry.covers(item.point) for item in result.candidates)
     with pytest.raises(BuildingPlacementCandidateError, match="grid angle"):
         generator.generate(envelope, grid_angle_degrees=float("nan"))
+
+
+@pytest.mark.parametrize("angle", [0, 30])
+def test_shared_grid_keeps_phase_and_spacing_across_unequal_parcels(angle: float) -> None:
+    generator = BuildingPlacementCandidateGenerator(
+        working_srid=WORKING_SRID,
+        policy=BuildingPlacementCandidatePolicy(grid_spacing_m=10, include_frontage=False),
+    )
+    origin = (100.0, 200.0)
+    parcels = (box(100, 200, 121, 220), box(121, 203, 148, 223))
+    actual = []
+    for parcel in parcels:
+        envelope = _ready_envelope(rotate(parcel, angle, origin=origin))
+        result = generator.generate(envelope, grid_angle_degrees=angle, grid_origin=origin)
+        assert result == generator.generate(
+            envelope, grid_angle_degrees=angle, grid_origin=origin,
+        )
+        assert all(envelope.candidate_geometry.covers(item.point) for item in result.candidates)
+        local = [rotate(item.point, -angle, origin=origin) for item in result.candidates]
+        actual.append({(round(point.x, 6), round(point.y, 6)) for point in local})
+    assert actual[0] == {(x, y) for x in (105, 115) for y in (205, 215)}
+    assert actual[1] == {(x, y) for x in (125, 135, 145) for y in (205, 215)}
+
+
+def test_shared_grid_does_not_invent_off_grid_anchor_and_respects_budget() -> None:
+    generator = BuildingPlacementCandidateGenerator(
+        working_srid=WORKING_SRID,
+        policy=BuildingPlacementCandidatePolicy(grid_spacing_m=10, include_frontage=False),
+        max_grid_scan_cells=1,
+    )
+    narrow = _ready_envelope(box(0, 0, 4, 4))
+    assert not generator.generate(narrow, grid_origin=(0, 0)).candidates
+    assert len(generator.generate(narrow).candidates) == 1
+    with pytest.raises(BuildingPlacementCandidateError, match="grid scan cell limit"):
+        generator.generate(_ready_envelope(box(0, 0, 20, 20)), grid_origin=(0, 0))
+    with pytest.raises(BuildingPlacementCandidateError, match="grid origin"):
+        generator.generate(narrow, grid_origin=(float("nan"), 0))

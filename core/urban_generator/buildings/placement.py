@@ -229,21 +229,32 @@ class BuildingPlacementCandidateGenerator:
         *,
         frontages: tuple[BuildingPlacementFrontage, ...] = (),
         grid_angle_degrees: float = 0.0,
+        grid_origin: tuple[float, float] | None = None,
     ) -> BuildingPlacementCandidateResult:
         geometry = self._validate_inputs(envelope, frontages)
         if not math.isfinite(grid_angle_degrees) or not 0 <= grid_angle_degrees < 180:
             raise BuildingPlacementCandidateError("grid angle must be finite in [0, 180)")
+        if grid_origin is not None and (
+            len(grid_origin) != 2 or not all(math.isfinite(value) for value in grid_origin)
+        ):
+            raise BuildingPlacementCandidateError("grid origin must contain two finite coordinates")
         drafts: list[tuple[BuildingPlacementCandidateKind, Point, str | None]] = []
         grid_scan_cell_count = 0
         frontage_sample_count = 0
 
         if self.policy.include_grid:
             if grid_angle_degrees == 0:
-                grid_points, grid_scan_cell_count = self._grid_points(geometry)
+                grid_points, grid_scan_cell_count = self._grid_points(
+                    geometry, grid_origin=grid_origin,
+                )
             else:
-                origin = (float(geometry.centroid.x), float(geometry.centroid.y))
+                origin = grid_origin if grid_origin is not None else (
+                    float(geometry.centroid.x), float(geometry.centroid.y)
+                )
                 local = rotate(geometry, -grid_angle_degrees, origin=origin)
-                local_points, grid_scan_cell_count = self._grid_points(local)
+                local_points, grid_scan_cell_count = self._grid_points(
+                    local, grid_origin=grid_origin,
+                )
                 grid_points = tuple(
                     point for item in local_points
                     if isinstance(point := rotate(item, grid_angle_degrees, origin=origin), Point)
@@ -350,9 +361,31 @@ class BuildingPlacementCandidateGenerator:
     def _grid_points(
         self,
         geometry: BaseGeometry,
+        *,
+        grid_origin: tuple[float, float] | None = None,
     ) -> tuple[tuple[Point, ...], int]:
         min_x, min_y, max_x, max_y = geometry.bounds
         spacing = self.policy.grid_spacing_m
+        if grid_origin is not None:
+            # Fixed spacing and phase across all envelopes in the same block.
+            # Never invent an off-grid fallback anchor in this variant.
+            ox, oy = grid_origin
+            xs = _lattice_indices(min_x, max_x, ox, spacing)
+            ys = _lattice_indices(min_y, max_y, oy, spacing)
+            scan_count = len(xs) * len(ys)
+            if scan_count > self.max_grid_scan_cells:
+                raise BuildingPlacementCandidateError(
+                    f"grid scan cell limit exceeded: {scan_count} > {self.max_grid_scan_cells}"
+                )
+            points = tuple(
+                point
+                for j in ys
+                for i in xs
+                if geometry.covers(point := Point(
+                    ox + (i + 0.5) * spacing, oy + (j + 0.5) * spacing,
+                ))
+            )
+            return points, scan_count
         x_values = _axis_samples(min_x, max_x, spacing)
         y_values = _axis_samples(min_y, max_y, spacing)
         scan_count = len(x_values) * len(y_values)
@@ -434,6 +467,12 @@ def _linear_parts(geometry: BaseGeometry) -> tuple[LineString, ...]:
     if geometry.geom_type in {"MultiLineString", "GeometryCollection"}:
         return tuple(part for child in geometry.geoms for part in _linear_parts(child))
     return ()
+
+
+def _lattice_indices(minimum: float, maximum: float, origin: float, spacing: float) -> range:
+    first = math.ceil((minimum - origin) / spacing - 0.5)
+    last = math.floor((maximum - origin) / spacing - 0.5)
+    return range(first, last + 1)
 
 
 def _axis_samples(minimum: float, maximum: float, spacing: float) -> tuple[float, ...]:
