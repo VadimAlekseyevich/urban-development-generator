@@ -559,6 +559,29 @@ class BuildingStage:
                 max_spacing_footprints=config.max_spacing_footprints,
                 max_spacing_candidates=config.max_spacing_candidates,
             )
+            targets = target_policy.targets(site_area_m2=resolved.site_area_m2)
+
+            def evaluate_trial(
+                profile: BuildingArchetypeConfig,
+                proposals: tuple[BuildingPlacementProposal, ...],
+                candidate_count: int,
+                *,
+                coherent_grid: bool = False,
+                cross_grid: bool = False,
+                wing_form: Literal["l", "u"] | None = None,
+            ) -> _ArchetypeTrial:
+                placement = converger.converge(
+                    proposals, targets=targets, baseline=baseline.placement,
+                    existing_footprints=occupied,
+                )
+                attempted_types[profile.archetype.value] += 1
+                if placement.accepted:
+                    feasible_types[profile.archetype.value] += 1
+                return _ArchetypeTrial(
+                    profile, candidate_count, len(proposals), placement,
+                    coherent_grid=coherent_grid, cross_grid=cross_grid, wing_form=wing_form,
+                )
+
             trials: list[_ArchetypeTrial] = []
             for candidate_profile in profiles:
                 spec = spec_by_archetype[candidate_profile.archetype]
@@ -630,19 +653,9 @@ class BuildingStage:
                                 proposals, axis=layout_axis,
                                 origin=shared_origins[resolved.block_id],
                             )
-                        placement = converger.converge(
-                            proposals,
-                            targets=target_policy.targets(site_area_m2=resolved.site_area_m2),
-                            baseline=baseline.placement,
-                            existing_footprints=occupied,
-                        )
-                        attempted_types[candidate_profile.archetype.value] += 1
-                        if placement.accepted:
-                            feasible_types[candidate_profile.archetype.value] += 1
-                        variant_trials.append(_ArchetypeTrial(
-                            candidate_profile, candidate_count, len(proposals), placement,
-                            coherent_grid=layout_axis is not None,
-                            cross_grid=axis_index == 2,
+                        variant_trials.append(evaluate_trial(
+                            candidate_profile, proposals, candidate_count,
+                            coherent_grid=layout_axis is not None, cross_grid=axis_index == 2,
                         ))
                     # Preserve the previous comparison, then consider the
                     # orthogonal layout independently under the same targets.
@@ -677,20 +690,10 @@ class BuildingStage:
                             combined, axis=mixed_axis,
                             origin=shared_origins[resolved.block_id],
                         )
-                    placement = converger.converge(
-                        combined,
-                        targets=target_policy.targets(site_area_m2=resolved.site_area_m2),
-                        baseline=baseline.placement,
-                        existing_footprints=occupied,
-                    )
-                    attempted_types[candidate_profile.archetype.value] += 1
-                    if placement.accepted:
-                        feasible_types[candidate_profile.archetype.value] += 1
-                    mixed_trials[axis_index] = _ArchetypeTrial(
-                        candidate_profile,
+                    mixed_trials[axis_index] = evaluate_trial(
+                        candidate_profile, combined,
                         sum(candidate_count for _, candidate_count in groups_for_grid),
-                        len(combined), placement, coherent_grid=axis_index != 0,
-                        cross_grid=axis_index == 2,
+                        coherent_grid=axis_index != 0, cross_grid=axis_index == 2,
                     )
                 previous = [mixed_trials[k] for k in (0, 1) if k in mixed_trials]
                 if previous:
@@ -743,17 +746,8 @@ class BuildingStage:
                         proposals = _rank_grid_proposals(
                             proposals, axis=wing_axis, origin=origin,
                         )
-                        placement = converger.converge(
-                            proposals,
-                            targets=target_policy.targets(site_area_m2=resolved.site_area_m2),
-                            baseline=baseline.placement,
-                            existing_footprints=occupied,
-                        )
-                        attempted_types[candidate_profile.archetype.value] += 1
-                        if placement.accepted:
-                            feasible_types[candidate_profile.archetype.value] += 1
-                        trials.append(_ArchetypeTrial(
-                            candidate_profile, len(anchors), len(proposals), placement,
+                        trials.append(evaluate_trial(
+                            candidate_profile, proposals, len(anchors),
                             coherent_grid=True, wing_form=form,
                         ))
             chosen = _choose_archetype_trial(trials)

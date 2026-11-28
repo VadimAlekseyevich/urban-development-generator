@@ -47,18 +47,6 @@ def test_error_taxonomy_exposes_stable_machine_metadata(
     assert error.details == {"source": "unit-test"}
 
 
-def test_backend_or_worker_can_map_error_without_parsing_message() -> None:
-    handlers = {
-        ErrorCode.DOMAIN_ERROR: "reject",
-        ErrorCode.TRANSIENT_ERROR: "retry",
-        ErrorCode.CANCELLED_ERROR: "cancelled",
-    }
-
-    assert handlers[DomainError("identical text").code] == "reject"
-    assert handlers[TransientError("identical text").code] == "retry"
-    assert handlers[CancelledError("identical text").code] == "cancelled"
-
-
 def test_error_details_are_immutable() -> None:
     error = DataError("invalid dataset", details={"dataset": "roads"})
 

@@ -1,6 +1,6 @@
 # Рабочее приложение — статус и план приёмки
 
-Обновлено 28.11.2026. Источник текущих инженерных задач:
+Обновлено 29.11.2026. Источник текущих инженерных задач:
 [GitHub issue #202](https://github.com/VadimAlekseyevich/urban-development-generator/issues/202).
 Цель — реально работающий локальный 2D GIS-сервис для ВКР, а не количество
 закрытых задач. Основной режим EXPANSION, второй FROM_SCRATCH; одно ядро.
@@ -21,9 +21,7 @@
 | Реальная генерация EXPANSION | Рязань, локальный пользовательский запуск: 12/12 этапов, 0 нарушений, связная сеть |
 | Карта, сравнение и экспорт | API/UI работают над готовыми persisted outputs; приёмка сравнения и экспорта реальных результатов ещё требуется |
 
-Основная ревизия с полным runtime: `cf7f78f`; точная PR-ревизия #216
-`2a28eb3` прошла все пять [CI-проверок](https://github.com/VadimAlekseyevich/urban-development-generator/actions/runs/45609533065).
-Оба smoke-режима подтвердились в #222 ([CI 45684956177](https://github.com/VadimAlekseyevich/urban-development-generator/actions/runs/45684956177)): FROM_SCRATCH 88 дорожных элементов, 52 квартала, 52 участка, 192 здания и одна facility на искусственном квадрате 100 м. Это не доказательство градостроительного качества или масштабируемости.
+Полный CI ревизии [d36135e](https://github.com/VadimAlekseyevich/urban-development-generator/actions/runs/46200399696) прошёл все пять проверок. Оба режима имеют сквозные синтетические тесты; подтверждённый реальный контроль приведён ниже. В текущем ядре есть адаптивные размеры и ориентации зданий, квартальные альтернативы, Г/П-образные корпуса и предварительное резервирование школ. Их качество на реальных данных пока не подтверждено контролируемым сравнением.
 
 ## Ближайшие приоритеты
 
@@ -164,40 +162,11 @@ API: `backend/app/api/v1/router.py`, интерфейс: `frontend/src/App.tsx`.
 Подсистемные документы в docs/ сохраняются как технические справочники;
 название sprint/work item в них не является заявлением о готовности продукта.
 
-### Documentation review scope (25.11.2026)
+## История
 
-Inventory: 166 existing Markdown documents (including README) plus this page.
-All 167 were retrieved and screened for stale issue #178, conflicting explicit
-next-task statements, misleading production-readiness phrases and missing
-relative Markdown link targets. The main navigation, readiness, run/ingest
-contracts, browser-test descriptions and affected subsystem notes were
-reviewed and corrected. This is a targeted consistency review, not a claim
-that every historical algorithm specification has been revalidated against
-all current source code. Preserve contract evidence; correct subsystem details
-as part of the corresponding functional changes.
-
-
-### User-reported infrastructure routing failure (2026-11-25)
-
-Manual local run at main `4fde175`, seed 42, failed at infrastructure after
-39.38 seconds: 4,775,310 candidate-demand pairs > 1,000,000 result budget.
-Exact user's form values are not confirmed. The candidate fix retains all
-block demand rows and all existing capacity accounting; when the dense matrix
-would exceed configured result/routing bounds it selects a deterministic
-spatially distributed candidate shortlist, targeting at most 250,000 pairs
-when feasible. The existing exact calculation and hard validity checks still
-apply to shortlisted sites; approximate search can miss feasible alternatives.
-Stage diagnostics disclose the shortlist. A new unseeded 400 m, 10 m grid,
-seed 42, 1000 residents regression exercises the default-like configuration.
-A second user run (seed 20260919) also failed: 4,188,528 > 1,000,000.
-CI 45698917851 completed six browser tests but the dense profile did not
-trigger the shortlist; the corrected regression forces a 4,000-pair test
-budget and asserts the diagnostic and actual pair counts. A separate unit
-case checks a 4.8 million pair input against the production default budget.
-The previously suggested 40 m / 300 residents workaround also failed locally.
-Do not request further manual reruns before the corrected overflow gate passes.
-Exact local configuration and source-normalization differences remain unverified.
-
+Журнал аудита документации и устранения переполнения матрицы доступности
+за 25.11.2026 сохранён в [предыдущей ревизии документа](https://github.com/VadimAlekseyevich/urban-development-generator/blob/d36135e9c0881869e332fe1200e35e070dbe24b3/docs/WORKING_APPLICATION.md).
+Текущий алгоритм ограничивает число кандидатов детерминированной пространственной выборкой; это приближение может пропустить подходящие площадки. Результаты и диагностику прежних запусков не перезаписывать.
 
 ### Manual acceptance — quality and metrics
 

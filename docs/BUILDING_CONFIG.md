@@ -1,37 +1,56 @@
-# Building archetype configuration
+# Генерация зданий: действующая модель
 
-S08-T01 introduces the immutable configuration contract for generated building archetypes.
-It does **not** place building geometry.
+Научное ядро: `core/urban_generator/buildings/`. Координация:
+`core/urban_generator/stages/buildings.py`. Параметры пользовательского
+сценария: `backend/app/application/planning_config.py`.
 
-## Canonical archetypes
+## Алгоритм
 
-The core catalog exposes these stable codes:
+1. Формируется допустимая оболочка квартала или участка с учётом ограничений.
+2. Создаются кандидаты размещения на метрической сетке; согласованный вариант
+   использует общую ось и начало координат квартала.
+3. Для подходящих архетипов строятся параметрические геометрии. Проверяется
+   окончательная форма после ориентации, а не промежуточный прямоугольник.
+4. Жадный алгоритм принимает кандидатов с учётом расстояний до существующих
+   и принятых зданий, зарезервированных школьных площадок и верхних границ
+   покрытия и FAR. Согласованный вариант обходит сетку рядами.
+5. Адаптивный профиль сравнивает варианты, отдавая предпочтение достигнутой
+   плотности, затем более крупным пятнам среди вариантов с близкой GFA.
+   При наличии участков сравнивается также застройка квартала целиком.
 
-- `detached`
-- `point`
-- `bar`
-- `perimeter`
-- `courtyard`
-- `public`
-- `commercial`
+## Формы и параметры urban-профиля
 
-A project config may use any non-empty subset. Not every functional zone has to allow every
-archetype.
+| Архетип | Геометрия |
+|---|---|
+| point | 24×20, 20×16, 16×16, резерв 12×12 м |
+| bar | 48×12, 36×12, 24×12 м; совместное размещение разных длин |
+| perimeter | открытое кольцо, Г- и П-образные корпуса |
+| courtyard | замкнутое кольцо с пригодным внутренним двором |
+| public | 30×18 или 24×16 м; обобщённое общественное здание |
 
-Each `BuildingArchetypeConfig` declares:
+Г- и П-образные формы используют ограниченную длину крыльев (до 56 м) и
+открытое ядро; параметры являются исследовательскими, не нормативными.
+В текущем профиле шаг сетки 16 м, минимальный разрыв 4 м.
+Этажность задаётся сценарием. Коэффициент застройки — площадь пятен /
+площадь территории; FAR — поэтажная площадь / площадь территории.
 
-- the archetype code;
-- a later footprint strategy token (`rectangular_point`, `bar`, `perimeter`,
-  or `courtyard`);
-- candidate placement scope (`parcel`, `block`, or `parcel_or_block`);
-- canonical allowed `ZoneClass` values;
-- a positive selection weight for later seeded archetype selection.
+Общественный архетип не означает конкретную школу или поликлинику.
+Их размещает отдельная стадия инфраструктуры по рассчитанному спросу.
 
-`BuildingConfig` is versioned, canonicalizes archetype order, rejects duplicates, exposes
-zone eligibility lookup, and produces a stable SHA-256 content fingerprint.
+## Совместимость
 
-## Explicit scope boundary
+Внутренний каталог также содержит `detached` и `commercial`.
+Стабильные коды, настройки старых профилей и сериализация сохраняются для
+воспроизведения экспериментов. Поддержка архетипа в ядре не означает,
+что он подключён к действующему пользовательскому сценарию.
 
-T01 contains no geometry placement, setbacks, buildable-envelope evaluation, slope logic,
-inter-building gap, coverage/FAR convergence, floors, use assignment, or GFA calculation.
-Those remain in S08-T02 through S08-T11.
+## Ограничения и проверка
+
+Модель создаёт 2D-пятна, а не поэтажные планы. Локальная оптимизация не
+гарантирует качественную композицию всего района. Диагностика показывает
+выбранные архетипы, малые пятна, средний размер, невыполненные цели и
+использование квартальных альтернатив. Проверять эти данные вместе с
+населением, доступностью инфраструктуры и итоговой валидацией.
+
+См. [контрольный эксперимент](WORKING_APPLICATION.md#контрольный-эксперимент--рязань-28112026)
+и [историю исходного контракта S08-T01](https://github.com/VadimAlekseyevich/urban-development-generator/blob/d36135e9c0881869e332fe1200e35e070dbe24b3/docs/BUILDING_CONFIG.md).
