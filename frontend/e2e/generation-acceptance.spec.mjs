@@ -156,6 +156,7 @@ test('real uploads → ingest worker → ' + scenario + ' → all stages → GIS
     expect(config.stages.roads.config.growth_policy.max_anchor_degree).toBeNull()
     expect(config.stages.roads.config.growth_policy.minimum_detour_ratio).toBeNull()
     expect(config.stages.roads.config.reuse_existing_street_corridors).toBe(false)
+    expect(config.stages.roads.config.growth_policy.use_existing_network_utility).toBe(false)
     expect(built.request().postDataJSON().target_population).toBe(300)
     expect(built.request().postDataJSON().cell_size_m).toBe(40)
     const sent = response.request().postDataJSON()

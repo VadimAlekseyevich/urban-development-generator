@@ -10,7 +10,7 @@ import {
 } from './runApi'
 import { useRunPolling } from './runPolling'
 import { showDevelopmentLayers, showMapMode } from './layerVisibility'
-import { buildPlanningConfig, initialPlanningValues, PlanningConfigPanel } from './PlanningConfigPanel'
+import { buildPlanningConfig, initialPlanningValues, PlanningConfigPanel, recommendedRoadSettings } from './PlanningConfigPanel'
 import { fetchDatasetVersions, type DatasetVersionInfo, type DatasetVersionPage } from './uploadApi'
 import './runs.css'
 
@@ -289,7 +289,7 @@ export function RunsPanel({
             setMode(next)
             // Use the recommended profile when changing the planning mode.
             setPlanningValues(current => ({
-              ...current, road_geometry_profile: next === 'EXPANSION' ? 'integrated' : 'straight',
+              ...current, ...recommendedRoadSettings(next),
             }))
           }}>
             <option value="EXPANSION">Расширение города</option>

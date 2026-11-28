@@ -16,9 +16,16 @@ const FIELDS = [
 ] as const
 
 export type PlanningValues = Record<string, string>
+export function recommendedRoadSettings(mode: 'EXPANSION' | 'FROM_SCRATCH'): PlanningValues {
+  return mode === 'EXPANSION'
+    ? { road_geometry_profile: 'street_gaps', road_network_utility: 'true' }
+    : { road_geometry_profile: 'straight', road_network_utility: 'false' }
+}
+
 export const initialPlanningValues = (): PlanningValues => ({
   ...Object.fromEntries(FIELDS.map((field) => [field.key, String(field.initial)])),
-  building_profile: 'point', infrastructure_profile: 'clinic', road_geometry_profile: 'integrated',
+  building_profile: 'point', infrastructure_profile: 'clinic',
+  ...recommendedRoadSettings('EXPANSION'),
 })
 
 const BASIC = new Set<string>([
@@ -154,8 +161,12 @@ export function PlanningConfigPanel({ values, source, disabled, onChange, onSour
         <h3>Дорожная сеть</h3>
         <label>Геометрия дорог
           <select aria-label="Геометрия дорог" value={values.road_geometry_profile ?? 'integrated'}
-            onChange={(event) => onChange({ ...values, road_geometry_profile: event.target.value })}>
-            <option value="street_gaps">Продолжение улиц и соединение разрывов (эксперимент)</option>
+            onChange={(event) => onChange({
+              ...values, road_geometry_profile: event.target.value,
+              road_network_utility: String(event.target.value === 'street_gaps'),
+            })}>
+            <option value="street_gaps">Приоритет существующих улиц — рекомендуемый эксперимент</option>
+            <optgroup label="Предыдущие версии для сравнения">
             <option value="street_extend">Продолжение существующих улиц (эксперимент)</option>
             <option value="street_first">Приоритет существующих улиц (новый эксперимент)</option>
             <option value="integrated">С учётом существующих улиц (эксперимент)</option>
@@ -163,24 +174,25 @@ export function PlanningConfigPanel({ values, source, disabled, onChange, onSour
             <option value="straight">Прямые трассы с обходом препятствий</option>
             <option value="refined">Уточнение после построения графа (сравнение)</option>
             <option value="grid">Растровые трассы (контроль)</option>
+            </optgroup>
           </select>
         </label>
         <p className="helper-text">{values.road_geometry_profile === 'street_gaps'
-          ? 'При восстановлении связности предпочтительны короткие разрывы между сонаправленными существующими тупиками. Ограничения проверяются; иначе применяется обычная маршрутизация.'
+          ? 'Все последние улучшения: учёт готовых улиц, продолжение тупиков, закрытие разрывов и выпрямление. Оценка полезности включается при выборе этого режима. Качество на реальной территории ещё проверяется.'
           : values.road_geometry_profile === 'street_extend'
           ? 'При подключении новых дорог предпочтение отдаётся короткому продолжению существующего тупика, если направление и ограничения позволяют. Иначе применяется обычная маршрутизация.'
           : values.road_geometry_profile === 'street_first'
           ? 'При расширении города опорные точки с коротким доступом к существующей улице не требуют новой дороги. Проверяются ограничения и препятствия. Режим экспериментальный.'
           : 'Для расширения города учитываются существующие улицы. Для строительства с нуля рекомендуются прямые трассы. Предыдущие варианты сохранены.'}</p>
-      </section>
-      <details className="run-advanced">
-        <summary>Дополнительные параметры алгоритмов</summary>
         <label className="run-input-option">
           <input type="checkbox" checked={values.road_network_utility === 'true'}
             onChange={event => onChange({ ...values, road_network_utility: String(event.target.checked) })} />
           Учитывать существующую сеть при оценке новых дорог (эксперимент)
         </label>
         <p className="helper-text">Для расширения города с ограничением избыточных связей. Дополнительная дорога не строится, если уже есть достаточно короткий маршрут по существующим улицам и базовым трассам. MST сохраняется.</p>
+      </section>
+      <details className="run-advanced">
+        <summary>Дополнительные параметры алгоритмов</summary>
         <div className="planning-grid">{FIELDS.filter((field) => !BASIC.has(field.key)).map(fieldInput)}</div>
       </details>
     </fieldset>

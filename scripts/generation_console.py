@@ -62,6 +62,36 @@ def validation_summary(payload: dict[str, Any] | None) -> dict[str, Any] | None:
     }
 
 
+def road_config_summary(config: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Expose saved road switches without inferring them from the UI or revision."""
+    if not isinstance(config, dict):
+        return None
+    stages = config.get("stages")
+    if not isinstance(stages, dict):
+        return None
+    stage = stages.get("roads")
+    if not isinstance(stage, dict) or not isinstance(stage.get("config"), dict):
+        return None
+    roads = stage["config"]
+    attachment = roads.get("fixed_attachment_policy")
+    growth = roads.get("growth_policy")
+    return {
+        "straighten_routes_before_noding": roads.get("straighten_routes_before_noding"),
+        "reuse_existing_street_corridors": roads.get("reuse_existing_street_corridors"),
+        "screen_existing_street_access": roads.get("screen_existing_street_access"),
+        "prefer_street_extensions": (
+            attachment.get("prefer_street_extensions") if isinstance(attachment, dict) else None
+        ),
+        "prefer_aligned_component_gaps": (
+            attachment.get("prefer_aligned_component_gaps")
+            if isinstance(attachment, dict) else None
+        ),
+        "use_existing_network_utility": (
+            growth.get("use_existing_network_utility") if isinstance(growth, dict) else None
+        ),
+    }
+
+
 def read_report(run_id: uuid.UUID) -> dict[str, Any] | None:
     """Use committed DB values, never execute algorithms or fetch geometry."""
     with SessionLocal() as session:
@@ -119,6 +149,7 @@ def read_report(run_id: uuid.UUID) -> dict[str, Any] | None:
             "finished_at": run.finished_at.isoformat() if run.finished_at else None,
             "elapsed_seconds": elapsed,
             "dataset_version_ids": [str(version.id) for version in run.dataset_versions],
+            "road_config_summary": road_config_summary(run.config_json),
             "config": run.config_json,
             "counts": counts,
             "building_types": building_types,

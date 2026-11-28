@@ -153,7 +153,13 @@ def measure_road_geometry(
             acute += 1
     lengths = None if capped else _near_lengths(segments)
     return RoadGeometryQuality(
-        generated_length,
-        *(lengths if lengths is not None else (None, None, None, None)),
-        junctions, acute, high_degree, lengths is None,
+        generated_ground_length_m=generated_length,
+        near_parallel_source_m=lengths[0] if lengths is not None else None,
+        near_parallel_generated_m=lengths[1] if lengths is not None else None,
+        near_parallel_any_m=lengths[2] if lengths is not None else None,
+        exact_overlap_m=lengths[3] if lengths is not None else None,
+        generated_junction_count=junctions,
+        acute_generated_junction_count=acute,
+        high_degree_generated_junction_count=high_degree,
+        proximity_limit_reached=lengths is None,
     )

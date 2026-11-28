@@ -6,6 +6,7 @@ from scripts.generation_console import (
     REPORT_END,
     format_report,
     report_pending,
+    road_config_summary,
     validation_summary,
 )
 
@@ -55,3 +56,22 @@ def test_validation_summary_distinguishes_missing_and_passed_and_counts_all_fail
     assert result["examples_truncated"] is True
     assert len(result["violation_examples"]) == 10
     assert "problem_geometry" not in result["violation_examples"][0]
+
+
+def test_road_config_summary_preserves_saved_flags_and_missing_values() -> None:
+    config = {"stages": {"roads": {"config": {
+        "straighten_routes_before_noding": True,
+        "screen_existing_street_access": False,
+        "fixed_attachment_policy": {"prefer_street_extensions": True},
+        "growth_policy": {"use_existing_network_utility": False},
+    }}}}
+    assert road_config_summary(config) == {
+        "straighten_routes_before_noding": True,
+        "reuse_existing_street_corridors": None,
+        "screen_existing_street_access": False,
+        "prefer_street_extensions": True,
+        "prefer_aligned_component_gaps": None,
+        "use_existing_network_utility": False,
+    }
+    assert road_config_summary({}) is None
+    assert road_config_summary(None) is None
