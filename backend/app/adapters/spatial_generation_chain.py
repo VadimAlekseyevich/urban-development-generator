@@ -82,7 +82,10 @@ from core.urban_generator.stages.persist_manifest import (
     PersistManifestStageInput,
 )
 from core.urban_generator.stages.registry import StageAny
-from core.urban_generator.stages.school_reservation import reserve_school_sites
+from core.urban_generator.stages.school_reservation import (
+    forecast_school_demand,
+    reserve_school_sites,
+)
 from core.urban_generator.stages.suitability import PreparedSuitabilityStageConfig
 from core.urban_generator.suitability import (
     HardExclusionMask,
@@ -284,20 +287,44 @@ class SpatialGenerationInputResolver(EarlyGenerationInputResolver):
                 infrastructure = context.require_config(
                     InfrastructureStage.name, InfrastructureStageConfig,
                 )
-                demographic = context.require_config(DemographyStage.name, DemographyStageConfig)
-                roads_output = _require(outputs, RoadStage.name, RoadStageOutput)
-                prepared = _require(outputs, PrepareSnapshotStage.name, ConstraintMaskStageInput)
-                reserved = reserve_school_sites(
-                    snapshot=context.snapshot, context=context.run, blocks=blocks,
-                    scenario=demographic.scenario, config=infrastructure,
-                    network=NetworkXBackend.from_road_graph(
-                        roads_output.graph, snapshot_id=f"roads:{context.run.run_id}",
-                    ),
-                    fixed_facilities=self._facilities.read(snapshot=context.snapshot),
-                    fixed_building_footprints=tuple(item.geometry for item in footprints),
-                    site_obstacles=tuple(geom for layer in prepared.geometry_layers
-                                         for geom in layer.geometries),
-                )
+                if infrastructure.design_school_buildings and any(
+                    item.code == "school.general" for item in infrastructure.infrastructure_types
+                ):
+                    demographic = context.require_config(
+                        DemographyStage.name, DemographyStageConfig,
+                    )
+                    if context.snapshot.demography:
+                        raise GenerationExecutionError(
+                            "fixed population baseline hydration not implemented"
+                        )
+                    if not isinstance(stage, BuildingStage):
+                        raise GenerationExecutionError("school preview requires BuildingStage")
+                    preview = stage.execute(
+                        snapshot=context.snapshot, context=context.run,
+                        stage_input=BuildingStageInput(
+                            blocks=blocks, existing_footprints=footprints,
+                        ),
+                        config=config,
+                    ).output
+                    forecast = forecast_school_demand(
+                        snapshot=context.snapshot, context=context.run,
+                        buildings=preview, config=demographic,
+                    )
+                    roads_output = _require(outputs, RoadStage.name, RoadStageOutput)
+                    prepared = _require(
+                        outputs, PrepareSnapshotStage.name, ConstraintMaskStageInput,
+                    )
+                    reserved = reserve_school_sites(
+                        snapshot=context.snapshot, context=context.run, blocks=blocks,
+                        forecast=forecast, config=infrastructure,
+                        network=NetworkXBackend.from_road_graph(
+                            roads_output.graph, snapshot_id=f"roads:{context.run.run_id}",
+                        ),
+                        fixed_facilities=self._facilities.read(snapshot=context.snapshot),
+                        fixed_building_footprints=tuple(item.geometry for item in footprints),
+                        site_obstacles=tuple(geom for layer in prepared.geometry_layers
+                                             for geom in layer.geometries),
+                    )
             value = BuildingStageInput(
                 blocks=blocks, existing_footprints=footprints, reserved_school_sites=reserved,
             )

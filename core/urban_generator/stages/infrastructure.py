@@ -452,6 +452,24 @@ class InfrastructureStage:
                     level=(StageDiagnosticLevel.WARNING if residual_demand > 1e-9
                            else StageDiagnosticLevel.INFO),
                 ))
+            reachable_keys = {item.demand_ref.key for item in candidate_access.reachable}
+            unreachable_residual = math.fsum(
+                item.remaining_demand for item in state.remaining_demand
+                if item.key not in reachable_keys
+            )
+            unavailable_reasons = Counter(
+                item.reason.value for item in candidate_access.unavailable
+            )
+            if residual_demand > 1e-9:
+                placement_diagnostics.append(StageDiagnostic(
+                    code="infrastructure.residual_accessibility",
+                    message=(
+                        f"{infra_type.code}: residual demand without any reachable "
+                        f"candidate={unreachable_residual:.6g}/{residual_demand:.6g}; "
+                        f"unavailable pairs={dict(sorted(unavailable_reasons.items()))}"
+                    ),
+                    level=StageDiagnosticLevel.WARNING,
+                ))
             rejected = Counter(
                 reason.value for item in feasibility for reason in item.rejection_reasons
             )

@@ -1,4 +1,5 @@
 import uuid
+from dataclasses import replace
 
 from shapely.geometry import box
 
@@ -40,6 +41,7 @@ from core.urban_generator.stages.demography import (
     DemographyStageConfig,
     DemographyStageInput,
 )
+from core.urban_generator.stages.school_reservation import forecast_school_demand
 from core.urban_generator.zoning import ZoneClass
 
 WORKING_SRID = 32637
@@ -258,3 +260,26 @@ def test_demography_stage_expansion_preserves_fixed_refs_and_baseline() -> None:
     assert diagnostics.generated_population_target == 3
     assert diagnostics.allocated_generated_population == 3
     assert diagnostics.unmet_generated_population == 0
+
+
+def test_school_forecast_does_not_allocate_children_to_large_empty_block() -> None:
+    buildings = _buildings()
+    buildings = replace(buildings, blocks=(
+        *buildings.blocks,
+        BuildingStageBlockRef(
+            block_id="block:empty", zone_id="zone:one",
+            zone_class=ZoneClass.RESIDENTIAL, area_m2=100_000,
+        ),
+    ))
+    config = _config()
+    snapshot, context = _snapshot(), _context()
+    forecast = forecast_school_demand(
+        snapshot=snapshot, context=context, buildings=buildings, config=config,
+    )
+    rows = {item.block_id: item for item in forecast.blocks}
+    assert rows["block:one"].signal(DemographicDemandCategory.POPULATION).value == 8
+    assert rows["block:empty"].signal(DemographicDemandCategory.POPULATION).value == 0
+    assert forecast == DemographyStage().execute(
+        snapshot=snapshot, context=context,
+        stage_input=DemographyStageInput(buildings=buildings), config=config,
+    ).output.demand_profile
