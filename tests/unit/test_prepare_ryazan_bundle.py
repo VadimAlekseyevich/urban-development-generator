@@ -1,11 +1,13 @@
+from contextlib import contextmanager
 from pathlib import Path
 
+import httpx
 import numpy as np
 import pytest
 import rasterio
 from rasterio.transform import from_origin
 
-from scripts.prepare_ryazan_bundle import DEFAULT_BBOX, crop_dem, validate_bbox
+from scripts.prepare_ryazan_bundle import DEFAULT_BBOX, crop_dem, download, validate_bbox
 
 
 def test_demo_bounds_are_neighbourhood_scale() -> None:
@@ -35,3 +37,24 @@ def test_dem_crop_preserves_crs_and_actual_elevations(tmp_path: Path) -> None:
             *cropped.xy(0, 0),
         )
         assert cropped.read(1)[0, 0] == values[row, col]
+
+
+@pytest.mark.parametrize("declared_size", [4, 8])
+def test_download_only_publishes_complete_file(monkeypatch, tmp_path: Path, declared_size: int):
+    @contextmanager
+    def stream(*args, **kwargs):
+        yield httpx.Response(
+            200, request=httpx.Request("GET", "https://example.test/file"),
+            headers={"content-length": str(declared_size)}, content=b"data",
+        )
+
+    monkeypatch.setattr(httpx, "stream", stream)
+    path = tmp_path / "input.pbf"
+    if declared_size == 4:
+        download("https://example.test/file", path)
+        assert path.read_bytes() == b"data"
+    else:
+        with pytest.raises(ValueError, match="incomplete"):
+            download("https://example.test/file", path)
+        assert not path.exists()
+    assert not path.with_suffix(".pbf.part").exists()
