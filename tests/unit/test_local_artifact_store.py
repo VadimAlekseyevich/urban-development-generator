@@ -60,6 +60,8 @@ def test_put_replaces_temporary_without_overwriting_ready(tmp_path: Path) -> Non
     assert store.stat(ref).content_type == "application/json"
 
     store.promote(ref)
+    with pytest.raises(ArtifactContractError, match="put target must be temporary"):
+        store.put(ref.as_ready(), BytesIO(b"third"))
     with pytest.raises(ArtifactContractError, match="ready artifact already exists"):
         store.put(ref, BytesIO(b"third"))
     assert store.open(ref.as_ready()).read() == b"second"

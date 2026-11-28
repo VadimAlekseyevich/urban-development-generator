@@ -1,0 +1,63 @@
+name: Temporary cleanup inventory
+on:
+  push:
+    paths:
+      - '.github/workflows/cleanup-audit.yml'
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inventory dependencies, duplicate test bodies and documentation references
+        shell: bash
+        run: |
+          python - <<'PY'
+          import ast
+          import collections
+          import pathlib
+          import subprocess
+          import tomllib
+          paths = [pathlib.Path(p) for p in subprocess.check_output(['git','ls-files'],text=True).splitlines()]
+          roots = collections.defaultdict(set)
+          bodies = collections.defaultdict(list)
+          for p in paths:
+              if p.suffix != '.py':
+                  continue
+              tree = ast.parse(p.read_text(encoding='utf-8-sig'), filename=str(p))
+              for n in ast.walk(tree):
+                  if isinstance(n, ast.Import):
+                      for alias in n.names:
+                          roots[alias.name.split('.')[0]].add(str(p))
+                  elif isinstance(n, ast.ImportFrom) and n.level == 0 and n.module:
+                      roots[n.module.split('.')[0]].add(str(p))
+                  elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith('test_'):
+                      key = ast.dump(ast.Module(body=n.body, type_ignores=[]), include_attributes=False)
+                      bodies[key].append(f'{p}:{n.name}')
+          conf = tomllib.loads(pathlib.Path('pyproject.toml').read_text())
+          print('=== Direct dependency imports ===')
+          for dep in conf['project']['dependencies']:
+              name = dep.split('>')[0].split('[')[0].replace('-','_')
+              name = {'pydantic_settings':'pydantic_settings','python_multipart':'multipart'}.get(name,name)
+              print(dep, len(roots[name]), ', '.join(sorted(roots[name])[:3]))
+          print('=== Identical test bodies (review only) ===')
+          for hits in bodies.values():
+              if len(hits) > 1:
+                  print(' | '.join(hits))
+          print('=== Markdown references to block documents ===')
+          names = ['BLOCK_DEVELOPABLE_CLIPPING','BLOCK_FRONTAGE_ACCESS','BLOCK_METRICS',
+                   'BLOCK_OVERSIZED_SPLIT','BLOCK_SLIVER_CLEANUP','BLOCK_ZONE_ASSOCIATION',
+                   'PARCEL_SUBDIVISION','PLANNING_PARCEL_DOMAIN']
+          for p in paths:
+              if p.suffix not in ('.md','.py','.yml','.yaml','.ts','.tsx'):
+                  continue
+              if p.name == 'cleanup-audit.yml':
+                  continue
+              for i,line in enumerate(p.read_text(encoding='utf-8-sig').splitlines(),1):
+                  if any(n+'.md' in line for n in names):
+                      print(f'{p}:{i}:{line}')
+          PY
+          echo '=== Indirect dependency references ==='
+          git grep -nEi 'orjson|pytest.cov|pytest-cov|--cov|python.multipart|uvicorn|pyogrio' -- . ':!uv.lock' ':!frontend/package-lock.json' ':!.github/workflows/cleanup-audit.yml' || test "$?" = 1
