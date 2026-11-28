@@ -4,6 +4,10 @@ import pytest
 from shapely.geometry import LineString, Point, box
 
 from core.urban_generator.buildings import (
+    BarFootprintAxis,
+    BarFootprintAxisSource,
+    BarFootprintSpec,
+    BarFrontageFootprintStrategy,
     BuildingEnvelopeResult,
     BuildingEnvelopeSourceKind,
     BuildingEnvelopeStatus,
@@ -16,7 +20,7 @@ from core.urban_generator.buildings import (
     BuildingPlacementCandidateKind,
     BuildingPlacementFrontage,
 )
-from core.urban_generator.buildings.orientation import block_layout_axis
+from core.urban_generator.buildings.orientation import block_cross_axis, block_layout_axis
 
 WORKING_SRID = 3857
 
@@ -283,3 +287,33 @@ def test_shared_block_axis_uses_longest_straight_frontage_and_is_deterministic()
     fallback = block_layout_axis(box(0, 0, 100, 50), frontages=(), **kwargs)
     assert fallback.source is BuildingOrientationSource.PRINCIPAL_AXIS
     assert fallback.angle_degrees == pytest.approx(0)
+
+
+def test_cross_axis_fits_long_bar_on_deep_narrow_parcel() -> None:
+    envelope = _envelope(box(0, 0, 10, 30))
+    candidate = _candidate(x=5, y=15)
+    parallel = _axis(BuildingOrientationSource.ROAD, "road:front", ((0, 0), (40, 0)))
+    cross = block_cross_axis(parallel, block_id="block:test", origin=(5, 15))
+    assert cross.source is BuildingOrientationSource.BLOCK_CROSS_AXIS
+    assert cross.source_ref == "block:test"
+    assert cross.angle_degrees == pytest.approx(90)
+    assert cross == block_cross_axis(parallel, block_id="block:test", origin=(5, 15))
+    orient = BuildingOrientationStrategy(working_srid=WORKING_SRID)
+    strategy = BarFrontageFootprintStrategy(working_srid=WORKING_SRID)
+    spec = BarFootprintSpec(length_m=24, depth_m=8)
+
+    def footprint(axis: BuildingOrientationAxis):
+        direction = orient.orient(candidate, envelope=envelope, layout_axis=axis)
+        return strategy.create(
+            candidate, envelope=envelope, spec=spec,
+            axis=BarFootprintAxis(
+                BarFootprintAxisSource.BLOCK, direction.source_ref,
+                direction.axis, WORKING_SRID,
+            ),
+        )
+
+    assert footprint(parallel).footprint_geometry is None
+    result = footprint(cross).footprint_geometry
+    assert result is not None
+    assert result.area == pytest.approx(192)
+    assert envelope.candidate_geometry.covers(result)

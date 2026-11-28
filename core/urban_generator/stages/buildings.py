@@ -60,7 +60,7 @@ from core.urban_generator.buildings import (
     RectangularPointFootprintSpec,
     RectangularPointFootprintStrategy,
 )
-from core.urban_generator.buildings.orientation import block_layout_axis
+from core.urban_generator.buildings.orientation import block_cross_axis, block_layout_axis
 from core.urban_generator.buildings.placement import frontages_on_envelope
 from core.urban_generator.domain import (
     RunContext,
@@ -325,6 +325,7 @@ class BuildingSourceStageResult:
     proposal_count: int
     placement: BuildingPlacementConvergenceResult | None
     coherent_grid: bool = False
+    cross_grid: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -569,7 +570,7 @@ class BuildingStage:
                 # Store feasible proposals separately for each orientation grid.
                 # A mixed-size trial can reuse them without generating geometry twice.
                 size_groups: dict[
-                    bool, list[tuple[tuple[BuildingPlacementProposal, ...], int]]
+                    int, list[tuple[tuple[BuildingPlacementProposal, ...], int]]
                 ] = {}
                 for stage_spec in variants:
                     _validate_strategy_spec(
@@ -584,7 +585,16 @@ class BuildingStage:
                         BuildingFootprintStrategy.BAR, BuildingFootprintStrategy.RECTANGULAR_POINT,
                     ):
                         axes += (axis,)
-                    for layout_axis in axes:
+                        if (
+                            config.adaptive_archetype_selection
+                            and candidate_profile.footprint_strategy
+                            is BuildingFootprintStrategy.BAR
+                        ):
+                            axes += (block_cross_axis(
+                                axis, block_id=resolved.block_id,
+                                origin=shared_origins[resolved.block_id],
+                            ),)
+                    for axis_index, layout_axis in enumerate(axes):
                         proposals, candidate_count = _proposals_for_source(
                             resolved=resolved,
                             envelope=envelope,
@@ -612,7 +622,7 @@ class BuildingStage:
                             is BuildingFootprintStrategy.BAR
                             and proposals
                         ):
-                            size_groups.setdefault(layout_axis is not None, []).append(
+                            size_groups.setdefault(axis_index, []).append(
                                 (proposals, candidate_count)
                             )
                         placement = converger.converge(
@@ -627,13 +637,16 @@ class BuildingStage:
                         variant_trials.append(_ArchetypeTrial(
                             candidate_profile, candidate_count, len(proposals), placement,
                             coherent_grid=layout_axis is not None,
+                            cross_grid=axis_index == 2,
                         ))
-                    # Compare the same type/size, never mix two orientation grids.
-                    trials.append(_prefer_coherent_trial(variant_trials))
+                    # Preserve the previous comparison, then consider the
+                    # orthogonal layout independently under the same targets.
+                    trials.append(_prefer_coherent_trial(variant_trials[:2]))
+                    trials.extend(variant_trials[2:])
                 # A large bar and a shorter bar may jointly meet the target
                 # when neither uniform-size layout can. Keep all prior trials.
-                mixed_trials: list[_ArchetypeTrial] = []
-                for coherent, groups_for_grid in sorted(size_groups.items()):
+                mixed_trials: dict[int, _ArchetypeTrial] = {}
+                for axis_index, groups_for_grid in sorted(size_groups.items()):
                     if len(groups_for_grid) < 2:
                         continue
                     count = sum(len(items) for items, _ in groups_for_grid)
@@ -661,13 +674,17 @@ class BuildingStage:
                     attempted_types[candidate_profile.archetype.value] += 1
                     if placement.accepted:
                         feasible_types[candidate_profile.archetype.value] += 1
-                    mixed_trials.append(_ArchetypeTrial(
+                    mixed_trials[axis_index] = _ArchetypeTrial(
                         candidate_profile,
                         sum(candidate_count for _, candidate_count in groups_for_grid),
-                        len(combined), placement, coherent_grid=coherent,
-                    ))
-                if mixed_trials:
-                    trials.append(_prefer_coherent_trial(mixed_trials))
+                        len(combined), placement, coherent_grid=axis_index != 0,
+                        cross_grid=axis_index == 2,
+                    )
+                previous = [mixed_trials[k] for k in (0, 1) if k in mixed_trials]
+                if previous:
+                    trials.append(_prefer_coherent_trial(previous))
+                if 2 in mixed_trials:
+                    trials.append(mixed_trials[2])
             chosen = _choose_archetype_trial(trials)
             profile = chosen.profile
             candidate_count = chosen.candidate_count
@@ -682,6 +699,7 @@ class BuildingStage:
                 proposal_count=chosen.proposal_count,
                 placement=placement,
                 coherent_grid=chosen.coherent_grid,
+                cross_grid=chosen.cross_grid,
             )
 
         # Compare alternative layouts of the same land, never stack them.
@@ -855,6 +873,14 @@ class BuildingStage:
                     level=StageDiagnosticLevel.INFO,
                 ),
                 StageDiagnostic(
+                    code="buildings.cross_grid",
+                    message=(
+                        "Sources using orthogonal bar layout: "
+                        f"{sum(item.cross_grid for item in source_results)}"
+                    ),
+                    level=StageDiagnosticLevel.INFO,
+                ),
+                StageDiagnostic(
                     code="buildings.coherent_grid",
                     message=("Shared block orientation and lattice: "
                              f"{sum(item.coherent_grid for item in source_results)} "
@@ -921,6 +947,7 @@ class _ArchetypeTrial:
     proposal_count: int
     placement: BuildingPlacementConvergenceResult
     coherent_grid: bool = False
+    cross_grid: bool = False
 
     @property
     def floor_area(self) -> float:

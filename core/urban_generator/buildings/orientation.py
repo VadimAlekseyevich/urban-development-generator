@@ -33,6 +33,7 @@ class BuildingOrientationSource(StrEnum):
     FRONTAGE = "frontage"
     ROAD = "road"
     PRINCIPAL_AXIS = "principal_axis"
+    BLOCK_CROSS_AXIS = "block_cross_axis"
 
 
 @dataclass(frozen=True, slots=True)
@@ -332,6 +333,20 @@ def block_layout_axis(
     return BuildingOrientationAxis(
         BuildingOrientationSource.PRINCIPAL_AXIS, block_id,
         _principal_axis(geometry), working_srid,
+    )
+
+
+def block_cross_axis(
+    axis: BuildingOrientationAxis, *, block_id: str, origin: tuple[float, float],
+) -> BuildingOrientationAxis:
+    """Orthogonal block layout direction, not an assertion of road frontage."""
+    angle = math.radians((axis.angle_degrees + 90.0) % 180.0)
+    half = float(axis.geometry.length) / 2.0
+    dx, dy = math.cos(angle) * half, math.sin(angle) * half
+    x, y = origin
+    return BuildingOrientationAxis(
+        BuildingOrientationSource.BLOCK_CROSS_AXIS, block_id,
+        LineString(((x - dx, y - dy), (x + dx, y + dy))), axis.working_srid,
     )
 
 

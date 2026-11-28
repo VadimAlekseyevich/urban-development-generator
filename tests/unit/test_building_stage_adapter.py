@@ -507,3 +507,21 @@ def test_adaptive_bar_layout_combines_sizes_to_meet_exact_density_target() -> No
     assert result.fingerprint == stage.execute(
         snapshot=snapshot, context=context, stage_input=stage_input, config=config,
     ).fingerprint
+
+
+def test_adaptive_coherent_bar_trials_include_orthogonal_layout() -> None:
+    snapshot, context = _snapshot(), _context()
+    stage_input = BuildingStageInput(blocks=_blocks_output(snapshot, context))
+    config = replace(_adaptive_config(4), coherent_block_grid=True)
+    stage = BuildingStage()
+    result = stage.execute(
+        snapshot=snapshot, context=context, stage_input=stage_input, config=config,
+    )
+    diagnostic = next(item for item in result.diagnostics
+                      if item.code == "buildings.archetype_trials")
+    assert "'bar': 3" in diagnostic.message
+    assert any(item.code == "buildings.cross_grid" for item in result.diagnostics)
+    assert result.output.area_metrics.summary.coverage_ratio == 0.16
+    assert result.fingerprint == stage.execute(
+        snapshot=snapshot, context=context, stage_input=stage_input, config=config,
+    ).fingerprint
