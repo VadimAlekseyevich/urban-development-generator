@@ -169,3 +169,21 @@ def test_duplicate_block_ids_are_rejected_instead_of_silently_overwriting_metric
 
     with pytest.raises(BlockMetricsError, match="duplicate block_id"):
         BlockMetricsCalculator(working_srid=WORKING_SRID).calculate(clipping)
+
+
+def test_thin_utm_polygon_does_not_lose_rotated_rectangle_side() -> None:
+    # A positive-area triangle from a synthetic precision reproducer.
+    # GEOS can round two global-coordinate rectangle vertices to the same point.
+    geometry = Polygon([
+        (540000.0, 6050000.0),
+        (540098.6383812804, 6050080.048420976),
+        (540027.2067317136, 6050022.079193569),
+    ])
+    assert geometry.is_valid and geometry.area > 0.0
+    block = _candidate("block:thin", geometry)
+    result = BlockMetricsCalculator(working_srid=WORKING_SRID).calculate(_clipping(block))
+    measured = result.blocks[0]
+    assert measured.block.geometry.wkb == geometry.wkb
+    assert measured.metrics.area_m2 == geometry.area
+    assert math.isfinite(measured.metrics.aspect_ratio)
+    assert measured.metrics.aspect_ratio > 1.0e8

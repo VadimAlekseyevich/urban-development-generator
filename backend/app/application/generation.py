@@ -8,6 +8,17 @@ from types import MappingProxyType
 from typing import Protocol
 
 from backend.app.application.checkpoints import CheckpointIdentity, HashPart
+from core.urban_generator.blocks import (
+    BlockDevelopableClippingError,
+    BlockFrontageValidationError,
+    BlockMetricsError,
+    BlockPolygonizationError,
+    BlockZoneAssociationError,
+    OversizedBlockSplitError,
+    ParcelDomainError,
+    ParcelSubdivisionError,
+    SliverCleanupError,
+)
 from core.urban_generator.domain import PipelineContext, StageResult
 from core.urban_generator.domain.errors import (
     CancelledError,
@@ -23,6 +34,29 @@ from core.urban_generator.stages.registry import (
 
 class GenerationExecutionError(ValueError):
     """Raised when a generation attempt cannot follow the canonical DAG."""
+
+
+_PUBLIC_GEOMETRY_ERRORS = (
+    BlockDevelopableClippingError,
+    BlockFrontageValidationError,
+    BlockMetricsError,
+    BlockPolygonizationError,
+    BlockZoneAssociationError,
+    OversizedBlockSplitError,
+    ParcelDomainError,
+    ParcelSubdivisionError,
+    SliverCleanupError,
+)
+
+
+def _public_stage_error(exc: Exception, stage_name: str | None) -> PermanentError:
+    message = f"generation execution failed at stage: {stage_name or 'assembly'}"
+    # Domain geometry validation messages are intended for diagnostics.
+    # Do not expose arbitrary infrastructure exceptions, SQL or tracebacks.
+    if stage_name == "blocks_and_parcels" and isinstance(exc, _PUBLIC_GEOMETRY_ERRORS):
+        reason = " ".join(str(exc).split())[:500]
+        return PermanentError(f"{message}: {type(exc).__name__}: {reason}")
+    return PermanentError(message)
 
 
 class GenerationRetryScheduled(GenerationExecutionError):
@@ -305,9 +339,7 @@ class GenerationJobService:
             error = (
                 exc
                 if isinstance(exc, UrbanGeneratorError)
-                else PermanentError(
-                    f"generation execution failed at stage: {active_stage or 'assembly'}"
-                )
+                else _public_stage_error(exc, active_stage)
             )
             try:
                 self._store.check_cancelled(run_id=run_id)

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from shapely import normalize
+from shapely.affinity import translate
 from shapely.geometry import LineString, Polygon
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import split
@@ -476,7 +477,8 @@ def _split_polygon(
 
 
 def _principal_axis_direction(geometry: Polygon) -> tuple[float, float]:
-    rectangle = geometry.minimum_rotated_rectangle
+    origin_x, origin_y = geometry.exterior.coords[0]
+    rectangle = translate(geometry, xoff=-origin_x, yoff=-origin_y).minimum_rotated_rectangle
     if not isinstance(rectangle, Polygon) or rectangle.is_empty:
         raise OversizedBlockSplitError(
             "minimum rotated rectangle must be a non-empty Polygon"

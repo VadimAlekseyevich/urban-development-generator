@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from shapely.affinity import translate
 from shapely.geometry import Polygon
 
 from core.urban_generator.blocks.developable_clipping import (
@@ -174,7 +175,12 @@ def _measure(geometry: Polygon) -> BlockMetrics:
     # Floating-point overlay/length arithmetic can exceed the theoretical bound by a few ulps.
     compactness = min(1.0, compactness)
 
-    rectangle = geometry.minimum_rotated_rectangle
+    # GEOS reconstructs the rectangle corners in floating point. At UTM
+    # northings of millions of metres a very thin, valid polygon can lose a
+    # complete side when those corners are rounded back to world coordinates.
+    # Translation preserves lengths and orientation; never modify the block.
+    origin_x, origin_y = geometry.exterior.coords[0]
+    rectangle = translate(geometry, xoff=-origin_x, yoff=-origin_y).minimum_rotated_rectangle
     if not isinstance(rectangle, Polygon) or rectangle.is_empty:
         raise BlockMetricsError("minimum rotated rectangle must be a non-empty Polygon")
     coordinates = tuple(rectangle.exterior.coords)

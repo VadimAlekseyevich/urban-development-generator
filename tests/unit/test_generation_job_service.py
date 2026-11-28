@@ -26,6 +26,7 @@ from backend.app.application.generation import (
     StageInvocation,
     generation_retry_delay_seconds,
 )
+from core.urban_generator.blocks import BlockMetricsError
 from core.urban_generator.domain import (
     ArtifactRef,
     ArtifactStat,
@@ -92,7 +93,7 @@ class DummyStage:
     dependencies: tuple[str, ...] = ()
     version: str = "1"
     should_fail: bool = False
-    failure: UrbanGeneratorError | None = None
+    failure: Exception | None = None
 
     def validate_input(self, value: object) -> int:
         if not isinstance(value, int):
@@ -564,6 +565,20 @@ def test_untyped_stage_error_maps_to_permanent_failure() -> None:
             state_store=store, runtime_factory=StaticFactory(runtime)
         ).run(run_id=RUN_ID)
     assert isinstance(store.failure_error, PermanentError)
+    assert "synthetic stage failure" not in store.failure_error.message
+
+
+def test_known_block_geometry_error_is_visible_in_run_failure() -> None:
+    runtime, _ = _runtime((
+        DummyStage("blocks_and_parcels", failure=BlockMetricsError("zero rectangle side")),
+    ))
+    store = FakeStateStore()
+    with pytest.raises(GenerationExecutionError):
+        GenerationJobService(
+            state_store=store, runtime_factory=StaticFactory(runtime)
+        ).run(run_id=RUN_ID)
+    assert isinstance(store.failure_error, PermanentError)
+    assert "BlockMetricsError: zero rectangle side" in store.failure_error.message
 
 
 class TransientAssemblyFactory:
