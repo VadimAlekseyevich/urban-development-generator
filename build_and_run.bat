@@ -22,6 +22,15 @@ if errorlevel 1 (
     echo Git is required to identify the generation build revision.
     goto :failed
 )
+if /i "%~1"=="--update" (
+    git symbolic-ref --quiet --short HEAD | findstr /x /c:"main" >nul
+    if errorlevel 1 (
+        echo Update is only supported on the main branch.
+        goto :failed
+    )
+    git pull --ff-only origin main
+    if errorlevel 1 goto :failed
+)
 set "GENERATION_BUILD_REVISION="
 for /f "delims=" %%G in ('git rev-parse HEAD 2^>nul') do set "GENERATION_BUILD_REVISION=%%G"
 if not defined GENERATION_BUILD_REVISION (
@@ -33,6 +42,8 @@ if not exist ".env" (
     if errorlevel 1 goto :failed
 )
 
+echo Build revision: %GENERATION_BUILD_REVISION%
+echo To update from GitHub before building: build_and_run.bat --update
 echo Building and starting Urban Development Generator...
 docker compose up --build -d --wait --wait-timeout 180
 if errorlevel 1 goto :failed

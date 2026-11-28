@@ -132,6 +132,9 @@ export function LocalDemoPanel({ apiBase, onOpen, bounds, mapReady, drawing, dra
       </p>}
       {error && <p role="alert" className="form-error">{error}</p>}
       {state?.error && <p role="alert" className="form-error">{state.error}</p>}
+      {running && state?.log_tail && <p className="helper-text" role="status">
+        {state.log_tail.trim().split('\n').slice(-1)[0]}
+      </p>}
       {state?.attempt_id && (state.error || state.log_tail) && <details>
         <summary>Журнал попытки</summary>
         <p className="helper-text">

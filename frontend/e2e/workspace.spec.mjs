@@ -91,7 +91,7 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
   const profile = await preview.json()
   expect(profile.stages.buildings.config.attributes.rules[0].min_floors).toBe(6)
   await expect(runForm.locator('textarea')).toHaveValue(JSON.stringify(profile, null, 2))
-  const inputs = runForm.locator('.run-inputs')
+  const inputs = runForm.getByRole('group', { name: /Исходные данные генерации/ })
   await expect(inputs.getByRole('checkbox', { name: /constraints.*uploaded/ })).toBeDisabled()
   const roadsInput = inputs.getByRole('checkbox', { name: /roads.*ready/ })
   const landuseInput = inputs.getByRole('checkbox', { name: /landuse.*ready/ })

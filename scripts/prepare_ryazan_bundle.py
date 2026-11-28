@@ -109,14 +109,29 @@ def download(url: str, path: Path) -> None:
         ):
             response.raise_for_status()
             count = 0
+            reported = 0
+            total = response.headers.get("content-length")
+            expected = int(total) if total and total.isdecimal() else None
+            # Content-Length describes encoded bytes. iter_bytes decodes them.
+            if response.headers.get("content-encoding", "identity").lower() != "identity":
+                expected = None
+            if expected is not None and expected > MAX_DOWNLOAD_BYTES:
+                raise ValueError("Download exceeds 2 GiB limit")
             for chunk in response.iter_bytes(chunk_size=1024**2):
                 count += len(chunk)
                 if count > MAX_DOWNLOAD_BYTES:
                     raise ValueError("Download exceeds 2 GiB limit")
                 output.write(chunk)
-            if count == 0:
-                raise ValueError("Empty download")
+                if count - reported >= 16 * 1024**2:
+                    reported = count
+                    progress = f"{count / 1024**2:.1f} MiB"
+                    if expected:
+                        progress += f" / {expected / 1024**2:.1f} MiB"
+                    print(f"Downloading {path.name}: {progress}", flush=True)
+            if count == 0 or (expected is not None and count != expected):
+                raise ValueError("Empty or incomplete download")
         temporary.replace(path)
+        print(f"Downloaded {path.name}: {count / 1024**2:.1f} MiB", flush=True)
     finally:
         temporary.unlink(missing_ok=True)
 
