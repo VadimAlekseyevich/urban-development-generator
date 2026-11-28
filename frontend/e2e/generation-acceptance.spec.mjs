@@ -173,7 +173,7 @@ test('real uploads → ingest worker → ' + scenario + ' → all stages → GIS
   if (scenario === 'PLANNING_PROFILE') {
     await expect(page.locator('.workspace-context-summary')).toContainText(run.id.slice(0, 8))
     expect(new URL(page.url()).searchParams.get('map_run_id')).toBe(run.id)
-    await expect(page.locator('.map-result-legend')).toContainText('Протяжённые')
+    await expect(page.locator('.map-result-legend')).toContainText('Новые протяжённые')
     await page.getByRole('button', { name: 'Карта', exact: true }).click()
     const buildingPanel = page.locator('.buildings-panel')
     await expect(buildingPanel.locator('select')).toHaveValue(run.id)
