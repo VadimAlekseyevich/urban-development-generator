@@ -303,7 +303,9 @@ class RoadStage:
 
         warnings: list[str] = []
         if removed_crossings:
-            warnings.append(f"excluded {removed_crossings} generated edges crossing forbidden geometry")
+            warnings.append(
+                f"excluded {removed_crossings} generated edges crossing forbidden geometry"
+            )
         if not validation.passed:
             warnings.append(
                 f"road validation produced {len(validation.issues)} issue(s)"
@@ -320,7 +322,8 @@ class RoadStage:
         message = (
             f"roads completed: {len(graph.nodes)} nodes, {len(graph.edges)} edges, "
             f"{validation.diagnostics.component_count} component(s); "
-            f"road-only excluded cells: {routing_mask.excluded_count - value.hard_mask.excluded_count}"
+            f"road-only excluded cells: "
+            f"{routing_mask.excluded_count - value.hard_mask.excluded_count}"
         )
         if warnings:
             message += "; " + "; ".join(warnings)
@@ -430,7 +433,9 @@ def _routing_inputs(
     excluded = value.hard_mask.excluded | obstacles.excluded
     mask = HardExclusionMask(
         grid=grid, excluded=excluded,
-        source_codes=tuple(dict.fromkeys((*value.hard_mask.source_codes, "roads.forbidden_geometry"))),
+        source_codes=tuple(dict.fromkeys(
+            (*value.hard_mask.source_codes, "roads.forbidden_geometry")
+        )),
     )
     valid = value.suitability.valid_mask & ~excluded
     suitability = replace(
