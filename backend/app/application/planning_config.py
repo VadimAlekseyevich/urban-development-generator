@@ -19,6 +19,7 @@ from core.urban_generator.blocks import (
     SliverCleanupPolicy,
 )
 from core.urban_generator.buildings import (
+    BarFootprintSpec,
     BuildingArchetype,
     BuildingArchetypeConfig,
     BuildingAttributeConfig,
@@ -109,6 +110,8 @@ class PlanningParameters(BaseModel):
     zoning_seeds: int = Field(default=16, ge=1, le=128)
     road_anchors: int = Field(default=24, ge=3, le=64)
     max_block_area_m2: float = Field(default=20000, ge=400, le=100000)
+    building_profile: Literal["point", "mixed"] = "point"
+    infrastructure_profile: Literal["clinic", "clinic_school"] = "clinic"
     floors: int = Field(default=4, ge=1, le=16)
     coverage_ratio: float = Field(default=0.25, ge=0.05, le=0.6)
     target_population: int = Field(default=1000, ge=1, le=1_000_000)
@@ -142,7 +145,8 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
     """Build and validate the actual twelve-stage envelope without DB writes.
 
     This is a pilot scenario, not a jurisdictional standard or success promise.
-    It uses one rectangular point archetype; recreation remains unbuilt.
+    The default preserves the original point/clinic baseline. Optional profiles
+    expose existing bar geometry and school site placement; recreation remains unbuilt.
     """
     shares = {
         ZoneClass.RESIDENTIAL: p.residential_percent,
@@ -182,6 +186,64 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
                 LanduseClassWeight("farmland", 0.5),
             ),
         )
+    profiles = (BuildingArchetypeConfig(
+        archetype=BuildingArchetype.POINT,
+        footprint_strategy=BuildingFootprintStrategy.RECTANGULAR_POINT,
+        placement_scope=BuildingPlacementScope.PARCEL_OR_BLOCK,
+        allowed_zones=buildable,
+    ),)
+    specs = (BuildingArchetypeStageSpec(
+        archetype=BuildingArchetype.POINT,
+        footprint_spec=RectangularPointFootprintSpec.point(size_m=12),
+        planning_floor_area_multiplier=p.floors,
+    ),)
+    building_version = "neighbourhood-v1"
+    if p.building_profile == "mixed":
+        building_version = "neighbourhood-mixed-v1"
+        profiles += (BuildingArchetypeConfig(
+            archetype=BuildingArchetype.BAR,
+            footprint_strategy=BuildingFootprintStrategy.BAR,
+            placement_scope=BuildingPlacementScope.PARCEL_OR_BLOCK,
+            allowed_zones=(ZoneClass.RESIDENTIAL, ZoneClass.MIXED),
+        ),)
+        specs += (BuildingArchetypeStageSpec(
+            archetype=BuildingArchetype.BAR,
+            footprint_spec=BarFootprintSpec(length_m=24, depth_m=12),
+            planning_floor_area_multiplier=p.floors,
+        ),)
+
+    infrastructure_types = (InfrastructureType(
+        version="neighbourhood-v1", code="clinic.primary",
+        category=InfrastructureCategory.HEALTHCARE,
+        demand_model=InfrastructureDemandModel(
+            signal=DemographicDemandCategory.POPULATION, demand_rate=1,
+        ),
+        capacity=p.clinic_capacity, max_network_distance_m=p.clinic_distance_m,
+        allowed_zones=buildable, minimum_site_area_m2=100, target_site_area_m2=144,
+        candidate_policy=InfrastructureCandidatePolicy(
+            sources=(InfrastructureCandidateSource.BUILDING,),
+        ),
+    ),)
+    mapping_rules = (ExistingFacilityMappingRule("clinic", "clinic.primary"),)
+    if p.infrastructure_profile == "clinic_school":
+        # Exploratory scenario assumptions, not statutory school requirements.
+        # The existing child group is 0–17; 0.65 is a school-age demand proxy.
+        infrastructure_types += (InfrastructureType(
+            version="neighbourhood-school-v1", code="school.general",
+            category=InfrastructureCategory.EDUCATION,
+            demand_model=InfrastructureDemandModel(
+                signal=DemographicDemandCategory.AGE_GROUP,
+                demographic_group="child", demand_rate=0.65,
+            ),
+            capacity=200, max_network_distance_m=1000,
+            allowed_zones=(ZoneClass.PUBLIC, ZoneClass.MIXED),
+            minimum_site_area_m2=1500, target_site_area_m2=3000,
+            candidate_policy=InfrastructureCandidatePolicy(
+                sources=(InfrastructureCandidateSource.BLOCK, InfrastructureCandidateSource.PARCEL),
+            ),
+        ),)
+        mapping_rules += (ExistingFacilityMappingRule("school", "school.general"),)
+
     configs = (
         ("prepare_snapshot", PrepareSnapshotStageConfig(cell_size_m=p.cell_size_m)),
         ("evaluate_constraints", ConstraintMaskStageConfig()),
@@ -217,26 +279,18 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
         )),
         ("buildings", BuildingStageConfig(
             building=BuildingConfig(
-                version="neighbourhood-v1",
-                archetypes=(BuildingArchetypeConfig(
-                    archetype=BuildingArchetype.POINT,
-                    footprint_strategy=BuildingFootprintStrategy.RECTANGULAR_POINT,
-                    placement_scope=BuildingPlacementScope.PARCEL_OR_BLOCK,
-                    allowed_zones=buildable,
-                ),),
+                version=building_version,
+                archetypes=profiles,
             ),
             attributes=BuildingAttributeConfig(
-                version="neighbourhood-v1",
+                version=building_version,
                 rules=tuple(
-                    BuildingAttributeRule(zone, BuildingArchetype.POINT, use, p.floors, p.floors)
+                    BuildingAttributeRule(zone, profile.archetype, use, p.floors, p.floors)
                     for zone, use in uses.items()
+                    for profile in profiles if zone in profile.allowed_zones
                 ),
             ),
-            archetype_specs=(BuildingArchetypeStageSpec(
-                archetype=BuildingArchetype.POINT,
-                footprint_spec=RectangularPointFootprintSpec.point(size_m=12),
-                planning_floor_area_multiplier=p.floors,
-            ),),
+            archetype_specs=specs,
             zone_targets=tuple(
                 BuildingZoneTarget(
                     zone_class=zone, target_coverage_ratio=p.coverage_ratio,
@@ -274,20 +328,9 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
             ),
         )),
         ("infrastructure", InfrastructureStageConfig(
-            infrastructure_types=(InfrastructureType(
-                version="neighbourhood-v1", code="clinic.primary",
-                category=InfrastructureCategory.HEALTHCARE,
-                demand_model=InfrastructureDemandModel(
-                    signal=DemographicDemandCategory.POPULATION, demand_rate=1,
-                ),
-                capacity=p.clinic_capacity, max_network_distance_m=p.clinic_distance_m,
-                allowed_zones=buildable, minimum_site_area_m2=100, target_site_area_m2=144,
-                candidate_policy=InfrastructureCandidatePolicy(
-                    sources=(InfrastructureCandidateSource.BUILDING,),
-                ),
-            ),),
+            infrastructure_types=infrastructure_types,
             snap_policy=InfrastructureNetworkSnapPolicy(max_snap_distance_m=100),
-            mapping_rules=(ExistingFacilityMappingRule("clinic", "clinic.primary"),),
+            mapping_rules=mapping_rules,
         )),
         ("final_validation", FinalValidationStageConfig(hard_bounds=(
             AggregateMetricBound(RawMetricId.BUILDINGS_COVERAGE_RATIO, minimum=0, maximum=1),

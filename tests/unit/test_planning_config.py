@@ -66,6 +66,8 @@ def test_parameters_map_to_existing_stage_contracts() -> None:
     {"coverage_ratio": float("nan")},
     {"road_anchors": 10000},
     {"suitability_source": "unsupported"},
+    {"building_profile": "unsupported"},
+    {"infrastructure_profile": "unsupported"},
     {"surprise": 1},
 ])
 def test_bad_parameters_fail_closed(invalid: dict[str, object]) -> None:
@@ -84,3 +86,38 @@ def test_preview_http_contract() -> None:
     ] == 5
     assert client.post(url, json={"residential_percent": 90}).status_code == 422
     assert client.post(url, json={"floors": "5"}).status_code == 422
+
+
+def test_optional_profiles_use_existing_strategies_and_preserve_baseline() -> None:
+    baseline = build_planning_config(PlanningParameters())
+    assert baseline == build_planning_config(PlanningParameters(
+        building_profile="point", infrastructure_profile="clinic",
+    ))
+    mixed = build_planning_config(PlanningParameters(
+        building_profile="mixed", infrastructure_profile="clinic_school",
+    ))
+    stages = mixed["stages"]
+    for name, stage in baseline["stages"].items():
+        if name not in {"buildings", "infrastructure"}:
+            assert stages[name] == stage
+    buildings = stages["buildings"]["config"]
+    assert {item["archetype"] for item in buildings["building"]["archetypes"]} == {
+        "point", "bar",
+    }
+    bar = next(item for item in buildings["archetype_specs"] if item["archetype"] == "bar")
+    assert bar["footprint_spec"]["length_m"] == 24
+    assert bar["footprint_spec"]["depth_m"] == 12
+    assert {(r["zone_class"], r["archetype"]) for r in buildings["attributes"]["rules"]} == {
+        ("residential", "point"), ("mixed", "point"), ("public", "point"),
+        ("residential", "bar"), ("mixed", "bar"),
+    }
+    infrastructure = stages["infrastructure"]["config"]
+    school = next(t for t in infrastructure["infrastructure_types"] if t["code"] == "school.general")
+    assert school["category"] == "education"
+    assert school["demand_model"]["demographic_group"] == "child"
+    assert school["candidate_policy"]["sources"] == ["block", "parcel"]
+    assert school["minimum_site_area_m2"] == 1500
+    assert school["capacity"] == 200
+    assert mixed == build_planning_config(PlanningParameters(
+        building_profile="mixed", infrastructure_profile="clinic_school",
+    ))

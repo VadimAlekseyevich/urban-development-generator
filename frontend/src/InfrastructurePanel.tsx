@@ -411,8 +411,11 @@ function formatPercent(value: number | null): string {
 function titleFor(selected: SelectedInfrastructure): string {
   const properties = selected.feature.properties
   if (selected.origin === 'generated') {
+    const typeCode = textProperty(properties, 'infrastructure_type_code')
+    if (typeCode === 'clinic.primary') return 'Поликлиника (clinic.primary)'
+    if (typeCode === 'school.general') return 'Школа (school.general)'
     return (
-      textProperty(properties, 'infrastructure_type_code') ??
+      typeCode ??
       textProperty(properties, 'candidate_id') ??
       'Generated facility'
     )
@@ -1226,8 +1229,8 @@ export function InfrastructurePanel({
       </div>
 
       <div className="infrastructure-legend">
-        <span><i className="infra-education" /> education</span>
-        <span><i className="infra-healthcare" /> healthcare</span>
+        <span><i className="infra-education" /> Образование</span>
+        <span><i className="infra-healthcare" /> Медицина</span>
         <span><i className="infra-retail" /> retail</span>
         <span><i className="infra-recreation" /> recreation</span>
       </div>

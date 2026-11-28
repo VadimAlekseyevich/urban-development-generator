@@ -82,6 +82,8 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
   await expect(page.getByText('Сумма долей зон должна равняться 100%.')).toBeVisible()
   await planning.getByLabel('Смешанная зона, %').fill('30')
   await planning.getByLabel('Этажность', { exact: true }).fill('6')
+  await planning.getByLabel('Типы зданий').selectOption('mixed')
+  await planning.getByLabel('Инфраструктура', { exact: true }).selectOption('clinic_school')
   const previewResponse = page.waitForResponse((response) =>
     response.url().endsWith('/generation/planning-config') && response.request().method() === 'POST',
   )
@@ -90,6 +92,10 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
   expect(preview.status()).toBe(200)
   const profile = await preview.json()
   expect(profile.stages.buildings.config.attributes.rules[0].min_floors).toBe(6)
+  expect(profile.stages.buildings.config.building.archetypes.map(item => item.archetype))
+    .toEqual(['point', 'bar'])
+  expect(profile.stages.infrastructure.config.infrastructure_types.map(item => item.code))
+    .toContain('school.general')
   await expect(runForm.locator('textarea')).toHaveValue(JSON.stringify(profile, null, 2))
   const inputs = runForm.getByRole('group', { name: /Исходные данные генерации/ })
   await expect(inputs.getByRole('checkbox', { name: /constraints.*uploaded/ })).toBeDisabled()

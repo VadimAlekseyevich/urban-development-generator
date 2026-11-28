@@ -16,8 +16,10 @@ const FIELDS = [
 ] as const
 
 export type PlanningValues = Record<string, string>
-export const initialPlanningValues = (): PlanningValues =>
-  Object.fromEntries(FIELDS.map((field) => [field.key, String(field.initial)]))
+export const initialPlanningValues = (): PlanningValues => ({
+  ...Object.fromEntries(FIELDS.map((field) => [field.key, String(field.initial)])),
+  building_profile: 'point', infrastructure_profile: 'clinic',
+})
 
 const BASIC = new Set<string>([
   'target_population', 'floors', 'coverage_ratio',
@@ -32,7 +34,11 @@ function zoneTotal(values: PlanningValues): number {
 export async function buildPlanningConfig(
   apiBase: string, values: PlanningValues, source: string,
 ): Promise<Record<string, unknown>> {
-  const payload: Record<string, number | string> = { suitability_source: source }
+  const payload: Record<string, number | string> = {
+    suitability_source: source,
+    building_profile: values.building_profile ?? 'point',
+    infrastructure_profile: values.infrastructure_profile ?? 'clinic',
+  }
   for (const field of FIELDS) {
     const raw = values[field.key]
     const number = Number(raw)
@@ -82,12 +88,30 @@ export function PlanningConfigPanel({ values, source, disabled, onChange, onSour
     <fieldset className="run-inputs planning-config" disabled={disabled}>
       <legend>Параметры района</legend>
       <p className="helper-text">
-        Модельные допущения, не градостроительные нормы: прямоугольные здания,
-        рекреация без зданий и один тип клиники.
+        Модельные допущения, не градостроительные нормы. Рекреация без зданий.
+        Контрольный профиль сохраняет прежние параметры.
       </p>
       {['target_population', 'floors', 'coverage_ratio', 'residential_percent',
         'mixed_percent', 'public_percent', 'recreation_percent'].map((key) =>
         fieldInput(FIELDS.find((field) => field.key === key)!))}
+      <label>Типы зданий
+        <select value={values.building_profile ?? 'point'} onChange={(event) =>
+          onChange({ ...values, building_profile: event.target.value })}>
+          <option value="point">Точечные 12 × 12 м (контрольный)</option>
+          <option value="mixed">Точечные и протяжённые 24 × 12 м (эксперимент)</option>
+        </select>
+      </label>
+      <label>Инфраструктура
+        <select value={values.infrastructure_profile ?? 'clinic'} onChange={(event) =>
+          onChange({ ...values, infrastructure_profile: event.target.value })}>
+          <option value="clinic">Поликлиника (контрольный)</option>
+          <option value="clinic_school">Поликлиника и школа (эксперимент)</option>
+        </select>
+      </label>
+      {values.infrastructure_profile === 'clinic_school' && <p className="helper-text">
+        Школа: модельные 200 мест, до 1000 м по сети, участок 1500–3000 м².
+        При отсутствии допустимого участка спрос останется неудовлетворённым.
+      </p>}
       <p className="helper-text">Сумма зон: {zoneTotal(values)}% · целевой FAR: {Number.isFinite(far) ? far.toFixed(2) : '—'}</p>
       <label>Источник пригодности территории
         <select value={source} onChange={(event) => onSourceChange(event.target.value)}>
