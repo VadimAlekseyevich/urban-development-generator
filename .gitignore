@@ -5,8 +5,6 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 .venv/
-.venv-coursework/
-.venv-coursework-dev/
 coverage.xml
 htmlcov/
 

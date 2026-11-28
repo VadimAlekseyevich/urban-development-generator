@@ -1,10 +1,5 @@
 # Рабочее приложение — статус и план приёмки
 
-**Активная разработка с 28.11.2026:** [epic #229](https://github.com/VadimAlekseyevich/urban-development-generator/issues/229), новая курсовая в [coursework/](../coursework/README.md). [Контракты](../coursework/docs/CONTRACTS.md). CW-01 — только минимальный сервис, не готовый генератор. Весь текст ниже — историческая справка о старой GIS-системе, а не актуальная очередь задач; старый runtime остаётся до CW-17.
-
----
-
-
 Обновлено 25.11.2026. Источник текущих инженерных задач:
 [GitHub issue #202](https://github.com/VadimAlekseyevich/urban-development-generator/issues/202).
 Цель — реально работающий локальный 2D GIS-сервис для ВКР, а не количество
