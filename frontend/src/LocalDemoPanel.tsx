@@ -25,7 +25,7 @@ type Props = {
   drawError: string | null
   onDraw: () => void
   onCancelDraw: () => void
-  onDefault: () => void
+  onSelectBounds: (bounds: Bounds) => void
 }
 
 const LABELS: Record<DemoState['status'], string> = {
@@ -38,7 +38,7 @@ const LABELS: Record<DemoState['status'], string> = {
 }
 
 export function LocalDemoPanel({ apiBase, onOpen, bounds, mapReady, drawing, drawingHint,
-  drawError, onDraw, onCancelDraw, onDefault }: Props) {
+  drawError, onDraw, onCancelDraw, onSelectBounds }: Props) {
   const [state, setState] = useState<DemoState | null>(null)
   const [disabled, setDisabled] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -111,13 +111,17 @@ export function LocalDemoPanel({ apiBase, onOpen, bounds, mapReady, drawing, dra
           {drawing ? 'Отменить выбор' : 'Выбрать участок на карте'}
         </button>
         <button className="button" type="button" disabled={!mapReady || busy || running}
-          onClick={onDefault}>Пример участка</button>
+          onClick={() => onSelectBounds(DEFAULT_RYAZAN_AREA)}>Пример участка</button>
       </div>
+      {state?.bbox && !sameArea && <button type="button" className="button"
+        disabled={!mapReady || busy || drawing} onClick={() => onSelectBounds(state.bbox!)}>
+        Последний выбранный участок
+      </button>}
       {drawing && <p className="helper-text" role="status">{drawingHint}</p>}
       {drawError && <p role="alert" className="form-error">{drawError}</p>}
       <p className="helper-text">Участок: {bounds.map(value => value.toFixed(5)).join(', ')}</p>
       <p role="status" className="helper-text">
-        {state?.status === 'ready' && !sameArea ? 'Выбран новый участок.' :
+        {state?.status === 'ready' && !sameArea ? 'Выбран новый участок. Предыдущий проект сохранён.' :
           state ? LABELS[state.status] : 'Проверка готовности…'}
       </p>
       {running && (state?.layers_total
@@ -141,7 +145,7 @@ export function LocalDemoPanel({ apiBase, onOpen, bounds, mapReady, drawing, dra
         </p>}
       </details>}
       {ready && state?.project_id && state.dataset_version_ids && <button
-        className="button button-primary" type="button"
+        className="button button-primary" type="button" disabled={drawing || busy}
         onClick={() => onOpen(state.project_id!, state.dataset_version_ids!)}>
         Открыть проект и перейти к генерации
       </button>}

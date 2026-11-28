@@ -11,6 +11,7 @@ import maplibregl, {
   type GeoJSONSource,
   type Map as MapLibreMap,
   type MapGeoJSONFeature,
+  type MapMouseEvent,
 } from 'maplibre-gl'
 
 import { BlockParcelsPanel } from './BlockParcelsPanel'
@@ -188,6 +189,7 @@ function App() {
   const [mapReady, setMapReady] = useState(false)
   const [demoBounds, setDemoBounds] = useState<Bounds>(DEFAULT_RYAZAN_AREA)
   const [drawing, setDrawing] = useState(false)
+  const [showDemoArea, setShowDemoArea] = useState(false)
   const [firstCorner, setFirstCorner] = useState<Position | null>(null)
   const [drawError, setDrawError] = useState<string | null>(null)
   const drawingRef = useRef(false)
@@ -449,6 +451,7 @@ function App() {
     const url = new URL(window.location.href)
     url.search = workspaceSearch(url.search, next, nextView)
     if (projectChanged || versionChanged) {
+      setShowDemoArea(false)
       url.searchParams.delete('metrics_run_id')
       url.searchParams.delete('suitability_artifact_id')
       setSuitabilityArtifactId(null)
@@ -460,15 +463,15 @@ function App() {
     const map = mapRef.current
     if (!map || !mapReady) return
     const source = map.getSource('demo-area-draft') as GeoJSONSource
-    source.setData(view === 'data' ? featureCollectionOf({
+    source.setData(view === 'data' && showDemoArea ? featureCollectionOf({
       type: 'Feature', id: 'demo-area', geometry: rectangleGeometry(demoBounds), properties: {},
     }) : EMPTY_FEATURE_COLLECTION)
-  }, [mapReady, demoBounds, view])
+  }, [mapReady, demoBounds, view, showDemoArea])
 
   useEffect(() => {
     const map = mapRef.current
     if (!map || !drawing) return
-    const onClick = (event: maplibregl.MapMouseEvent) => {
+    const onClick = (event: MapMouseEvent) => {
       const point: Position = [event.lngLat.lng, event.lngLat.lat]
       if (!firstCorner) {
         setFirstCorner(point)
@@ -507,6 +510,7 @@ function App() {
     const map = mapRef.current
     if (!map || !mapReady) return
     drawingRef.current = true
+    setShowDemoArea(true)
     setDrawing(true)
     setFirstCorner(null)
     setDrawError(null)
@@ -515,6 +519,7 @@ function App() {
 
   function chooseProject(nextProjectId: string): void {
     cancelDrawing()
+    setShowDemoArea(false)
     const next = selectProject(selection, nextProjectId)
     setProjectId(next.projectId ?? '')
     setDatasetVersionId(next.datasetVersionId ?? '')
@@ -526,6 +531,7 @@ function App() {
 
   function openDemo(nextProjectId: string, versionIds: string[]): void {
     cancelDrawing()
+    setShowDemoArea(false)
     setDemoInputs({ projectId: nextProjectId, ids: [...versionIds] })
     const next = selectDatasetVersion(selectProject(selection, nextProjectId), versionIds[0])
     setProjectId(next.projectId ?? '')
@@ -628,7 +634,12 @@ function App() {
           bounds={demoBounds} mapReady={mapReady} drawing={drawing}
           drawingHint={firstCorner ? 'Укажите противоположный угол.' : 'Укажите первый угол участка.'}
           drawError={drawError} onDraw={startDrawing} onCancelDraw={cancelDrawing}
-          onDefault={() => { cancelDrawing(); setDemoBounds(DEFAULT_RYAZAN_AREA); if (mapRef.current) fitMap(mapRef.current, DEFAULT_RYAZAN_AREA) }} />
+          onSelectBounds={(bounds) => {
+            cancelDrawing()
+            setDemoBounds(bounds)
+            setShowDemoArea(true)
+            if (mapRef.current) fitMap(mapRef.current, bounds)
+          }} />
         <section className="panel" aria-label="Как начать">
           <h2>1. Подготовьте территорию</h2>
           <p className="helper-text">Создайте или выберите проект, сохраните границу территории и импортируйте исходные слои. Для Рязани рабочая система координат — EPSG:32637.</p>
