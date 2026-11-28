@@ -88,6 +88,12 @@ class InfrastructureCandidateGeometry:
         if self.block_id is not None:
             _require_id("block_id", self.block_id)
 
+        if self.school_layout_version is not None and (
+            self.school_building is None
+            or self.school_layout_version not in ("conceptual-rectangle-v1", "conceptual-campus-v2")
+        ):
+            raise InfrastructureCandidateGeometryError("invalid school layout version")
+
         if self.kind is InfrastructureCandidateGeometryKind.SITE:
             if self.source_kind is InfrastructureCandidateSource.BUILDING:
                 raise InfrastructureCandidateGeometryError(
@@ -298,6 +304,11 @@ class InfrastructureCandidateGeometryBuilder:
                         candidate, site, clipped = free, alternative, alternative_clipped
             school_building = None
             if design_school_buildings and infrastructure_type.code == "school.general":
+                if school_campus_layout and (
+                    site.area < infrastructure_type.minimum_site_area_m2
+                    or (occupied is not None and len(occupied.query(site, predicate="intersects")))
+                ):
+                    continue
                 school_building = (
                     _school_campus_building(site, infrastructure_type.capacity)
                     if school_campus_layout else _school_building(site)
@@ -528,7 +539,7 @@ def _school_campus_building(site: BaseGeometry, capacity: float) -> Polygon | No
     # per place just to make a candidate fit.
     required = capacity * 4
     maximum = site.area * 0.45
-    for length, depth, wing in ((48, 30, 12), (42, 28, 12), (36, 24, 12)):
+    for length, depth, wing in ((48, 32, 14), (42, 28, 14), (36, 24, 12)):
         for shape in ("L", "rectangle"):
             for width, height in ((length, depth), (depth, length)):
                 for x, y in centers:

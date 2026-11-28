@@ -386,7 +386,9 @@ def test_campus_layout_fits_capacity_and_preserves_open_space() -> None:
     school = result.candidates[0]
     assert school.source_id == "wide"
     assert school.school_building is not None and school.site_geometry is not None
+    assert school.site_area_m2 is not None
     assert 800 <= school.school_building.area <= 0.45 * school.site_area_m2
+    assert school.school_building.area < school.school_building.minimum_rotated_rectangle.area
     assert school.school_building.area > 648
     assert school.site_geometry.buffer(-3, join_style="mitre").covers(school.school_building)
     assert school.school_layout_version == "conceptual-campus-v2"
@@ -394,3 +396,20 @@ def test_campus_layout_fits_capacity_and_preserves_open_space() -> None:
         candidates, infrastructure_type=policy,
         design_school_buildings=True, school_campus_layout=True,
     ) == result
+
+
+def test_campus_layout_never_accepts_occupied_or_undersized_sites() -> None:
+    candidates = _result((
+        _candidate(InfrastructureCandidateSource.BLOCK, "occupied",
+                   geometry=box(0, 0, 80, 65)),
+        _candidate(InfrastructureCandidateSource.BLOCK, "small",
+                   geometry=box(100, 0, 145, 50)),
+    ))
+    policy = replace(_type(target_site_area_m2=5000), capacity=200,
+                     minimum_site_area_m2=2500)
+    result = InfrastructureCandidateGeometryBuilder().build(
+        candidates, infrastructure_type=policy,
+        occupied=STRtree([box(0, 0, 80, 65)]),
+        design_school_buildings=True, school_campus_layout=True,
+    )
+    assert not result.candidates
