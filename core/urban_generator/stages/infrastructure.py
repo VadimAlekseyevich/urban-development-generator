@@ -90,6 +90,7 @@ class InfrastructureStageConfig:
     )
     max_spatial_inputs: int = _MAX_SPATIAL_INPUTS
     skip_unmapped: bool = False
+    design_school_buildings: bool = False
 
     def __post_init__(self) -> None:
         if (
@@ -115,6 +116,8 @@ class InfrastructureStageConfig:
             1 <= self.max_spatial_inputs <= _MAX_SPATIAL_INPUTS
         ):
             raise ValueError("infrastructure spatial input limit out of range")
+        if type(self.design_school_buildings) is not bool:
+            raise ValueError("design_school_buildings must be boolean")
         if type(self.skip_unmapped) is not bool:
             raise ValueError("skip_unmapped must be boolean")
 
@@ -265,7 +268,18 @@ class InfrastructureStage:
                 ))
             geometry = InfrastructureCandidateGeometryBuilder().build(
                 selected, infrastructure_type=infra_type, occupied=static_occupied,
+                design_school_buildings=config.design_school_buildings,
             )
+            if config.design_school_buildings and infra_type.code == "school.general":
+                budget_diagnostics.append(StageDiagnostic(
+                    code="infrastructure.school_layout",
+                    message=(
+                        f"School sites with feasible conceptual footprints: "
+                        f"{sum(item.school_building is not None for item in geometry.candidates)}"
+                        f"/{len(selected.candidates)} sampled candidates"
+                    ),
+                    level=StageDiagnosticLevel.INFO,
+                ))
             facilities = tuple(
                 item for item in existing.facilities
                 if item.infrastructure_type_code == infra_type.code
@@ -411,6 +425,8 @@ class InfrastructureStage:
                 fingerprint.add_bytes(candidate.anchor.wkb)
                 if candidate.site_geometry is not None:
                     fingerprint.add_bytes(candidate.site_geometry.wkb)
+                if candidate.school_building is not None:
+                    fingerprint.add_bytes(candidate.school_building.wkb)
                 fingerprint.add_text(candidate.host_building_id or "")
             for snapped in type_result.snaps.snapped:
                 fingerprint.add_text(repr(snapped))

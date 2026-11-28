@@ -95,8 +95,8 @@ export const MAP_LAYER_STYLES: Readonly<Record<LayerId, readonly LayerStylePart[
     { id: 'infrastructure-existing-point', type: 'circle', paint: { 'circle-color': '#475569', 'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 4, 15, 7], 'circle-stroke-color': '#f8fafc', 'circle-stroke-width': 1.5 }, filter: and(existing, points) },
   ],
   'generated.facilities': [
-    { id: 'infrastructure-generated-fill', type: 'fill', paint: { 'fill-color': facilityColors, 'fill-opacity': 0.48 }, filter: and(generated, polygons) },
-    { id: 'infrastructure-generated-line', type: 'line', paint: { 'line-color': facilityColors, 'line-width': 2.2, 'line-opacity': 0.95 }, filter: generated },
+    { id: 'infrastructure-generated-fill', type: 'fill', paint: { 'fill-color': ['case', ['==', ['get', 'campus_part'], 'building'], '#166534', facilityColors], 'fill-opacity': ['case', ['==', ['get', 'campus_part'], 'building'], 0.95, 0.28] }, filter: and(generated, polygons) },
+    { id: 'infrastructure-generated-line', type: 'line', paint: { 'line-color': ['case', ['==', ['get', 'campus_part'], 'building'], '#14532d', facilityColors], 'line-width': 2.2, 'line-opacity': 0.95 }, filter: generated },
     { id: 'infrastructure-generated-point', type: 'circle', paint: { 'circle-color': facilityColors, 'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 5, 15, 8], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 }, filter: and(generated, points) },
   ],
   'generated.infrastructure_demand': [

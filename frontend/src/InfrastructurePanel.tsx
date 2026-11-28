@@ -292,8 +292,8 @@ function ensureLayers(map: MapLibreMap): void {
       source: FACILITY_SOURCE_ID,
       filter: geometryFilter('generated', 'Polygon'),
       paint: {
-        'fill-color': GENERATED_CATEGORY_COLOR,
-        'fill-opacity': 0.48,
+        'fill-color': ['case', ['==', ['get', 'campus_part'], 'building'], '#166534', GENERATED_CATEGORY_COLOR],
+        'fill-opacity': ['case', ['==', ['get', 'campus_part'], 'building'], 0.95, 0.28],
       },
     })
   }
@@ -304,7 +304,7 @@ function ensureLayers(map: MapLibreMap): void {
       source: FACILITY_SOURCE_ID,
       filter: originFilter('generated'),
       paint: {
-        'line-color': GENERATED_CATEGORY_COLOR,
+        'line-color': ['case', ['==', ['get', 'campus_part'], 'building'], '#14532d', GENERATED_CATEGORY_COLOR],
         'line-width': 2.2,
         'line-opacity': 0.95,
       },
@@ -324,6 +324,15 @@ function ensureLayers(map: MapLibreMap): void {
       },
     })
   }
+}
+
+function schoolBuildingFeatures(features: GeoJsonFeature[]): GeoJsonFeature[] {
+  return features.flatMap(feature => {
+    const geometry = feature.properties.school_building_geometry as GeoJsonGeometry | undefined
+    if (geometry?.type !== 'Polygon' && geometry?.type !== 'MultiPolygon') return []
+    return [{ ...feature, id: `${feature.id}:school-building`, geometry,
+      properties: { ...feature.properties, campus_part: 'building' } }]
+  })
 }
 
 function setSourceData(
@@ -982,7 +991,7 @@ export function InfrastructurePanel({
 
     setSourceData(map, FACILITY_SOURCE_ID, {
       type: 'FeatureCollection',
-      features: [...existingFeatures, ...generatedFeatures],
+      features: [...existingFeatures, ...generatedFeatures, ...schoolBuildingFeatures(generatedFeatures)],
     })
     setSourceData(map, DEMAND_SOURCE_ID, {
       type: 'FeatureCollection',

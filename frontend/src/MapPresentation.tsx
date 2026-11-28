@@ -23,6 +23,7 @@ const entries: readonly LegendEntry[] = [
   { layer: 'generated.roads', label: 'Местные', color: '#94a6b2', shape: 'line' },
   { layer: 'generated.facilities', label: 'Медицина', color: '#dc2626', shape: 'dot' },
   { layer: 'generated.facilities', label: 'Образование · площадка', color: '#15803d', shape: 'site' },
+  { layer: 'generated.facilities', label: 'Школьный корпус', color: '#166534' },
   { layer: 'run.existing_facilities', label: 'Учтённая инфраструктура', color: '#475569', shape: 'dot' },
   { layer: 'generated.zones', label: 'Жилая зона', color: '#ea580c' },
   { layer: 'generated.zones', label: 'Смешанная зона', color: '#7c3aed' },
@@ -69,7 +70,9 @@ const translated: Record<string, string> = {
 
 export function objectTitle(layer: LayerId, properties: Record<string, unknown>): string {
   if (layer === 'generated.buildings') return (translated[String(properties.archetype)] ?? 'Новое') + ' здание'
-  if (layer === 'generated.facilities') return translated[String(properties.infrastructure_type_code)] ?? 'Новый объект инфраструктуры'
+  if (layer === 'generated.facilities') return properties.campus_part === 'building'
+    ? 'Школьный корпус'
+    : translated[String(properties.infrastructure_type_code)] ?? 'Новый объект инфраструктуры'
   return LAYER_LABELS[layer]
 }
 
@@ -78,6 +81,7 @@ const fields: readonly { key: string; label: string; unit?: string }[] = [
   { key: 'building_use', label: 'Назначение' }, { key: 'floors', label: 'Этажей' },
   { key: 'footprint_area_m2', label: 'Площадь здания', unit: 'м²' },
   { key: 'gfa_m2', label: 'Поэтажная площадь', unit: 'м²' },
+  { key: 'school_building_area_m2', label: 'Площадь школьного корпуса', unit: 'м²' },
   { key: 'capacity', label: 'Вместимость' }, { key: 'area_m2', label: 'Площадь', unit: 'м²' },
   { key: 'road_class', label: 'Класс дороги' }, { key: 'length_m', label: 'Длина', unit: 'м' },
   { key: 'zone_class', label: 'Зона' }, { key: 'population', label: 'Жителей' },

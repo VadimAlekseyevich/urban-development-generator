@@ -1,8 +1,9 @@
 import uuid
+from dataclasses import replace
 
 import pytest
 from geoalchemy2.shape import to_shape
-from shapely.geometry import Point, box
+from shapely.geometry import Point, box, shape
 
 from backend.app.db.generated_infrastructure_writer import (
     GeneratedInfrastructurePersistenceError,
@@ -291,3 +292,27 @@ def test_writer_rejects_row_bound_above_placement_hard_limit() -> None:
         SqlAlchemyGeneratedInfrastructureWriter(
             max_rows=MAX_INFRASTRUCTURE_PLACEMENT_FACILITIES + 1
         )
+
+
+def test_school_writer_keeps_site_and_persists_separate_body_geometry() -> None:
+    candidate = replace(
+        _site("candidate-a"), site_geometry=box(500000, 6000000, 500060, 6000050),
+        site_area_m2=3000, anchor=Point(500030, 6000025),
+        school_building=box(500010, 6000010, 500046, 6000028),
+    )
+    snap = _snaps(("candidate-a",)).snapped[0]
+    assert isinstance(snap, InfrastructureCandidateSnap)
+    rows = SqlAlchemyGeneratedInfrastructureWriter._rows_from_results(
+        run_id=uuid.uuid4(), working_srid=WORKING_SRID,
+        state=_state(("candidate-a",), accepted_ids=("candidate-a",)),
+        geometry_by_key={_ref("candidate-a").key: candidate},
+        snap_by_key={_ref("candidate-a").key: snap}, host_buildings={},
+        infrastructure_type=_type(), network_snapshot_id=SNAPSHOT_ID,
+    )
+    assert len(rows) == 1
+    row = rows[0]
+    assert to_shape(row["geometry"]).equals(candidate.site_geometry)
+    attributes = row["attributes_json"]
+    assert attributes["school_building_area_m2"] == 648
+    body = shape(attributes["school_building_geometry"])
+    assert body.is_valid and 38 < body.centroid.x < 40 and 50 < body.centroid.y < 60

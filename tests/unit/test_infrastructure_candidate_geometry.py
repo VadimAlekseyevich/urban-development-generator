@@ -339,3 +339,26 @@ def test_clear_original_site_is_not_recentered() -> None:
         _result((candidate,)), infrastructure_type=_type(),
         occupied=STRtree([box(0, 0, 5, 5)]),
     ) == original
+
+
+def test_school_layout_fits_rotated_site_and_rejects_narrow_site() -> None:
+    candidates = _result((
+        _candidate(InfrastructureCandidateSource.BLOCK, "wide",
+                   geometry=rotate(box(0, 0, 60, 50), 33)),
+        _candidate(InfrastructureCandidateSource.BLOCK, "narrow",
+                   geometry=box(100, 0, 110, 250)),
+    ))
+    builder = InfrastructureCandidateGeometryBuilder()
+    result = builder.build(candidates, infrastructure_type=_type(), design_school_buildings=True)
+    assert len(result.candidates) == 1
+    school = result.candidates[0]
+    assert school.source_id == "wide"
+    assert school.school_building is not None and school.site_geometry is not None
+    assert school.school_building.area == pytest.approx(648)
+    assert school.site_geometry.buffer(-3, join_style="mitre").covers(school.school_building)
+    assert result == builder.build(
+        candidates, infrastructure_type=_type(), design_school_buildings=True,
+    )
+    legacy = builder.build(candidates, infrastructure_type=_type())
+    assert len(legacy.candidates) == 2
+    assert all(item.school_building is None for item in legacy.candidates)

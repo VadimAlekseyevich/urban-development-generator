@@ -6,6 +6,9 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from geoalchemy2.shape import from_shape
+from pyproj import Transformer
+from shapely.geometry import mapping
+from shapely.ops import transform
 from sqlalchemy import Table, delete, func, insert, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -349,6 +352,16 @@ class SqlAlchemyGeneratedInfrastructureWriter:
                 host_building_id = host_buildings[candidate.host_building_id]
                 site_area_m2 = None
 
+            campus: dict[str, Any] = {}
+            if candidate.school_building is not None:
+                projection = Transformer.from_crs(working_srid, 4326, always_xy=True)
+                campus = {
+                    "school_building_geometry": mapping(transform(
+                        projection.transform, candidate.school_building,
+                    )),
+                    "school_building_area_m2": float(candidate.school_building.area),
+                    "school_layout_version": "conceptual-rectangle-v1",
+                }
             rows.append(
                 {
                     "id": cls._stable_entity_id(
@@ -370,6 +383,7 @@ class SqlAlchemyGeneratedInfrastructureWriter:
                     "network_node_id": snap.node.node_id,
                     "network_snap_distance_m": snap.distance_m,
                     "attributes_json": {
+                        **campus,
                         "source_kind": candidate.source_kind.value,
                         "source_id": candidate.source_id,
                         "zone_class": candidate.zone_class.value,

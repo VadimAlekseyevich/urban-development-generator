@@ -4,6 +4,7 @@ import math
 from dataclasses import dataclass, replace
 from enum import StrEnum
 
+from shapely.affinity import rotate
 from shapely.geometry import GeometryCollection, MultiPolygon, Point, Polygon, box
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
@@ -51,6 +52,7 @@ class InfrastructureCandidateGeometry:
     host_building_id: str | None = None
     zone_id: str | None = None
     block_id: str | None = None
+    school_building: BaseGeometry | None = None
 
     def __post_init__(self) -> None:
         _require_id("candidate_id", self.candidate_id)
@@ -117,7 +119,13 @@ class InfrastructureCandidateGeometry:
                     "site_geometry must cover candidate anchor"
                 )
             object.__setattr__(self, "site_area_m2", area)
+            if self.school_building is not None:
+                _require_polygonal_geometry("school_building", self.school_building)
+                if not self.site_geometry.covers(self.school_building):
+                    raise InfrastructureCandidateGeometryError("school building must lie in site")
         else:
+            if self.school_building is not None:
+                raise InfrastructureCandidateGeometryError("host cannot have a new school building")
             if self.source_kind is not InfrastructureCandidateSource.BUILDING:
                 raise InfrastructureCandidateGeometryError(
                     "host-building geometry requires building source"
@@ -238,6 +246,7 @@ class InfrastructureCandidateGeometryBuilder:
         *,
         infrastructure_type: InfrastructureType,
         occupied: STRtree | None = None,
+        design_school_buildings: bool = False,
     ) -> InfrastructureCandidateGeometryResult:
         if not isinstance(candidates, InfrastructureCandidateSiteResult):
             raise InfrastructureCandidateGeometryError(
@@ -285,6 +294,11 @@ class InfrastructureCandidateGeometryBuilder:
                         and not len(occupied.query(alternative, predicate="intersects"))
                     ):
                         candidate, site, clipped = free, alternative, alternative_clipped
+            school_building = None
+            if design_school_buildings and infrastructure_type.code == "school.general":
+                school_building = _school_building(site)
+                if school_building is None:
+                    continue
             output.append(
                 InfrastructureCandidateGeometry(
                     candidate_id=candidate.candidate_id,
@@ -301,6 +315,7 @@ class InfrastructureCandidateGeometryBuilder:
                     site_area_m2=float(site.area),
                     zone_id=candidate.zone_id,
                     block_id=candidate.block_id,
+                    school_building=school_building,
                 )
             )
             if clipped:
@@ -422,6 +437,48 @@ class InfrastructureCandidateGeometryBuilder:
                 "generated site must stay inside source geometry"
             )
         return site, True
+
+
+def _school_building(site: BaseGeometry) -> Polygon | None:
+    """Fit a conceptual school body inside the site, not a capacity certificate.
+
+    Model dimensions and clearance are explicit non-normative assumptions.
+    Prefer the longer axis of the site; sample bounded alternative centers.
+    The remaining site stays open, without inventing a sports field.
+    """
+    inner = site.buffer(-3.0, join_style="mitre")
+    if inner.is_empty:
+        return None
+    rectangle = site.minimum_rotated_rectangle
+    if not isinstance(rectangle, Polygon):
+        return None
+    coords = list(rectangle.exterior.coords)
+    sides = [
+        (math.hypot(b[0] - a[0], b[1] - a[1]),
+         math.degrees(math.atan2(b[1] - a[1], b[0] - a[0])) % 180)
+        for a, b in zip(coords, coords[1:], strict=False)
+    ]
+    angle = max(sides)[1]
+    origin = (float(site.centroid.x), float(site.centroid.y))
+    aligned = rotate(inner, -angle, origin=origin)
+    x0, y0, x1, y1 = aligned.bounds
+    point = aligned.representative_point()
+    centers = [(point.x, point.y), (aligned.centroid.x, aligned.centroid.y)]
+    centers += [
+        (x0 + (x1 - x0) * x / 6, y0 + (y1 - y0) * y / 6)
+        for x in range(1, 6) for y in range(1, 6)
+    ]
+    for length, depth in ((36, 18), (30, 16), (24, 14)):
+        for width, height in ((length, depth), (depth, length)):
+            for x, y in centers:
+                candidate = box(x - width / 2, y - height / 2,
+                                x + width / 2, y + height / 2)
+                if not aligned.covers(candidate):
+                    continue
+                footprint = rotate(candidate, angle, origin=origin)
+                if isinstance(footprint, Polygon) and inner.covers(footprint):
+                    return footprint
+    return None
 
 
 def _free_site_source(

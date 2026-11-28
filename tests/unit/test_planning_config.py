@@ -236,7 +236,8 @@ def test_urban_profile_reuses_all_implemented_geometry_strategies() -> None:
     control = build_planning_config(PlanningParameters(building_profile="mixed"))
     urban = build_planning_config(PlanningParameters(building_profile="urban"))
     assert {key for key in control["stages"]
-            if control["stages"][key] != urban["stages"][key]} == {"buildings"}
+            if control["stages"][key] != urban["stages"][key]} == {"buildings", "infrastructure"}
+    assert urban["stages"]["infrastructure"]["config"]["design_school_buildings"] is True
     buildings = urban["stages"]["buildings"]["config"]
     assert buildings["adaptive_archetype_selection"] is True
     assert buildings["compare_block_layouts"] is True

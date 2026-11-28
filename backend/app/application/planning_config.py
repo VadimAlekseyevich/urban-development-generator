@@ -423,6 +423,7 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
             infrastructure_types=infrastructure_types,
             snap_policy=InfrastructureNetworkSnapPolicy(max_snap_distance_m=100),
             mapping_rules=mapping_rules,
+            design_school_buildings=p.building_profile == "urban",
         )),
         ("final_validation", FinalValidationStageConfig(hard_bounds=(
             AggregateMetricBound(RawMetricId.BUILDINGS_COVERAGE_RATIO, minimum=0, maximum=1),
