@@ -181,3 +181,13 @@ def test_integrated_road_profile_only_adds_source_reuse_to_balanced() -> None:
     old, new = (item["stages"]["roads"]["config"] for item in (balanced, integrated))
     assert {key for key in old if old[key] != new[key]} == {"reuse_existing_street_corridors"}
     assert new["reuse_existing_street_corridors"] is True
+
+
+def test_street_first_profile_only_adds_pre_routing_anchor_screen() -> None:
+    integrated = build_planning_config(PlanningParameters(road_geometry_profile="integrated"))
+    street_first = build_planning_config(PlanningParameters(road_geometry_profile="street_first"))
+    old, new = (item["stages"]["roads"]["config"] for item in (integrated, street_first))
+    assert {key for key in old if old[key] != new[key]} == {"screen_existing_street_access"}
+    assert new["screen_existing_street_access"] is True
+    assert {key for key in integrated["stages"]
+            if integrated["stages"][key] != street_first["stages"][key]} == {"roads"}

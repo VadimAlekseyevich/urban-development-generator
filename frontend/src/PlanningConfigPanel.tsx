@@ -154,6 +154,7 @@ export function PlanningConfigPanel({ values, source, disabled, onChange, onSour
         <label>Геометрия дорог
           <select aria-label="Геометрия дорог" value={values.road_geometry_profile ?? 'integrated'}
             onChange={(event) => onChange({ ...values, road_geometry_profile: event.target.value })}>
+            <option value="street_first">Приоритет существующих улиц (новый эксперимент)</option>
             <option value="integrated">С учётом существующих улиц (эксперимент)</option>
             <option value="balanced">Сбалансированная сеть (эксперимент)</option>
             <option value="straight">Прямые трассы с обходом препятствий</option>
@@ -161,7 +162,9 @@ export function PlanningConfigPanel({ values, source, disabled, onChange, onSour
             <option value="grid">Растровые трассы (контроль)</option>
           </select>
         </label>
-        <p className="helper-text">Для расширения города новый режим дополнительно исключает близкие обходные дороги, если уже есть связный маршрут по существующим улицам. Для строительства с нуля рекомендуются прямые трассы. Предыдущие варианты сохранены.</p>
+        <p className="helper-text">{values.road_geometry_profile === 'street_first'
+          ? 'При расширении города опорные точки с коротким доступом к существующей улице не требуют новой дороги. Проверяются ограничения и препятствия. Режим экспериментальный.'
+          : 'Для расширения города учитываются существующие улицы. Для строительства с нуля рекомендуются прямые трассы. Предыдущие варианты сохранены.'}</p>
       </section>
       <details className="run-advanced">
         <summary>Дополнительные параметры алгоритмов</summary>

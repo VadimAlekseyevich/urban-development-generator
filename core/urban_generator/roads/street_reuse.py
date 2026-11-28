@@ -5,11 +5,14 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from heapq import heappop, heappush
 
-from shapely.geometry import MultiLineString, Point
+from shapely.geometry import LineString, MultiLineString, Point
 from shapely.geometry.base import BaseGeometry
 from shapely.strtree import STRtree
 
+from core.urban_generator.roads.candidate_anchors import CandidateRoadAnchor
+from core.urban_generator.roads.geometry_refinement import _within_valid_cells
 from core.urban_generator.roads.road_graph import RoadGraph, RoadGraphEdge, _build_diagnostics
+from core.urban_generator.suitability import WeightedSuitabilityResult
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,3 +138,74 @@ def reuse_existing_streets(
         replace(graph, nodes=nodes, edges=edges, diagnostics=diagnostics),
         count, len(removed), length,
     )
+
+
+# Ground-level streets appropriate for local access. Through highways and
+# pedestrian-only or unknown classes are not assumed to provide local access.
+LOCAL_ACCESS_CLASSES = frozenset({
+    "secondary", "tertiary", "residential", "unclassified", "living_street",
+    "service", "local", "collector",
+})
+_MAX_ACCESS_CANDIDATES = 32
+
+
+@dataclass(frozen=True, slots=True)
+class SourceAnchorScreen:
+    remaining: tuple[CandidateRoadAnchor, ...]
+    served_ids: tuple[str, ...] = ()
+
+
+def screen_source_served_anchors(
+    anchors: tuple[CandidateRoadAnchor, ...],
+    *,
+    fixed_graph: RoadGraph,
+    eligible_road_ids: frozenset[str],
+    suitability: WeightedSuitabilityResult,
+    forbidden: tuple[BaseGeometry, ...],
+    access_radius_m: float,
+) -> SourceAnchorScreen:
+    """Avoid forcing a new road to every sampled planning anchor.
+
+    An anchor is not a building entrance or a measured demand point. If a
+    nearby eligible street can already be approached over a short, unobstructed
+    segment, the anchor need not become a new graph vertex. This access test
+    does not create that segment as a road or claim statutory accessibility.
+    """
+    edges = sorted(
+        (edge for edge in fixed_graph.edges
+         if edge.is_fixed and edge.road_id in eligible_road_ids),
+        key=lambda edge: edge.edge_id,
+    )
+    if not edges or access_radius_m <= 0:
+        return SourceAnchorScreen(anchors)
+    index = STRtree([edge.geometry for edge in edges])
+    obstacles = STRtree(forbidden)
+    remaining: list[CandidateRoadAnchor] = []
+    served: list[str] = []
+    for anchor in anchors:
+        point = Point(anchor.point.x_m, anchor.point.y_m)
+        matches = index.query(point, predicate="dwithin", distance=access_radius_m)
+        candidates = sorted(
+            (edges[int(i)] for i in matches),
+            key=lambda edge: (edge.geometry.distance(point), edge.edge_id),
+        )
+        accessible = False
+        for edge in candidates[:_MAX_ACCESS_CANDIDATES]:
+            target = edge.geometry.interpolate(edge.geometry.project(point))
+            if point.distance(target) <= 1e-9:
+                # The sample is already on the street. Do not fabricate a
+                # zero-length access segment.
+                accessible = not len(obstacles.query(point, predicate="intersects"))
+            else:
+                access = LineString((point, target))
+                accessible = (
+                    _within_valid_cells(access, suitability)
+                    and not len(obstacles.query(access, predicate="intersects"))
+                )
+            if accessible:
+                break
+        if accessible:
+            served.append(anchor.anchor_id)
+        else:
+            remaining.append(anchor)
+    return SourceAnchorScreen(tuple(remaining), tuple(sorted(served)))

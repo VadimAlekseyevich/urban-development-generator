@@ -110,6 +110,13 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
   await expect(roadGeometry).toHaveValue('straight')
   await runForm.getByLabel('Режим').selectOption('EXPANSION')
   await expect(roadGeometry).toHaveValue('integrated')
+  await roadGeometry.selectOption('street_first')
+  await expect(roadGeometry).toHaveValue('street_first')
+  const streetPreview = page.waitForResponse(response =>
+    response.url().endsWith('/generation/planning-config') && response.request().method() === 'POST')
+  await runForm.getByRole('button', { name: 'Сформировать конфигурацию' }).click()
+  const streetConfig = await (await streetPreview).json()
+  expect(streetConfig.stages.roads.config.screen_existing_street_access).toBe(true)
   await roadGeometry.selectOption('grid')
   const previewResponse = page.waitForResponse((response) =>
     response.url().endsWith('/generation/planning-config') && response.request().method() === 'POST',

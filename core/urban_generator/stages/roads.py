@@ -66,7 +66,13 @@ from core.urban_generator.roads.geometry_refinement import (
     straighten_generated_routes,
 )
 from core.urban_generator.roads.semantic_noding import NodedRoad, _split_at_projected_points
-from core.urban_generator.roads.street_reuse import StreetReuseResult, reuse_existing_streets
+from core.urban_generator.roads.street_reuse import (
+    LOCAL_ACCESS_CLASSES,
+    SourceAnchorScreen,
+    StreetReuseResult,
+    reuse_existing_streets,
+    screen_source_served_anchors,
+)
 from core.urban_generator.stages.catalog import ROADS_STAGE, ZONING_STAGE
 from core.urban_generator.stages.zoning import ZoningStageOutput
 from core.urban_generator.suitability import (
@@ -122,6 +128,7 @@ class RoadStageConfig:
     geometry_simplification_cell_fraction: float = 0.0
     straighten_routes_before_noding: bool = False
     reuse_existing_street_corridors: bool = False
+    screen_existing_street_access: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.endpoint_snapping, EndpointRoadSnappingPolicy):
@@ -130,6 +137,8 @@ class RoadStageConfig:
             raise TypeError("straighten_routes_before_noding must be bool")
         if not isinstance(self.reuse_existing_street_corridors, bool):
             raise TypeError("reuse_existing_street_corridors must be bool")
+        if not isinstance(self.screen_existing_street_access, bool):
+            raise TypeError("screen_existing_street_access must be bool")
         fraction = self.geometry_simplification_cell_fraction
         if isinstance(fraction, bool) or not isfinite(fraction) or not 0 <= fraction <= 1:
             raise ValueError("geometry_simplification_cell_fraction must be between 0 and 1")
@@ -168,6 +177,9 @@ class RoadStageOutput:
     classification: RoadClassificationResult
     validation: RoadValidationResult
     metrics: RoadMetrics
+    # Sampled anchors remain available for provenance; baseline/growth route
+    # only the anchors not served by existing streets in the street-first profile.
+    source_served_anchor_ids: tuple[str, ...] = ()
 
 
 class RoadStage:
@@ -219,14 +231,33 @@ class RoadStage:
             suitability=routing_suitability,
             policy=config.anchor_policy,
         )
+        screened = SourceAnchorScreen(anchors.anchors)
+        access_radius = min(20.0, 2 * min(
+            routing_suitability.grid.cell_width_m, routing_suitability.grid.cell_height_m,
+        ))
+        if (
+            context.mode is RunMode.EXPANSION and fixed_graph is not None
+            and config.screen_existing_street_access
+        ):
+            eligible_ids = frozenset(
+                key for key, item in fixed_by_id.items()
+                if item.road.layer == 0 and not item.road.bridge and not item.road.tunnel
+                and item.existing_class.lower() in LOCAL_ACCESS_CLASSES
+            )
+            screened = screen_source_served_anchors(
+                anchors.anchors, fixed_graph=fixed_graph, eligible_road_ids=eligible_ids,
+                suitability=routing_suitability, forbidden=value.forbidden_geometries,
+                access_radius_m=access_radius,
+            )
+        routing_anchors = screened.remaining
         baseline = MSTBaselineConnector(policy=config.mst_policy).connect(
-            anchors=anchors.anchors,
+            anchors=routing_anchors,
             suitability=routing_suitability,
             hard_mask=routing_mask,
             pair_policy=config.least_cost_policy,
         )
         growth = RuleBasedRoadGrower(policy=config.growth_policy).grow(
-            anchors=anchors.anchors,
+            anchors=routing_anchors,
             baseline=baseline,
             suitability=routing_suitability,
             hard_mask=routing_mask,
@@ -240,13 +271,13 @@ class RoadStage:
         if (
             context.mode is RunMode.EXPANSION
             and fixed_graph is not None
-            and anchors.anchors
+            and routing_anchors
         ):
             assert config.fixed_attachment_policy is not None
             fixed_attachment = FixedNetworkAttachmentConnector(
                 policy=config.fixed_attachment_policy
             ).attach(
-                anchors=anchors.anchors,
+                anchors=routing_anchors,
                 connected_pairs=_connected_anchor_pairs(
                     baseline=baseline,
                     growth=growth,
@@ -443,6 +474,7 @@ class RoadStage:
             classification=classification,
             validation=validation,
             metrics=metrics,
+            source_served_anchor_ids=screened.served_ids,
         )
 
         warnings: list[str] = []
@@ -521,6 +553,19 @@ class RoadStage:
                 ),
                 level=StageDiagnosticLevel.INFO,
             ),)
+        access_diagnostics: tuple[StageDiagnostic, ...] = ()
+        if config.screen_existing_street_access and context.mode is RunMode.EXPANSION:
+            access_diagnostics = (StageDiagnostic(
+                code="roads.existing_anchor_access",
+                message=(
+                    f"Sampled {len(anchors.anchors)} road anchors; "
+                    f"{len(screened.served_ids)} already served by nearby existing streets; "
+                    f"{len(routing_anchors)} retained for routing; "
+                    f"access radius {access_radius:.2f} m. "
+                    f"Served anchor IDs: {', '.join(screened.served_ids)}"
+                ),
+                level=StageDiagnosticLevel.INFO,
+            ),)
         if eligible_nodes:
             message += (
                 f"; component links: {accepted_links}/{proposed_links} accepted; "
@@ -552,6 +597,7 @@ class RoadStage:
                     level=level,
                 ),
                 *reuse_diagnostics,
+                *access_diagnostics,
             ),
         )
 
@@ -823,6 +869,8 @@ def _fingerprint(
         context.mode.value,
         repr(config),
     ]
+    for anchor_id in output.source_served_anchor_ids:
+        parts.extend(("source_served_anchor", anchor_id))
     for edge in output.graph.edges:
         parts.extend(
             (

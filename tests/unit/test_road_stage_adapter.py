@@ -8,6 +8,7 @@ from core.urban_generator.constraints import ConstraintRegistry, RegisteredConst
 from core.urban_generator.domain import (
     ConfigRef,
     CorrelationMetadata,
+    NetworkPoint,
     ProjectRef,
     ProjectSettings,
     RunContext,
@@ -23,6 +24,7 @@ from core.urban_generator.roads import (
     RoadValidationPolicy,
     SemanticRoad,
 )
+from core.urban_generator.roads.candidate_anchors import CandidateRoadAnchor
 from core.urban_generator.roads.endpoint_snapping import EndpointRoadSnappingPolicy
 from core.urban_generator.roads.fixed_network_attachment import (
     FixedNetworkAttachmentPolicy,
@@ -33,7 +35,10 @@ from core.urban_generator.roads.geometry_refinement import (
 )
 from core.urban_generator.roads.road_graph import RoadGraph, RoadGraphBuilder, RoadGraphInput
 from core.urban_generator.roads.semantic_noding import NodedRoad
-from core.urban_generator.roads.street_reuse import reuse_existing_streets
+from core.urban_generator.roads.street_reuse import (
+    reuse_existing_streets,
+    screen_source_served_anchors,
+)
 from core.urban_generator.stages import (
     ConstraintMaskStage,
     ConstraintMaskStageConfig,
@@ -532,3 +537,98 @@ def test_reuse_never_substitutes_an_ineligible_source_or_excessive_detour() -> N
             protected_points=(), protection_radius_m=1, corridor_radius_m=200,
         )
         assert result.graph == graph
+
+
+def _access_anchor(key: str, x: float, y: float) -> CandidateRoadAnchor:
+    return CandidateRoadAnchor(
+        anchor_id=key, point=NetworkPoint(x_m=x, y_m=y),
+        zone_class=ZoneClass.RESIDENTIAL, zoning_cell_index=0,
+        raster_row=int(6 - y), raster_col=int(x), suitability_score=1.0,
+    )
+
+
+def test_source_anchor_screen_skips_only_close_unobstructed_anchors() -> None:
+    context = _context(RunMode.EXPANSION)
+    _, suitability, _ = _upstream(_snapshot(context.mode), context)
+    graph, _ = _refinement_graph(
+        ("fixed", LineString(((0.5, 0.5), (5.5, 0.5))), True),
+        ("path", LineString(((0.5, 5.5), (5.5, 5.5))), True),
+    )
+    on_street = _access_anchor("on", 0.5, 0.5)
+    nearby = _access_anchor("near", 1.5, 1.5)
+    blocked = _access_anchor("blocked", 4.5, 1.5)
+    far = _access_anchor("far", 3.5, 4.5)
+    anchors = (on_street, nearby, blocked, far)
+    result = screen_source_served_anchors(
+        anchors, fixed_graph=graph, eligible_road_ids=frozenset({"fixed"}),
+        suitability=suitability, forbidden=(box(4.2, 0.8, 4.8, 1.2),),
+        access_radius_m=2.0,
+    )
+    assert result.served_ids == ("near", "on")
+    assert result.remaining == (blocked, far)
+    assert len(graph.edges) == 2
+
+    # No eligible motor street, no screening, even on a source path.
+    assert screen_source_served_anchors(
+        anchors, fixed_graph=graph, eligible_road_ids=frozenset(),
+        suitability=suitability, forbidden=(), access_radius_m=2.0,
+    ).remaining == anchors
+
+
+def test_source_anchor_screen_respects_raster_exclusions() -> None:
+    context = _context(RunMode.EXPANSION)
+    _, suitability, _ = _upstream(_snapshot(context.mode), context)
+    graph, _ = _refinement_graph(
+        ("fixed", LineString(((0.5, 0.5), (5.5, 0.5))), True),
+    )
+    excluded = suitability.hard_excluded_mask.copy()
+    excluded[4, 2] = True
+    valid = suitability.valid_mask & ~excluded
+    constrained = replace(
+        suitability, hard_excluded_mask=excluded, valid_mask=valid,
+        scores=np.where(valid, suitability.scores, 0.0),
+    )
+    anchor = _access_anchor("blocked", 2.5, 2.5)
+    result = screen_source_served_anchors(
+        (anchor,), fixed_graph=graph, eligible_road_ids=frozenset({"fixed"}),
+        suitability=constrained, forbidden=(), access_radius_m=2.0,
+    )
+    assert not result.served_ids
+    assert result.remaining == (anchor,)
+
+
+def test_expansion_street_first_keeps_sample_provenance_and_routes_only_unserved() -> None:
+    snapshot = _snapshot(RunMode.EXPANSION)
+    context = _context(RunMode.EXPANSION)
+    hard_mask, suitability, zoning = _upstream(snapshot, context)
+    fixed = (
+        FixedRoadStageInput(SemanticRoad("fixed:lower",
+            LineString(((0.5, 0.5), (5.5, 0.5)))), "residential"),
+        FixedRoadStageInput(SemanticRoad("fixed:middle",
+            LineString(((0.5, 3.0), (5.5, 3.0)))), "residential"),
+        FixedRoadStageInput(SemanticRoad("fixed:upper",
+            LineString(((0.5, 5.5), (5.5, 5.5)))), "residential"),
+        FixedRoadStageInput(SemanticRoad("fixed:cross",
+            LineString(((0.5, 0.5), (0.5, 5.5)))), "residential"),
+    )
+    config = replace(_config(expansion=True), screen_existing_street_access=True)
+    value = RoadStageInput(zoning=zoning, suitability=suitability, hard_mask=hard_mask,
+                           fixed_roads=fixed)
+    result = RoadStage().execute(
+        snapshot=snapshot, context=context, stage_input=value, config=config,
+    )
+    output = result.output
+    assert output.anchors.anchors
+    assert set(output.source_served_anchor_ids) == {
+        anchor.anchor_id for anchor in output.anchors.anchors
+    }
+    assert not output.baseline.anchor_ids
+    assert not output.growth.added_edges
+    assert output.graph.diagnostics.component_count == 1
+    assert output.metrics.generated_length_m == 0
+    assert all(edge.is_fixed for edge in output.graph.edges)
+    assert any(d.code == "roads.existing_anchor_access" for d in result.diagnostics)
+    repeated = RoadStage().execute(
+        snapshot=snapshot, context=context, stage_input=value, config=config,
+    )
+    assert repeated.fingerprint == result.fingerprint

@@ -110,7 +110,9 @@ class PlanningParameters(BaseModel):
     recreation_percent: int = Field(default=10, ge=0, le=99)
     zoning_seeds: int = Field(default=16, ge=1, le=128)
     road_anchors: int = Field(default=24, ge=3, le=64)
-    road_geometry_profile: Literal["grid", "refined", "straight", "balanced", "integrated"] = "grid"
+    road_geometry_profile: Literal[
+        "grid", "refined", "straight", "balanced", "integrated", "street_first",
+    ] = "grid"
     max_block_area_m2: float = Field(default=20000, ge=400, le=100000)
     building_profile: Literal["point", "mixed"] = "point"
     infrastructure_profile: Literal["clinic", "clinic_school"] = "clinic"
@@ -268,10 +270,12 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
             least_cost_policy=LeastCostConnectorPolicy(max_visited_cells=100_000),
             growth_policy=RuleBasedRoadGrowthPolicy(
                 max_anchor_degree=(
-                    4 if p.road_geometry_profile in ("balanced", "integrated") else None
+                    4 if p.road_geometry_profile in ("balanced", "integrated", "street_first")
+                    else None
                 ),
                 minimum_detour_ratio=(
-                    1.5 if p.road_geometry_profile in ("balanced", "integrated") else None
+                    1.5 if p.road_geometry_profile in ("balanced", "integrated", "street_first")
+                    else None
                 ),
             ),
             validation_policy=RoadValidationPolicy(
@@ -282,9 +286,10 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
                 0.0 if p.road_geometry_profile == "grid" else 0.75
             ),
             straighten_routes_before_noding=p.road_geometry_profile in (
-                "straight", "balanced", "integrated",
+                "straight", "balanced", "integrated", "street_first",
             ),
-            reuse_existing_street_corridors=p.road_geometry_profile == "integrated",
+            reuse_existing_street_corridors=p.road_geometry_profile in ("integrated", "street_first"),
+            screen_existing_street_access=p.road_geometry_profile == "street_first",
         )),
         ("blocks_and_parcels", BlocksAndParcelsStageConfig(
             frontage_policy=BlockFrontagePolicy(
