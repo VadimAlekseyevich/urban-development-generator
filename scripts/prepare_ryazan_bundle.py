@@ -30,6 +30,7 @@ from backend.app.services.osm_pbf_reader import (
 )
 from backend.app.services.osm_road_semantics import OsmRoadSemanticsNormalizer
 from scripts.import_demo_bundle import inspect_bundle, sha256
+
 GEOFABRIK_URL = (
     "https://download.geofabrik.de/russia/"
     "central-fed-district-latest.osm.pbf"

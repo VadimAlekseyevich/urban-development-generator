@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -31,18 +31,9 @@ class Settings(BaseSettings):
     artifact_gc_max_batch: int = Field(default=50, ge=1, le=500)
     artifact_gc_max_scan: int = Field(default=5000, ge=1, le=100000)
     artifact_gc_dry_run: bool = False
-    metrics_bearer_token: SecretStr | None = None
-    artifact_store_backend: Literal["local", "s3"] = "local"
+    # Reject obsolete S3 configurations rather than silently switching storage.
+    artifact_store_backend: Literal["local"] = "local"
     storage_root: Path = Path("./storage")
-    s3_endpoint_url: str | None = None
-    s3_bucket: str | None = None
-    s3_access_key: str | None = None
-    s3_secret_key: str | None = None
-    s3_session_token: str | None = None
-    s3_region: str = "us-east-1"
-    s3_prefix: str = "urban-generator"
-    s3_force_path_style: bool = True
-    s3_verify_tls: bool = True
     max_upload_size_mb: int = Field(default=1024, ge=1, le=10240)
     cors_origins: str = "http://localhost:5173"
 
@@ -97,34 +88,6 @@ class Settings(BaseSettings):
                 "localhost", "127.0.0.1", "::1"
             }:
                 raise ValueError("production CORS_ORIGINS requires HTTPS for remote origins")
-        return self
-
-    @field_validator("metrics_bearer_token")
-    @classmethod
-    def validate_metrics_token(cls, value: SecretStr | None) -> SecretStr | None:
-        if value is not None and len(value.get_secret_value()) < 32:
-            raise ValueError("METRICS_BEARER_TOKEN must be at least 32 characters")
-        return value
-
-    @model_validator(mode="after")
-    def validate_artifact_store(self) -> Self:
-        if self.artifact_store_backend != "s3":
-            return self
-        required = {
-            "S3_ENDPOINT_URL": self.s3_endpoint_url,
-            "S3_BUCKET": self.s3_bucket,
-            "S3_ACCESS_KEY": self.s3_access_key,
-            "S3_SECRET_KEY": self.s3_secret_key,
-        }
-        missing = [
-            name
-            for name, value in required.items()
-            if not value or not value.strip()
-        ]
-        if missing:
-            raise ValueError(
-                "S3 artifact storage requires " + ", ".join(sorted(missing))
-            )
         return self
 
     @property

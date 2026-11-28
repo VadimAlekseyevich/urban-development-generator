@@ -65,10 +65,7 @@ docker compose up --build
 curl http://localhost:8000/api/v1/health/ready
 ```
 
-Для production-like развёртывания с **внешними** PostgreSQL/Redis/S3 и
-непривилегированными контейнерами используйте `compose.production.yml`;
-сохраните секреты в локальном `.env.production`, не публикуйте их в Git.
-Подробности: [docs/PRODUCTION_COMPOSE.md](docs/PRODUCTION_COMPOSE.md).
+Приложение предназначено для локального запуска. Файлы входных данных и результатов хранятся в `storage/`; PostgreSQL хранит метаданные и геометрию. Публичное развёртывание не поддерживается.
 
 ## Реальный демонстрационный пример
 
@@ -143,4 +140,3 @@ Production generation worker подключён в #216; интеграцион�
 - [API](docs/API.md), [модель данных](docs/DATA_MODEL.md), [архитектура](docs/ARCHITECTURE.md) и [Stage-контракт](docs/02-architecture/PIPELINE_MODEL.md).
 - [Импорт](docs/INGEST_SUBMISSION.md), [интерфейс](docs/WORKSPACE_UI.md), [управление запусками](docs/RUN_CONTROL.md), [браузерные тесты](docs/PLAYWRIGHT_E2E.md).
 - [Исторические планы и инженерные решения](docs/07-planning/README.md), [ADR](docs/adr/).
-- [Операционное развёртывание](docs/PRODUCTION_COMPOSE.md) — профиль инфраструктуры, не свидетельство релизной готовности.

@@ -2,8 +2,8 @@
 
 **Ordered work item:** UG-AI-106. PostgreSQL/PostGIS stores authoritative
 project, DatasetVersion, run, stage, job, outbox and Artifact **metadata**.
-Actual content addressed by `artifact://…` lives in the configured S3 or
-LocalArtifactStore **outside the database**. A `pg_dump` archive can preserve
+Actual content addressed by `artifact://…` lives in the local storage directory
+**outside the database**. A `pg_dump` archive can preserve
 the URI, SHA-256, lifecycle/owner fields and foreign-key links, **but can never
 restore the bytes at those URIs**.
 
@@ -15,25 +15,21 @@ restore the bytes at those URIs**.
   Do not use a schema-only or `--data-only` dump. Do not select only projects:
   immutable input versions, generation-run bindings, stage fingerprints,
   join tables and the outbox must be restored together.
-- **Separately** snapshot/version the entire object-store namespace (S3 bucket +
-  prefix and lifecycle metadata or local storage root, including sidecar files).
-  Protect it from artifact GC, expiry and S3 lifecycle deletions during a
-  recovery interval. Retain the S3 snapshot at least as long as the matching
-  DB archive. For strong consistency, quiesce API writes, workers, the
-  outbox dispatcher, GC and externally triggered uploads before both snapshots.
-  PostgreSQL dump snapshots are consistent internally, **not atomic with S3**.
+- **Separately** back up the entire local storage root, including sidecar files.
+  Pause API writes, workers, the dispatcher and GC before both backups.
+  Retain the storage backup as long as the matching database archive.
+  PostgreSQL dump snapshots are **not atomic with local filesystem backups**.
 - Archive, copy and encrypt the two backups separately using private backup
-  credentials; never put database passwords or S3 secrets into this repo.
+  credentials; never put database passwords into this repo.
   Validate retention, restore rights, available disk and PostGIS version.
 - Restore into an **empty, isolated** database using `pg_restore` with
   `--exit-on-error`. Never restore over an active production database; never
   claim an application recovery by simply replaying the database onto an
   unmatched artifact namespace.
-- Keep the restored S3 bucket and prefix **identical or intentionally remap
-  references with a reviewed migration**. Do not silently regenerate artifact
-  keys, checksums or successful StageResult fingerprints.
+- Restore the matching storage directory and preserve artifact keys, checksums
+  and successful StageResult fingerprints.
 - Before enabling API/ARQ/dispatcher: verify stored artifact URIs, owners,
-  checksums and the backing S3 object bytes, check dataset/run/stage
+  checksums and the backing local file bytes, check dataset/run/stage
   relationships, PostGIS geometry and schema revision, and reconcile
   `pending` outbox records/retries. Restore Redis job queues from a
   documented strategy or let the DB outbox/worker claim logic recover them:
@@ -47,7 +43,7 @@ backup directory; replace database names with your real environment. **Never
 paste passwords into command-line DSNs or commit them in shell history.**
 
 ```sh
-# With writes and workers/GC paused, and the S3 prefix snapshotted separately:
+# With writes and workers/GC paused, and storage backed up separately:
 pg_dump --format=custom --no-owner --no-acl \
   --file=/secure/backups/urban-metadata.dump
 
@@ -119,7 +115,7 @@ DATABASE_URL=postgresql+psycopg://urban@127.0.0.1:5432/urban_generator_restore_s
   --expected-database urban_generator_restore_smoke
 ```
 
-**Scope:** This is an isolated *database-only* regression smoke, not an S3
-disaster recovery certification, RTO/RPO measurement, or a claim that the
+**Scope:** This is an isolated *database-only* regression smoke, not a complete
+application recovery certification, RTO/RPO measurement, or a claim that the
 entire production generator is operational. The 25/100 km² load work and
 reliability/crash E2E are separately tracked in S14-T07 / S14-T14.

@@ -20,7 +20,6 @@ from backend.app.adapters.pipeline_context import (
     PipelineContextAssemblyError,
     SqlAlchemyPipelineContextAdapter,
 )
-from backend.app.adapters.s3_artifact_store import S3ArtifactStore, S3ArtifactStoreError
 
 __all__ = [
     "ArtifactStoreAdapter",
@@ -28,8 +27,6 @@ __all__ = [
     "FixedRoadSourceReadError",
     "SqlAlchemyFixedRoadSourceReader",
     "LocalArtifactStore",
-    "S3ArtifactStore",
-    "S3ArtifactStoreError",
     "build_artifact_store",
     "get_runtime_artifact_store",
     "SqlAlchemyGenerationRuntimeFactory",
