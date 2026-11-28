@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from shapely.affinity import rotate
 from shapely.geometry import LineString, Polygon
@@ -131,6 +131,7 @@ class BuildingArchetypeStageSpec:
     footprint_spec: FootprintSpec
     planning_floor_area_multiplier: float = 1.0
     priority: float = 0.0
+    alternative_footprint_specs: tuple[FootprintSpec, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.archetype, BuildingArchetype):
@@ -144,6 +145,10 @@ class BuildingArchetypeStageSpec:
             ),
         ):
             raise TypeError("unsupported building footprint spec")
+        if not isinstance(self.alternative_footprint_specs, tuple) or any(
+            type(spec) is not type(self.footprint_spec) for spec in self.alternative_footprint_specs
+        ) or len(self.alternative_footprint_specs) > 3:
+            raise ValueError("expected at most three alternative specs of the same strategy")
         multiplier = self.planning_floor_area_multiplier
         if (
             isinstance(multiplier, bool)
@@ -229,8 +234,11 @@ class BuildingStageConfig:
     max_iterations_per_source: int = 50_000
     max_spacing_footprints: int = 100_000
     max_spacing_candidates: int = 20_000
+    adaptive_archetype_selection: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.adaptive_archetype_selection, bool):
+            raise TypeError("adaptive_archetype_selection must be bool")
         if not isinstance(self.building, BuildingConfig):
             raise TypeError("building must be BuildingConfig")
         if not isinstance(self.attributes, BuildingAttributeConfig):
@@ -472,46 +480,65 @@ class BuildingStage:
                 )
                 continue
 
-            profile = _select_archetype(
-                source=resolved,
-                config=config.building,
-                context=context,
+            preferred = _select_archetype(
+                source=resolved, config=config.building, context=context,
             )
-            stage_spec = spec_by_archetype[profile.archetype]
-            _validate_strategy_spec(
-                strategy=profile.footprint_strategy,
-                stage_spec=stage_spec,
-                source_kind=resolved.source.source_kind,
-            )
-            proposals, candidate_count = _proposals_for_source(
-                resolved=resolved,
-                envelope=envelope,
-                profile_strategy=profile.footprint_strategy,
-                stage_spec=stage_spec,
-                candidate_generator=candidate_generator,
-                orientation_strategy=orientation_strategy,
-                working_srid=context.working_srid,
-            )
-
+            profiles = (preferred,)
+            if config.adaptive_archetype_selection:
+                profiles += tuple(
+                    item for item in config.building.eligible_archetypes(resolved.zone_class)
+                    if item.archetype != preferred.archetype
+                    and _scope_allows(item.placement_scope, resolved.source.source_kind)
+                )
             baseline = baseline_by_source.get(
                 resolved.source.source_id,
                 BuildingSourceBaseline(resolved.source.source_id),
             )
-            placement = BuildingPlacementConverger(
+            converger = BuildingPlacementConverger(
                 working_srid=context.working_srid,
                 spacing_policy=config.spacing_policy,
                 max_proposals=max(1, config.max_candidates_per_source),
                 max_iterations=config.max_iterations_per_source,
                 max_spacing_footprints=config.max_spacing_footprints,
                 max_spacing_candidates=config.max_spacing_candidates,
-            ).converge(
-                proposals,
-                targets=target_policy.targets(
-                    site_area_m2=resolved.site_area_m2
-                ),
-                baseline=baseline.placement,
-                existing_footprints=tuple(spacing_footprints),
             )
+            trials: list[_ArchetypeTrial] = []
+            for candidate_profile in profiles:
+                spec = spec_by_archetype[candidate_profile.archetype]
+                variants = (spec,)
+                if config.adaptive_archetype_selection:
+                    variants += tuple(
+                        replace(spec, footprint_spec=alternative, alternative_footprint_specs=())
+                        for alternative in spec.alternative_footprint_specs
+                    )
+                for stage_spec in variants:
+                    _validate_strategy_spec(
+                        strategy=candidate_profile.footprint_strategy,
+                        stage_spec=stage_spec,
+                        source_kind=resolved.source.source_kind,
+                    )
+                    proposals, candidate_count = _proposals_for_source(
+                        resolved=resolved,
+                        envelope=envelope,
+                        profile_strategy=candidate_profile.footprint_strategy,
+                        stage_spec=stage_spec,
+                        candidate_generator=candidate_generator,
+                        orientation_strategy=orientation_strategy,
+                        working_srid=context.working_srid,
+                    )
+                    placement = converger.converge(
+                        proposals,
+                        targets=target_policy.targets(site_area_m2=resolved.site_area_m2),
+                        baseline=baseline.placement,
+                        existing_footprints=tuple(spacing_footprints),
+                    )
+                    trials.append(_ArchetypeTrial(
+                        candidate_profile, candidate_count, len(proposals), placement,
+                    ))
+            chosen = _choose_archetype_trial(trials)
+            profile = chosen.profile
+            candidate_count = chosen.candidate_count
+            placement = chosen.placement
             source_results.append(
                 BuildingSourceStageResult(
                     source_id=resolved.source.source_id,
@@ -520,7 +547,7 @@ class BuildingStage:
                     archetype=profile.archetype,
                     envelope=envelope,
                     candidate_count=candidate_count,
-                    proposal_count=len(proposals),
+                    proposal_count=chosen.proposal_count,
                     placement=placement,
                 )
             )
@@ -687,6 +714,35 @@ class BuildingStage:
         for profile in config.building.archetypes:
             for zone_class in profile.allowed_zones:
                 config.attributes.rule(zone_class, profile.archetype)
+
+
+@dataclass(frozen=True, slots=True)
+class _ArchetypeTrial:
+    profile: BuildingArchetypeConfig
+    candidate_count: int
+    proposal_count: int
+    placement: BuildingPlacementConvergenceResult
+
+    @property
+    def floor_area(self) -> float:
+        return math.fsum(item.planning_floor_area_m2 for item in self.placement.accepted)
+
+    @property
+    def mean_footprint(self) -> float:
+        accepted = self.placement.accepted
+        return math.fsum(item.footprint_area_m2 for item in accepted) / max(1, len(accepted))
+
+
+def _choose_archetype_trial(trials: list[_ArchetypeTrial]) -> _ArchetypeTrial:
+    # Keep strict coverage/FAR and spacing checks in the existing converger.
+    # Prefer target-satisfying layouts; among layouts within 95% of the best
+    # added floor area prefer larger buildings rather than many tiny ones.
+    pool = [item for item in trials if item.placement.diagnostics.targets_met] or trials
+    best_area = max(item.floor_area for item in pool)
+    return max(
+        (item for item in pool if item.floor_area >= 0.95 * best_area),
+        key=lambda item: (item.mean_footprint, item.floor_area),
+    )
 
 
 def _resolve_sources(
@@ -1111,6 +1167,7 @@ def _fingerprint(
         repr(config.candidate_policy),
         repr(config.orientation_policy),
         repr(config.spacing_policy),
+        str(config.adaptive_archetype_selection),
         "|".join(evaluator_ids),
         "|".join(ref.source_ref for ref in snapshot.buildings),
     ]

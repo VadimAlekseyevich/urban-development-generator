@@ -130,7 +130,8 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
 
   expect(profile.stages.buildings.config.attributes.rules[0].min_floors).toBe(6)
   expect(profile.stages.buildings.config.building.archetypes.map(item => item.archetype))
-    .toEqual(['point', 'bar'])
+    .toEqual(['point', 'bar', 'perimeter', 'courtyard', 'public'])
+  expect(profile.stages.buildings.config.adaptive_archetype_selection).toBe(true)
   expect(profile.stages.infrastructure.config.infrastructure_types.map(item => item.code))
     .toContain('school.general')
   await expect(runForm.locator('textarea')).toHaveValue(JSON.stringify(profile, null, 2))

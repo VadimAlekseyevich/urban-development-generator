@@ -44,7 +44,7 @@ export async function buildPlanningConfig(
 ): Promise<Record<string, unknown>> {
   const payload: Record<string, number | string | boolean> = {
     suitability_source: source,
-    building_profile: 'mixed',
+    building_profile: 'urban',
     infrastructure_profile: values.infrastructure_profile ?? 'clinic_school',
     ...roadSettings(mode),
   }
@@ -107,7 +107,7 @@ export function PlanningConfigPanel({ values, source, mode, disabled, onChange, 
             fieldInput(FIELDS.find((field) => field.key === key)!))}
           <div className="planning-readout"><span>Целевой FAR</span><strong>{Number.isFinite(far) ? far.toFixed(2) : '—'}</strong></div>
         </div>
-        <p className="helper-text">Типы зданий подбираются автоматически: точечные и протяжённые, с учётом зоны и доступного места.</p>
+        <p className="helper-text">Типы и размеры зданий подбираются автоматически: протяжённые, точечные, общественные и, где позволяет квартал, здания с внутренними дворами.</p>
       </section>
       <section className="planning-group">
         <h3>Функциональные зоны</h3>

@@ -30,6 +30,7 @@ from core.urban_generator.buildings import (
     BuildingPlacementScope,
     BuildingSpacingPolicy,
     BuildingUse,
+    PerimeterCourtyardFootprintSpec,
     RectangularPointFootprintSpec,
 )
 from core.urban_generator.constraints import AggregateMetricBound
@@ -116,7 +117,7 @@ class PlanningParameters(BaseModel):
     ] = "grid"
     road_network_utility: bool = False
     max_block_area_m2: float = Field(default=20000, ge=400, le=100000)
-    building_profile: Literal["point", "mixed"] = "point"
+    building_profile: Literal["point", "mixed", "urban"] = "point"
     infrastructure_profile: Literal["clinic", "clinic_school"] = "clinic"
     floors: int = Field(default=4, ge=1, le=16)
     coverage_ratio: float = Field(default=0.25, ge=0.05, le=0.6)
@@ -204,7 +205,7 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
         planning_floor_area_multiplier=p.floors,
     ),)
     building_version = "neighbourhood-v1"
-    if p.building_profile == "mixed":
+    if p.building_profile in ("mixed", "urban"):
         building_version = "neighbourhood-mixed-v1"
         profiles += (BuildingArchetypeConfig(
             archetype=BuildingArchetype.BAR,
@@ -215,6 +216,55 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
         specs += (BuildingArchetypeStageSpec(
             archetype=BuildingArchetype.BAR,
             footprint_spec=BarFootprintSpec(length_m=24, depth_m=12),
+            planning_floor_area_multiplier=p.floors,
+        ),)
+
+    if p.building_profile == "urban":
+        # Reuse the existing footprint strategies. Larger bars have a smaller
+        # alternative for constrained parcels; point remains the compact fallback.
+        building_version = "neighbourhood-urban-v1"
+        specs = (specs[0], BuildingArchetypeStageSpec(
+            archetype=BuildingArchetype.BAR,
+            footprint_spec=BarFootprintSpec(length_m=48, depth_m=12),
+            alternative_footprint_specs=(
+                BarFootprintSpec(length_m=36, depth_m=12),
+                BarFootprintSpec(length_m=24, depth_m=12),
+            ),
+            planning_floor_area_multiplier=p.floors,
+        ))
+        for archetype, strategy, footprint in (
+            (
+                BuildingArchetype.PERIMETER, BuildingFootprintStrategy.PERIMETER,
+                PerimeterCourtyardFootprintSpec.perimeter(
+                    edge_setback_m=8, wing_depth_m=10, opening_width_m=14,
+                ),
+            ),
+            (
+                BuildingArchetype.COURTYARD, BuildingFootprintStrategy.COURTYARD,
+                PerimeterCourtyardFootprintSpec.courtyard(edge_setback_m=8, wing_depth_m=10),
+            ),
+        ):
+            profiles += (BuildingArchetypeConfig(
+                archetype=archetype, footprint_strategy=strategy,
+                placement_scope=BuildingPlacementScope.BLOCK,
+                allowed_zones=(ZoneClass.RESIDENTIAL, ZoneClass.MIXED),
+            ),)
+            specs += (BuildingArchetypeStageSpec(
+                archetype=archetype, footprint_spec=footprint,
+                planning_floor_area_multiplier=p.floors,
+            ),)
+        profiles += (BuildingArchetypeConfig(
+            archetype=BuildingArchetype.PUBLIC,
+            footprint_strategy=BuildingFootprintStrategy.RECTANGULAR_POINT,
+            placement_scope=BuildingPlacementScope.PARCEL_OR_BLOCK,
+            allowed_zones=(ZoneClass.PUBLIC,),
+        ),)
+        specs += (BuildingArchetypeStageSpec(
+            archetype=BuildingArchetype.PUBLIC,
+            footprint_spec=RectangularPointFootprintSpec.rectangle(width_m=30, depth_m=18),
+            alternative_footprint_specs=(
+                RectangularPointFootprintSpec.rectangle(width_m=24, depth_m=16),
+            ),
             planning_floor_area_multiplier=p.floors,
         ),)
 
@@ -331,6 +381,7 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
                 ),
             ),
             archetype_specs=specs,
+            adaptive_archetype_selection=p.building_profile == "urban",
             zone_targets=tuple(
                 BuildingZoneTarget(
                     zone_class=zone, target_coverage_ratio=p.coverage_ratio,

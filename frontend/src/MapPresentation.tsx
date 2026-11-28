@@ -15,6 +15,9 @@ const entries: readonly LegendEntry[] = [
   { layer: 'source.facilities', label: 'Исходная инфраструктура', color: '#475569', shape: 'dot' },
   { layer: 'generated.buildings', label: 'Новые точечные', color: '#f97316' },
   { layer: 'generated.buildings', label: 'Новые протяжённые', color: '#2563eb', shape: 'bar' },
+  { layer: 'generated.buildings', label: 'Новые периметральные', color: '#7c3aed' },
+  { layer: 'generated.buildings', label: 'Новые дворовые', color: '#0d9488' },
+  { layer: 'generated.buildings', label: 'Новые общественные', color: '#dc2626' },
   { layer: 'generated.roads', label: 'Магистральные', color: '#34495e', shape: 'line' },
   { layer: 'generated.roads', label: 'Коллекторные', color: '#607d8b', shape: 'line' },
   { layer: 'generated.roads', label: 'Местные', color: '#94a6b2', shape: 'line' },
@@ -55,6 +58,7 @@ export function MapLegend({ visibility }: { visibility: LayerVisibilitySnapshot 
 
 const translated: Record<string, string> = {
   point: 'Точечное', bar: 'Протяжённое', detached: 'Отдельное',
+  perimeter: 'Периметральное', courtyard: 'Дворовое',
   residential: 'Жилое', mixed: 'Смешанное', public: 'Общественное', commercial: 'Коммерческое',
   arterial: 'Магистральная', collector: 'Коллекторная', local: 'Местная',
   education: 'Образование', healthcare: 'Медицина', recreation: 'Рекреация',

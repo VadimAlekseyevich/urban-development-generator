@@ -230,3 +230,21 @@ def test_network_utility_is_opt_in_and_changes_only_growth_policy() -> None:
     assert new["growth_policy"]["use_existing_network_utility"] is True
     assert {key for key in control["stages"]
             if control["stages"][key] != improved["stages"][key]} == {"roads"}
+
+
+def test_urban_profile_reuses_all_implemented_geometry_strategies() -> None:
+    control = build_planning_config(PlanningParameters(building_profile="mixed"))
+    urban = build_planning_config(PlanningParameters(building_profile="urban"))
+    assert {key for key in control["stages"]
+            if control["stages"][key] != urban["stages"][key]} == {"buildings"}
+    buildings = urban["stages"]["buildings"]["config"]
+    assert buildings["adaptive_archetype_selection"] is True
+    assert {item["archetype"] for item in buildings["building"]["archetypes"]} == {
+        "point", "bar", "perimeter", "courtyard", "public",
+    }
+    bar = next(item for item in buildings["archetype_specs"] if item["archetype"] == "bar")
+    assert bar["footprint_spec"]["length_m"] == 48
+    assert [item["length_m"] for item in bar["alternative_footprint_specs"]] == [36, 24]
+    assert all(item["placement_scope"] == "block"
+               for item in buildings["building"]["archetypes"]
+               if item["archetype"] in ("perimeter", "courtyard"))

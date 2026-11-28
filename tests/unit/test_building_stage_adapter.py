@@ -1,4 +1,5 @@
 import uuid
+from dataclasses import replace
 
 from shapely.geometry import LineString, box
 
@@ -10,6 +11,7 @@ from core.urban_generator.blocks import (
     SliverCleanupPolicy,
 )
 from core.urban_generator.buildings import (
+    BarFootprintSpec,
     BuildingArchetype,
     BuildingArchetypeConfig,
     BuildingAttributeConfig,
@@ -298,3 +300,61 @@ def test_building_stage_expansion_preserves_fixed_refs_and_spacing_state() -> No
         proposal.geometry.intersection(fixed.geometry).area == 0.0
         for proposal in result.output.accepted_proposals
     )
+
+
+def _adaptive_config(length: float, *, alternatives: tuple[BarFootprintSpec, ...] = ()):
+    original = _config()
+    return replace(
+        original,
+        building=replace(original.building, archetypes=original.building.archetypes + (
+            BuildingArchetypeConfig(
+                archetype=BuildingArchetype.BAR,
+                footprint_strategy=BuildingFootprintStrategy.BAR,
+                placement_scope=BuildingPlacementScope.PARCEL,
+                allowed_zones=(ZoneClass.RESIDENTIAL,),
+            ),
+        )),
+        attributes=replace(original.attributes, rules=original.attributes.rules + (
+            BuildingAttributeRule(
+                zone_class=ZoneClass.RESIDENTIAL, archetype=BuildingArchetype.BAR,
+                use=BuildingUse.RESIDENTIAL, min_floors=2, max_floors=2,
+            ),
+        )),
+        archetype_specs=original.archetype_specs + (
+            BuildingArchetypeStageSpec(
+                archetype=BuildingArchetype.BAR,
+                footprint_spec=BarFootprintSpec(length_m=length, depth_m=2),
+                planning_floor_area_multiplier=2,
+                alternative_footprint_specs=alternatives,
+            ),
+        ),
+        adaptive_archetype_selection=True,
+    )
+
+
+def test_adaptive_placement_falls_back_when_large_bar_does_not_fit() -> None:
+    snapshot, context = _snapshot(), _context()
+    result = BuildingStage().execute(
+        snapshot=snapshot, context=context,
+        stage_input=BuildingStageInput(blocks=_blocks_output(snapshot, context)),
+        config=_adaptive_config(20),
+    )
+    assert len(result.output.accepted_proposals) == 4
+    assert result.output.sources[0].archetype is BuildingArchetype.POINT
+    assert result.output.area_metrics.summary.coverage_ratio == 0.16
+
+
+def test_adaptive_placement_prefers_fewer_larger_buildings_with_same_coverage() -> None:
+    snapshot, context = _snapshot(), _context()
+    stage_input = BuildingStageInput(blocks=_blocks_output(snapshot, context))
+    config = _adaptive_config(20, alternatives=(BarFootprintSpec(length_m=4, depth_m=2),))
+    result = BuildingStage().execute(
+        snapshot=snapshot, context=context, stage_input=stage_input, config=config,
+    )
+    assert len(result.output.accepted_proposals) == 2
+    assert result.output.sources[0].archetype is BuildingArchetype.BAR
+    assert result.output.area_metrics.summary.coverage_ratio == 0.16
+    assert result.output.area_metrics.summary.far == 0.32
+    assert result.fingerprint == BuildingStage().execute(
+        snapshot=snapshot, context=context, stage_input=stage_input, config=config,
+    ).fingerprint
