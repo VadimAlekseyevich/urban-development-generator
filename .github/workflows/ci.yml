@@ -454,8 +454,8 @@ jobs:
       - name: Verify local database and Redis ports are not published
         run: |
           docker compose config --format json | python -c 'import json, sys; s=json.load(sys.stdin)["services"]; assert not s["db"].get("ports"); assert not s["redis"].get("ports")'
-      - name: Build and start complete stack
-        run: docker compose up -d --build
+      - name: Build and start complete stack (same readiness gate as Windows launcher)
+        run: docker compose up -d --build --wait --wait-timeout 300
       - name: Wait for API readiness
         run: |
           timeout 180 bash -c 'until curl -fsS http://127.0.0.1:8000/api/v1/health/ready >/dev/null; do sleep 3; done'
@@ -474,6 +474,17 @@ jobs:
             restarts=$(docker inspect -f '{{.RestartCount}}' "$cid")
             test "$state" = running
             test "$restarts" -eq 0
+            if [ "$service" != dispatcher ]; then
+              test "$(docker inspect -f '{{.State.Health.Status}}' "$cid")" = healthy
+            fi
+          done
+      - name: Startup diagnostics
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --tail 60 worker-ingest worker-generation worker-analysis worker-export worker-legacy dispatcher api migrate
+          for cid in $(docker compose ps -aq worker-ingest worker-generation worker-analysis worker-export worker-legacy); do
+            docker inspect -f '{{json .State.Health}}' "$cid"
           done
       - name: Inspect stack
         run: docker compose ps
