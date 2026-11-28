@@ -571,6 +571,20 @@ class BuildingStage:
                 size_groups: dict[
                     int, list[tuple[tuple[BuildingPlacementProposal, ...], int]]
                 ] = {}
+                axis = shared_axes.get(resolved.block_id)
+                axes: tuple[BuildingOrientationAxis | None, ...] = (None,)
+                if axis is not None and candidate_profile.footprint_strategy in (
+                    BuildingFootprintStrategy.BAR, BuildingFootprintStrategy.RECTANGULAR_POINT,
+                ):
+                    axes += (axis,)
+                    if (
+                        config.adaptive_archetype_selection
+                        and candidate_profile.footprint_strategy is BuildingFootprintStrategy.BAR
+                    ):
+                        axes += (block_cross_axis(
+                            axis, block_id=resolved.block_id,
+                            origin=shared_origins[resolved.block_id],
+                        ),)
                 for stage_spec in variants:
                     _validate_strategy_spec(
                         strategy=candidate_profile.footprint_strategy,
@@ -578,21 +592,6 @@ class BuildingStage:
                         source_kind=resolved.source.source_kind,
                     )
                     variant_trials: list[_ArchetypeTrial] = []
-                    axis = shared_axes.get(resolved.block_id)
-                    axes: tuple[BuildingOrientationAxis | None, ...] = (None,)
-                    if axis is not None and candidate_profile.footprint_strategy in (
-                        BuildingFootprintStrategy.BAR, BuildingFootprintStrategy.RECTANGULAR_POINT,
-                    ):
-                        axes += (axis,)
-                        if (
-                            config.adaptive_archetype_selection
-                            and candidate_profile.footprint_strategy
-                            is BuildingFootprintStrategy.BAR
-                        ):
-                            axes += (block_cross_axis(
-                                axis, block_id=resolved.block_id,
-                                origin=shared_origins[resolved.block_id],
-                            ),)
                     for axis_index, layout_axis in enumerate(axes):
                         proposals, candidate_count = _proposals_for_source(
                             resolved=resolved,
@@ -623,6 +622,11 @@ class BuildingStage:
                         ):
                             size_groups.setdefault(axis_index, []).append(
                                 (proposals, candidate_count)
+                            )
+                        if layout_axis is not None:
+                            proposals = _rank_grid_proposals(
+                                proposals, axis=layout_axis,
+                                origin=shared_origins[resolved.block_id],
                             )
                         placement = converger.converge(
                             proposals,
@@ -659,11 +663,18 @@ class BuildingStage:
                         replace(
                             item,
                             proposal_id=f"{item.proposal_id}:size:{size_index}",
-                            priority=item.footprint_area_m2,
+                            # Equal-size rotated bars can differ by floating-point noise.
+                            priority=round(item.footprint_area_m2, 6),
                         )
                         for size_index, (items, _) in enumerate(groups_for_grid)
                         for item in items
                     )
+                    mixed_axis = axes[axis_index]
+                    if mixed_axis is not None:
+                        combined = _rank_grid_proposals(
+                            combined, axis=mixed_axis,
+                            origin=shared_origins[resolved.block_id],
+                        )
                     placement = converger.converge(
                         combined,
                         targets=target_policy.targets(site_area_m2=resolved.site_area_m2),
@@ -824,6 +835,12 @@ class BuildingStage:
             for result in source_results
         )
         selected_types = Counter(item.attributes.archetype.value for item in area_subjects)
+        residential_areas = [
+            item.geometry.area for item in area_subjects
+            if item.attributes.zone_class in (ZoneClass.RESIDENTIAL, ZoneClass.MIXED)
+        ]
+        small_count = sum(area <= 144.0 + 1e-6 for area in residential_areas)
+        mean_area = math.fsum(residential_areas) / max(1, len(residential_areas))
         return StageResult(
             output=output,
             fingerprint=_fingerprint(
@@ -860,6 +877,14 @@ class BuildingStage:
                         f"Layout trials by type: {dict(sorted(attempted_types.items()))}; "
                         f"nonempty: {dict(sorted(feasible_types.items()))}; "
                         f"selected buildings: {dict(sorted(selected_types.items()))}"
+                    ),
+                    level=StageDiagnosticLevel.INFO,
+                ),
+                StageDiagnostic(
+                    code="buildings.residential_morphology",
+                    message=(
+                        f"Residential/mixed-zone buildings: {len(residential_areas)}; "
+                        f"footprints <=144 m2: {small_count}; mean footprint={mean_area:.6g} m2"
                     ),
                     level=StageDiagnosticLevel.INFO,
                 ),
@@ -958,6 +983,36 @@ class _ArchetypeTrial:
         return math.fsum(item.footprint_area_m2 for item in accepted) / max(1, len(accepted))
 
 
+def _rank_grid_proposals(
+    proposals: tuple[BuildingPlacementProposal, ...],
+    *,
+    axis: BuildingOrientationAxis,
+    origin: tuple[float, float],
+) -> tuple[BuildingPlacementProposal, ...]:
+    """Resolve equal placement priorities by rows in the shared block frame.
+
+    Keep the primary priority (e.g. larger bars first). Within each priority,
+    exhaust a row along the building axis before starting the next row. Use
+    quantized local coordinates to avoid floating-point noise after rotation.
+    The converger still enforces spacing and both density bounds.
+    """
+    angle = math.radians(axis.angle_degrees)
+    cosine, sine = math.cos(angle), math.sin(angle)
+
+    def key(item: BuildingPlacementProposal) -> tuple[float, float, float, str]:
+        center = item.geometry.centroid
+        dx, dy = center.x - origin[0], center.y - origin[1]
+        row = round(-dx * sine + dy * cosine, 6)
+        column = round(dx * cosine + dy * sine, 6)
+        return (-item.priority, row, column, item.proposal_id)
+
+    ordered = sorted(proposals, key=key)
+    return tuple(
+        replace(item, priority=float(len(ordered) - index))
+        for index, item in enumerate(ordered)
+    )
+
+
 def _prefer_coherent_trial(trials: list[_ArchetypeTrial]) -> _ArchetypeTrial:
     if len(trials) == 1:
         return trials[0]
@@ -980,7 +1035,9 @@ def _choose_archetype_trial(trials: list[_ArchetypeTrial]) -> _ArchetypeTrial:
     best_area = max(item.floor_area for item in pool)
     return max(
         (item for item in pool if item.floor_area >= 0.95 * best_area),
-        key=lambda item: (item.mean_footprint, item.floor_area),
+        key=lambda item: (
+            round(item.mean_footprint, 6), item.coherent_grid, item.floor_area,
+        ),
     )
 
 

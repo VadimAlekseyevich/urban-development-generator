@@ -1,6 +1,7 @@
 import uuid
 from dataclasses import replace
 
+from shapely.affinity import rotate
 from shapely.geometry import LineString, box
 
 from core.urban_generator.blocks import (
@@ -18,7 +19,10 @@ from core.urban_generator.buildings import (
     BuildingAttributeRule,
     BuildingConfig,
     BuildingFootprintStrategy,
+    BuildingOrientationAxis,
+    BuildingOrientationSource,
     BuildingPlacementCandidatePolicy,
+    BuildingPlacementProposal,
     BuildingPlacementScope,
     BuildingSpacingPolicy,
     BuildingUse,
@@ -55,6 +59,7 @@ from core.urban_generator.stages.buildings import (
     BuildingStageConfig,
     BuildingStageInput,
     BuildingZoneTarget,
+    _rank_grid_proposals,
 )
 from core.urban_generator.zoning import (
     GeneratedZoneRef,
@@ -552,6 +557,63 @@ def test_adaptive_compact_buildings_replace_four_small_houses_at_equal_density()
     assert result.output.area_metrics.summary.coverage_ratio == 0.16
     assert result.output.area_metrics.summary.far == 0.32
     assert result.output.accepted_proposals[0].geometry.area == 16
+    assert result.fingerprint == stage.execute(
+        snapshot=snapshot, context=context, stage_input=stage_input, config=config,
+    ).fingerprint
+
+
+def test_grid_priority_follows_rotated_rows_and_preserves_primary_priority() -> None:
+    origin = (100.0, 200.0)
+    angle = 30.0
+    axis = BuildingOrientationAxis(
+        BuildingOrientationSource.ROAD, "road:test",
+        rotate(LineString(((100, 200), (140, 200))), angle, origin=origin),
+        WORKING_SRID,
+    )
+    drafts = (
+        ("a", 20, 20, 1),
+        ("b", 20, 0, 1),
+        ("c", 0, 0, 1),
+        ("d", 0, 20, 2),
+    )
+    proposals = tuple(
+        BuildingPlacementProposal(
+            proposal_id=f"building:{name}", source_id="block:test",
+            geometry=rotate(box(99 + x, 199 + y, 101 + x, 201 + y), angle, origin=origin),
+            working_srid=WORKING_SRID, priority=priority,
+        )
+        for name, x, y, priority in drafts
+    )
+    ranked = _rank_grid_proposals(proposals, axis=axis, origin=origin)
+    assert [item.proposal_id for item in ranked] == [
+        "building:d", "building:c", "building:b", "building:a",
+    ]
+    assert [item.priority for item in ranked] == [4, 3, 2, 1]
+    assert ranked == _rank_grid_proposals(tuple(reversed(proposals)), axis=axis, origin=origin)
+
+
+def test_coherent_grid_fills_one_row_before_next_at_partial_density() -> None:
+    snapshot, context = _snapshot(), _context()
+    stage_input = BuildingStageInput(blocks=_blocks_output(snapshot, context))
+    original = _config()
+    config = replace(
+        original, coherent_block_grid=True,
+        zone_targets=(replace(
+            original.zone_targets[0], target_coverage_ratio=0.08, target_far=0.16,
+        ),),
+    )
+    stage = BuildingStage()
+    result = stage.execute(
+        snapshot=snapshot, context=context, stage_input=stage_input, config=config,
+    )
+    source = result.output.sources[0]
+    assert source.coherent_grid
+    assert source.placement is not None and source.placement.diagnostics.targets_met
+    first, second = [item.geometry.centroid for item in source.placement.accepted]
+    assert abs(first.x - second.x) < 1e-6 or abs(first.y - second.y) < 1e-6
+    assert abs(first.distance(second) - 5) < 1e-6
+    assert result.output.area_metrics.summary.coverage_ratio == 0.08
+    assert any(item.code == "buildings.residential_morphology" for item in result.diagnostics)
     assert result.fingerprint == stage.execute(
         snapshot=snapshot, context=context, stage_input=stage_input, config=config,
     ).fingerprint
