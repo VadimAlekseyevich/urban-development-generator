@@ -7,6 +7,9 @@ type DemoState = {
   dataset_version_ids?: string[]
   error?: string
   warnings?: string[]
+  layers_total?: number
+  layers_ready?: number
+  log_tail?: string
 }
 
 type Props = {
@@ -92,15 +95,25 @@ export function LocalDemoPanel({ apiBase, onOpen }: Props) {
       <p role="status" className="helper-text">
         {state ? LABELS[state.status] : 'Проверка готовности…'}
       </p>
-      {running && <progress aria-label="Подготовка данных" />}
+      {running && (state?.layers_total
+        ? <progress aria-label="Импорт слоёв" max={state.layers_total} value={state.layers_ready ?? 0} />
+        : <progress aria-label="Подготовка данных" />)}
+      {state?.layers_total !== undefined && <p className="helper-text">
+        Готовые слои: {state.layers_ready ?? 0} из {state.layers_total}
+      </p>}
       {error && <p role="alert" className="form-error">{error}</p>}
       {state?.error && <p role="alert" className="form-error">{state.error}</p>}
-      {state?.error && state.attempt_id && <details>
+      {state?.attempt_id && (state.error || state.log_tail) && <details>
         <summary>Журнал попытки</summary>
         <p className="helper-text">
           storage/demo/browser/attempts/{state.attempt_id}/process.log
         </p>
-        <p className="helper-text">Повтор создаёт новый проект, если прежний импорт не завершён.</p>
+        {state.log_tail && <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+          {state.log_tail}
+        </pre>}
+        {state.error && <p className="helper-text">
+          Повтор создаёт новый проект, если прежний импорт не завершён.
+        </p>}
       </details>}
       {ready && state?.project_id && state.dataset_version_ids && <button
         className="button button-primary" type="button"

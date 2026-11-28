@@ -180,6 +180,7 @@ function App() {
     [selection.projectId, selection.datasetVersionId],
   )
   const mapRunId = selection.runId
+  const [demoInputs, setDemoInputs] = useState<{ projectId: string; ids: string[] } | null>(null)
   const [contextError, setContextError] = useState<string | null>(null)
   const [apiStatus, setApiStatus] = useState<ApiStatus>('checking')
   const [mapReady, setMapReady] = useState(false)
@@ -445,6 +446,7 @@ function App() {
   }
 
   function openDemo(nextProjectId: string, versionIds: string[]): void {
+    setDemoInputs({ projectId: nextProjectId, ids: [...versionIds] })
     const next = selectDatasetVersion(selectProject(selection, nextProjectId), versionIds[0])
     setProjectId(next.projectId ?? '')
     setDatasetVersionId(next.datasetVersionId ?? '')
@@ -727,6 +729,7 @@ function App() {
           apiBase={API_BASE}
           projectId={selection.projectId}
           datasetVersionId={selection.datasetVersionId}
+          demoInputIds={demoInputs?.projectId === selection.projectId ? demoInputs?.ids : undefined}
         />
 
         </div>

@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from threading import Lock
 from typing import Any, Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from pydantic import BaseModel
@@ -116,6 +116,36 @@ def _execute(attempt_id: str) -> None:
                 _active = False
 
 
+def _with_progress(state: dict[str, Any]) -> dict[str, Any]:
+    attempt_id = state.get("attempt_id")
+    if not isinstance(attempt_id, str):
+        return state
+    try:
+        if UUID(attempt_id).hex != attempt_id:
+            return state
+    except ValueError:
+        return state
+    attempt = _root() / "attempts" / attempt_id
+    result = attempt / "import-result.json"
+    if result.is_file():
+        try:
+            record = json.loads(result.read_text(encoding="utf-8"))
+            layers = record.get("layers", [])
+            state["layers_total"] = len(layers)
+            state["layers_ready"] = sum(item.get("status") == "ready" for item in layers)
+        except (OSError, ValueError):
+            pass
+    log = attempt / "process.log"
+    if log.is_file():
+        try:
+            with log.open("rb") as stream:
+                stream.seek(max(0, log.stat().st_size - 4096))
+                state["log_tail"] = stream.read(4096).decode("utf-8", errors="replace")
+        except OSError:
+            pass
+    return state
+
+
 @router.get("")
 def status() -> dict[str, Any]:
     _require_enabled()
@@ -124,7 +154,7 @@ def status() -> dict[str, Any]:
         if state["status"] in _ACTIVE_STATES and not _active:
             state.update(status="interrupted", error="Сервер был перезапущен.")
             _save(state)
-        return state
+        return _with_progress(state)
 
 
 @router.post("", status_code=202)

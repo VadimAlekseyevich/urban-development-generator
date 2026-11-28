@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 
 import {
   cancelRun,
@@ -17,6 +17,7 @@ type RunsPanelProps = {
   apiBase: string
   projectId: string | null
   datasetVersionId: string | null
+  demoInputIds?: string[]
   active: boolean
   mapRunId: string | null
   onMapRunChange: (runId: string | null) => void
@@ -43,7 +44,7 @@ function runOption(run: RunState): string {
 }
 
 export function RunsPanel({
-  apiBase, projectId, datasetVersionId, active, mapRunId, onMapRunChange,
+  apiBase, projectId, datasetVersionId, demoInputIds, active, mapRunId, onMapRunChange,
 }: RunsPanelProps) {
   const [refreshKey, setRefreshKey] = useState(0)
   const { runs, truncated, loading, error } = useRunPolling(apiBase, projectId, refreshKey)
@@ -67,6 +68,7 @@ export function RunsPanel({
   const [inputLoading, setInputLoading] = useState(false)
   const [inputError, setInputError] = useState<string | null>(null)
   const [chosenInputs, setChosenInputs] = useState<DatasetVersionInfo[]>([])
+  const appliedDemo = useRef<string[] | undefined>(undefined)
 
   useEffect(() => {
     if (!projectId || !active) return
@@ -88,6 +90,17 @@ export function RunsPanel({
       })
     return () => controller.abort()
   }, [apiBase, projectId, active, inputOffset, inputRefresh])
+
+  useEffect(() => {
+    if (!demoInputIds || appliedDemo.current === demoInputIds || !inputPage || inputOffset !== 0) return
+    const versions = inputPage.versions.filter(
+      (version) => version.status === 'ready' && demoInputIds.includes(version.id),
+    )
+    if (versions.length === demoInputIds.length && versions.length <= 32) {
+      appliedDemo.current = demoInputIds
+      setChosenInputs(versions)
+    }
+  }, [demoInputIds, inputPage, inputOffset])
 
   useEffect(() => {
     if (!active) return
