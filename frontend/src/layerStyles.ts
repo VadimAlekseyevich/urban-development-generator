@@ -17,11 +17,11 @@ const severityColors = [
   'match', ['get', 'severity'], 'HARD', '#dc2626', 'SOFT', '#f59e0b', '#64748b',
 ] as const
 const roadColors = [
-  'match', ['get', 'road_class'], 'arterial', '#dc2626',
-  'collector', '#f59e0b', 'local', '#0ea5e9', '#7c3aed',
+  'match', ['get', 'road_class'], 'arterial', '#34495e',
+  'collector', '#607d8b', 'local', '#94a6b2', '#758596',
 ] as const
 const facilityColors = [
-  'match', ['get', 'facility_class'], 'education', '#15803d', 'healthcare', '#dc2626',
+  'match', ['get', 'category'], 'education', '#15803d', 'healthcare', '#dc2626',
   'retail', '#ca8a04', 'recreation', '#16a34a', '#7c3aed',
 ] as const
 const existing = ['==', ['get', 'origin'], 'existing'] as const
@@ -35,12 +35,12 @@ export const MAP_LAYER_STYLES: Readonly<Record<LayerId, readonly LayerStylePart[
     { id: 'suitability-preview-raster', type: 'raster', paint: { 'raster-opacity': 0.62, 'raster-fade-duration': 0 } },
   ],
   'project.boundary': [
-    { id: 'source-boundary-fill', type: 'fill', paint: { 'fill-color': '#f59e0b', 'fill-opacity': 0.06 } },
-    { id: 'source-boundary-line', type: 'line', paint: { 'line-color': '#f59e0b', 'line-width': 3, 'line-dasharray': [2, 2] } },
+    { id: 'source-boundary-fill', type: 'fill', paint: { 'fill-color': '#0f766e', 'fill-opacity': 0.025 } },
+    { id: 'source-boundary-line', type: 'line', paint: { 'line-color': '#0f766e', 'line-width': 2, 'line-dasharray': [2, 2] } },
   ],
   'source.landuse': [
-    { id: 'source-landuse-fill', type: 'fill', paint: { 'fill-color': '#65a30d', 'fill-opacity': 0.22 } },
-    { id: 'source-landuse-line', type: 'line', paint: { 'line-color': '#4d7c0f', 'line-width': 1 } },
+    { id: 'source-landuse-fill', type: 'fill', paint: { 'fill-color': '#8aaf76', 'fill-opacity': 0.16 } },
+    { id: 'source-landuse-line', type: 'line', paint: { 'line-color': '#9bb68f', 'line-width': 0.7 } },
   ],
   'source.water': [
     { id: 'source-water-fill', type: 'fill', paint: { 'fill-color': '#0ea5e9', 'fill-opacity': 0.5 }, filter: polygons },
@@ -61,7 +61,7 @@ export const MAP_LAYER_STYLES: Readonly<Record<LayerId, readonly LayerStylePart[
     { id: 'source-buildings-line', type: 'line', paint: { 'line-color': '#64748b', 'line-width': 0.8 } },
   ],
   'source.roads': [
-    { id: 'source-roads-line', type: 'line', paint: { 'line-color': '#334155', 'line-width': ['interpolate', ['linear'], ['zoom'], 7, 1, 12, 2, 16, 4] } },
+    { id: 'source-roads-line', type: 'line', paint: { 'line-color': '#8795a3', 'line-width': ['interpolate', ['linear'], ['zoom'], 7, 0.6, 12, 1, 16, 2.2] } },
   ],
   'generated.zones': [
     { id: 'zoning-generated-fill', type: 'fill', paint: {
@@ -84,10 +84,10 @@ export const MAP_LAYER_STYLES: Readonly<Record<LayerId, readonly LayerStylePart[
   ],
   'generated.buildings': [
     { id: 'generated-buildings-ui-fill', type: 'fill', paint: { 'fill-color': ['match', ['get', 'archetype'], 'detached', '#f59e0b', 'point', '#f97316', 'bar', '#2563eb', 'perimeter', '#7c3aed', 'courtyard', '#0d9488', 'public', '#dc2626', 'commercial', '#ca8a04', '#64748b'], 'fill-opacity': 0.92 } },
-    { id: 'generated-buildings-ui-line', type: 'line', paint: { 'line-color': ['match', ['get', 'building_use'], 'residential', '#166534', 'mixed', '#1d4ed8', 'public', '#b91c1c', 'commercial', '#a16207', '#334155'], 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.6, 15, 1.2, 18, 2] } },
+    { id: 'generated-buildings-ui-line', type: 'line', paint: { 'line-color': '#334155', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.45, 15, 0.8, 18, 1.4] } },
   ],
   'generated.roads': [
-    { id: 'roads-ui-generated-line', type: 'line', paint: { 'line-color': roadColors, 'line-width': ['match', ['get', 'road_class'], 'arterial', 4.2, 'collector', 3.2, 'local', 2.2, 2.6], 'line-opacity': 0.92 } },
+    { id: 'roads-ui-generated-line', type: 'line', paint: { 'line-color': roadColors, 'line-width': ['match', ['get', 'road_class'], 'arterial', 3.4, 'collector', 2.5, 'local', 1.4, 1.8], 'line-opacity': 0.92 } },
   ],
   'run.existing_facilities': [
     { id: 'infrastructure-existing-fill', type: 'fill', paint: { 'fill-color': '#64748b', 'fill-opacity': 0.28 }, filter: and(existing, polygons) },
@@ -117,8 +117,8 @@ export const SOURCE_MAP_LEGEND: ReadonlyArray<{
   label: string
   color: string
 }> = [
-  { key: 'boundary', layerId: 'project.boundary', label: 'Граница проекта', color: '#f59e0b' },
-  { key: 'roads', layerId: 'source.roads', label: 'Дороги', color: '#334155' },
+  { key: 'boundary', layerId: 'project.boundary', label: 'Граница проекта', color: '#0f766e' },
+  { key: 'roads', layerId: 'source.roads', label: 'Дороги', color: '#8795a3' },
   { key: 'buildings', layerId: 'source.buildings', label: 'Здания', color: '#94a3b8' },
   { key: 'water', layerId: 'source.water', label: 'Вода', color: '#0ea5e9' },
   { key: 'constraints', layerId: 'source.constraints', label: 'Ограничения', color: '#dc2626' },

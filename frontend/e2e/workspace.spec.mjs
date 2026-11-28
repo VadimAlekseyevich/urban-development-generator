@@ -77,6 +77,9 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
   expect(bounds).not.toBeNull()
   await canvas.click({ position: { x: bounds.width / 2, y: bounds.height / 2 } })
   await expect(page.locator('.inspector-panel')).toContainText('E2E Avenue')
+  await expect(page.getByRole('region', { name: 'Выбранный объект' })).toContainText('E2E Avenue')
+  await page.getByRole('button', { name: 'Закрыть сведения об объекте' }).click()
+  await expect(page.getByRole('region', { name: 'Выбранный объект' })).toHaveCount(0)
 
   // Submit a genuine queued generation job; test does not fabricate worker success.
   await page.getByRole('button', { name: 'Генерация' }).click()

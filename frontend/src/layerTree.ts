@@ -34,7 +34,7 @@ const GROUP_LABELS: Readonly<Record<LayerTreeGroupId, string>> = {
   validation: 'Проверка',
 }
 
-const LAYER_LABELS: Readonly<Record<LayerId, string>> = {
+export const LAYER_LABELS: Readonly<Record<LayerId, string>> = {
   'analysis.suitability': 'Пригодность территории',
   'project.boundary': 'Граница проекта',
   'source.landuse': 'Землепользование',

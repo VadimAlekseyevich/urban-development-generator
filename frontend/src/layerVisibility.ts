@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
 import { LAYER_REGISTRY, type LayerId } from './layerRegistry'
+import { MAP_MODES, type MapMode } from './mapModes'
 
 export type LayerVisibilitySnapshot = Readonly<Record<LayerId, boolean>>
 export type LayerVisibilityUpdater = boolean | ((current: boolean) => boolean)
@@ -34,16 +35,17 @@ export function setLayerVisible(id: LayerId, updater: LayerVisibilityUpdater): v
   for (const listener of listeners) listener()
 }
 
-/** A readable plan; detailed analytical layers remain available in the layer tree. */
-export function showDevelopmentLayers(): void {
-  const shown = new Set<string>([
-    'project.boundary', 'source.buildings', 'source.roads', 'source.water',
-    'generated.buildings', 'generated.roads', 'generated.facilities', 'run.existing_facilities',
-  ])
+/** Switch all layers atomically; manual layer changes remain available. */
+export function showMapMode(id: MapMode): void {
+  const shown = new Set<string>(MAP_MODES.find(mode => mode.id === id)?.layers ?? [])
   snapshot = Object.freeze(Object.fromEntries(
-    LAYER_REGISTRY.map(({ id }) => [id, shown.has(id)]),
+    LAYER_REGISTRY.map(({ id: layerId }) => [layerId, shown.has(layerId)]),
   ) as Record<LayerId, boolean>)
   for (const listener of listeners) listener()
+}
+
+export function showDevelopmentLayers(): void {
+  showMapMode('development')
 }
 
 export function resetLayerVisibility(): void {

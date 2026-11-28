@@ -65,6 +65,7 @@ import {
   type SourceLayerResponse,
 } from './sourceLayers'
 import {
+  LAYER_REGISTRY,
   catalogReadUrl,
   layerDefinition,
   layerInstancesForContext,
@@ -73,7 +74,10 @@ import {
 } from './layerRegistry'
 import { SOURCE_MAP_LEGEND } from './layerStyles'
 import { installCatalogGeoJson, layerStyleIds } from './mapLayerAdapter'
-import { resetLayerVisibility, showDevelopmentLayers, useLayerVisibilitySnapshot } from './layerVisibility'
+import { resetLayerVisibility, showDevelopmentLayers, showMapMode, useLayerVisibilitySnapshot } from './layerVisibility'
+import { MAP_MODES, activeMapMode } from './mapModes'
+import { LAYER_LABELS } from './layerTree'
+import { MapLegend, MapObjectCard, objectTitle } from './MapPresentation'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000/api/v1'
 const VIEWPORT_LIMIT = 1500
@@ -92,10 +96,17 @@ const MAP_LAYER_TO_SOURCE: Record<string, SourceLayerKey> = Object.fromEntries(
     layerStyleIds(layerId).map((id) => [id, key]),
   ),
 ) as Record<string, SourceLayerKey>
+const MAP_PICK_LAYERS: Record<string, LayerId> = Object.fromEntries(
+  LAYER_REGISTRY.filter(layer => layer.geometryKind !== 'raster').flatMap(layer =>
+    layerStyleIds(layer.id as LayerId).map(id => [id, layer.id as LayerId]),
+  ),
+)
+const PICK_SOURCE = 'workspace-selected-feature'
+const PICK_LAYERS = ['workspace-selection-line', 'workspace-selection-point']
 type ApiStatus = 'checking' | 'online' | 'offline'
 type LoadStatus = 'idle' | 'loading' | 'ready' | 'error'
 type SourceContext = { projectId: string; datasetVersionId: string | null; sourceVersions?: Partial<Record<LayerId, string[]>> }
-type SelectedFeature = { layer: SourceLayerKey; feature: GeoJsonFeature }
+type SelectedFeature = { layer: LayerId; feature: GeoJsonFeature; title: string }
 type LayerStat = { count: number; truncated: boolean; error: string | null }
 type LayerStats = Record<SourceLayerApiName, LayerStat>
 
@@ -154,6 +165,7 @@ function addSourceLayers(map: MapLibreMap): void {
 function App() {
   const mapContainer = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
+  const baseLayersRef = useRef<{ id: string; visibility: 'visible' | 'none' }[]>([])
   const workspaceScroll = useRef<HTMLDivElement | null>(null)
   const viewportAbortRef = useRef<AbortController | null>(null)
   const boundaryAbortRef = useRef<AbortController | null>(null)
@@ -205,6 +217,8 @@ function App() {
   const [contextError, setContextError] = useState<string | null>(null)
   const [apiStatus, setApiStatus] = useState<ApiStatus>('checking')
   const [mapReady, setMapReady] = useState(false)
+  const [baseMapOverride, setBaseMapOverride] = useState<boolean | null>(null)
+  const showBaseMap = baseMapOverride ?? !mapRunId
   const [demoBounds, setDemoBounds] = useState<Bounds>(DEFAULT_RYAZAN_AREA)
   const [drawing, setDrawing] = useState(false)
   const [showDemoArea, setShowDemoArea] = useState(false)
@@ -248,7 +262,20 @@ function App() {
     map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-right')
 
     map.on('load', () => {
+      baseLayersRef.current = (map.getStyle().layers ?? []).map(layer => ({
+        id: layer.id,
+        visibility: map.getLayoutProperty(layer.id, 'visibility') === 'none' ? 'none' : 'visible',
+      }))
+      map.addLayer({ id: 'workspace-neutral-background', type: 'background',
+        paint: { 'background-color': '#f5f6f3' } }, baseLayersRef.current[0]?.id)
       addSourceLayers(map)
+      map.addSource(PICK_SOURCE, { type: 'geojson', data: EMPTY_FEATURE_COLLECTION })
+      map.addLayer({ id: PICK_LAYERS[0], type: 'line', source: PICK_SOURCE,
+        filter: ['!=', ['geometry-type'], 'Point'],
+        paint: { 'line-color': '#0f766e', 'line-width': 3, 'line-opacity': 0.95 } })
+      map.addLayer({ id: PICK_LAYERS[1], type: 'circle', source: PICK_SOURCE,
+        filter: ['==', ['geometry-type'], 'Point'],
+        paint: { 'circle-color': '#0f766e', 'circle-radius': 10, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 } })
       map.addSource('demo-area-draft', { type: 'geojson', data: EMPTY_FEATURE_COLLECTION })
       map.addLayer({
         id: 'demo-area-fill', source: 'demo-area-draft', type: 'fill',
@@ -263,14 +290,19 @@ function App() {
 
     map.on('click', (event) => {
       if (drawingRef.current) return
-      const layers = Object.keys(MAP_LAYER_TO_SOURCE).filter((id) => map.getLayer(id))
+      const layers = Object.keys(MAP_PICK_LAYERS).filter((id) => map.getLayer(id))
       const feature = map.queryRenderedFeatures(event.point, { layers })[0]
       if (!feature) {
         setSelected(null)
         return
       }
-      const layer = MAP_LAYER_TO_SOURCE[feature.layer.id]
-      if (layer) setSelected({ layer, feature: mapFeature(feature) })
+      const layer = MAP_PICK_LAYERS[feature.layer.id]
+      if (layer) {
+        const mapped = mapFeature(feature)
+        const source = MAP_LAYER_TO_SOURCE[feature.layer.id]
+        setSelected({ layer, feature: mapped,
+          title: source ? featureTitle(source, mapped) : objectTitle(layer, mapped.properties) })
+      }
     })
 
     map.on('mousemove', (event) => {
@@ -278,7 +310,7 @@ function App() {
         map.getCanvas().style.cursor = 'crosshair'
         return
       }
-      const layers = Object.keys(MAP_LAYER_TO_SOURCE).filter((id) => map.getLayer(id))
+      const layers = Object.keys(MAP_PICK_LAYERS).filter((id) => map.getLayer(id))
       const hasHit = map.queryRenderedFeatures(event.point, { layers }).length > 0
       map.getCanvas().style.cursor = hasHit ? 'pointer' : ''
     })
@@ -320,6 +352,27 @@ function App() {
       setLoadMessage('Выберите DatasetVersion для просмотра исходных слоёв.')
     }
   }, [context, mapReady])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !mapReady) return
+    for (const layer of baseLayersRef.current) {
+      if (map.getLayer(layer.id)) map.setLayoutProperty(layer.id, 'visibility',
+        showBaseMap ? layer.visibility : 'none')
+    }
+  }, [mapReady, showBaseMap])
+
+  useEffect(() => { setSelected(null) }, [selection.projectId, mapRunId, context])
+
+  useEffect(() => {
+    if (selected && !visibility[selected.layer]) setSelected(null)
+    const map = mapRef.current
+    if (!map || !mapReady) return
+    const source = map.getSource(PICK_SOURCE) as GeoJSONSource | undefined
+    source?.setData(selected && visibility[selected.layer]
+      ? featureCollectionOf(selected.feature) : EMPTY_FEATURE_COLLECTION)
+    if (selected) for (const id of PICK_LAYERS) if (map.getLayer(id)) map.moveLayer(id)
+  }, [mapReady, selected, visibility])
 
   const loadViewport = useCallback(async () => {
     const map = mapRef.current
@@ -769,7 +822,7 @@ function App() {
               <p className="section-kicker">Inspector</p>
               <h2>
                 {selected
-                  ? featureTitle(selected.layer, selected.feature)
+                  ? selected.title
                   : 'Выберите объект на карте'}
               </h2>
             </div>
@@ -778,7 +831,7 @@ function App() {
             <dl className="property-grid">
               <div>
                 <dt>Layer</dt>
-                <dd>{selected.layer}</dd>
+                <dd>{LAYER_LABELS[selected.layer]}</dd>
               </div>
               <div>
                 <dt>Feature ID</dt>
@@ -940,35 +993,34 @@ function App() {
 
       <section className="map-shell" aria-label="Карта исходных слоёв и suitability">
         <div className="map-overlay">
-          <span className={`map-state map-state-${loadStatus}`}>
-            {mapRunId ? `run ${mapRunId.slice(0, 8)}` : sourceVersions ? 'Выбранные исходные слои' : context?.datasetVersionId?.slice(0, 8) ?? 'no dataset'}
-          </span>
-          {mapRunId && <div className="map-result-controls">
-            <div className="button-row">
-              <button type="button" className="button" onClick={showDevelopmentLayers}>Застройка</button>
-              <button type="button" className="button" onClick={resetLayerVisibility}>Обычные слои</button>
+          <div className="map-toolbar">
+            <div className="map-toolbar-title">
+              <span>{mapRunId ? 'Результат · ' + mapRunId.slice(0, 8) : 'Исходная территория'}</span>
+              <small>{activeMapMode(visibility) ? MAP_MODES.find(mode => mode.id === activeMapMode(visibility))?.label : 'Свои слои'}</small>
             </div>
-            <details className="map-legend-fold" open><summary>Условные обозначения</summary>
-            <div className="map-result-legend">
-              {visibility['source.buildings'] && <span><i style={{ background: '#94a3b8' }} /> Существующие здания</span>}
-              {visibility['generated.buildings'] && <>
-                <span><i className="legend-square" style={{ background: '#f97316' }} /> Новые точечные</span>
-                <span><i className="legend-bar" style={{ background: '#2563eb' }} /> Новые протяжённые</span>
-              </>}
-              {visibility['generated.facilities'] && <>
-                <span><i className="legend-dot" style={{ background: '#dc2626' }} /> Медицина</span>
-                <span><i className="legend-site" /> Территория школы</span>
-              </>}
-              {visibility['source.roads'] && <span><i className="legend-road" style={{ background: '#334155' }} /> Существующие дороги</span>}
-              {visibility['generated.roads'] && <>
-                <span><i className="legend-road" style={{ background: '#dc2626' }} /> Магистральные</span>
-                <span><i className="legend-road" style={{ background: '#f59e0b' }} /> Коллекторные</span>
-                <span><i className="legend-road" style={{ background: '#0ea5e9' }} /> Местные</span>
-              </>}
+            <div className="map-mode-buttons" role="group" aria-label="Режим карты">
+              {MAP_MODES.filter(mode => mode.id === 'source' || mapRunId !== null).map(mode =>
+                <button key={mode.id} type="button" aria-pressed={activeMapMode(visibility) === mode.id}
+                  onClick={() => showMapMode(mode.id)}>{mode.label}</button>)}
             </div>
-            </details>
-          </div>}
+            <div className="map-tools-row">
+              <button type="button" className="button" disabled={!boundaryAvailable}
+                onClick={() => {
+                  const map = mapRef.current
+                  const geometry = boundaryRef.current?.geometry
+                  const bounds = geometry ? geometryBounds(geometry) : null
+                  if (map && bounds) fitMap(map, bounds)
+                }}>К территории</button>
+              <button type="button" className="button" aria-pressed={showBaseMap}
+                onClick={() => setBaseMapOverride(!showBaseMap)}>Подложка {showBaseMap ? 'вкл.' : 'выкл.'}</button>
+              <button type="button" className="button" onClick={() => changeView('map')}>Слои</button>
+            </div>
+          </div>
+          <MapLegend visibility={visibility} />
         </div>
+        {selected && <MapObjectCard title={selected.title} layer={selected.layer}
+          feature={selected.feature} onClose={() => setSelected(null)} />}
+        <div className="map-footer-note">{showBaseMap ? 'Обзорная подложка' : 'План · исходные и расчётные геоданные'}{anyTruncated ? ' · часть объектов вне лимита' : ''}</div>
         <div ref={mapContainer} className="map" />
       </section>
     </main>

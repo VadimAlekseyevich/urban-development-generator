@@ -15,9 +15,9 @@ const GENERATED_SOURCE_ID = 'roads-ui-generated-source'
 const GENERATED_LAYER_ID = 'roads-ui-generated-line'
 
 const ROAD_LEGEND = [
-  { value: 'arterial', label: 'Arterial', color: '#dc2626' },
-  { value: 'collector', label: 'Collector', color: '#f59e0b' },
-  { value: 'local', label: 'Local', color: '#0ea5e9' },
+  { value: 'arterial', label: 'Arterial', color: '#34495e' },
+  { value: 'collector', label: 'Collector', color: '#607d8b' },
+  { value: 'local', label: 'Local', color: '#94a6b2' },
 ] as const
 
 type LoadStatus = 'idle' | 'loading' | 'ready' | 'error'
@@ -87,23 +87,23 @@ function ensureRoadLayers(map: MapLibreMap): void {
           'match',
           ['get', 'road_class'],
           'arterial',
-          '#dc2626',
+          '#34495e',
           'collector',
-          '#f59e0b',
+          '#607d8b',
           'local',
-          '#0ea5e9',
-          '#7c3aed',
+          '#94a6b2',
+          '#758596',
         ],
         'line-width': [
           'match',
           ['get', 'road_class'],
           'arterial',
-          4.2,
+          3.4,
           'collector',
-          3.2,
+          2.5,
           'local',
-          2.2,
-          2.6,
+          1.4,
+          1.8,
         ],
         'line-opacity': 0.92,
       },
