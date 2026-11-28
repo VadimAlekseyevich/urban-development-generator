@@ -14,7 +14,6 @@ from core.urban_generator.buildings import (
     BuildingPlacementCandidatePolicy,
     BuildingPlacementFrontage,
 )
-
 from core.urban_generator.buildings.placement import frontages_on_envelope
 
 WORKING_SRID = 3857
