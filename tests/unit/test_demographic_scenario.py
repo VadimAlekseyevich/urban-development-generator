@@ -102,41 +102,13 @@ def test_population_target_rejects_invalid_values(
         ("residential_gfa_share", 1.01),
         ("working_population_ratio", -0.01),
         ("working_population_ratio", 1.01),
-    ],
-)
-def test_scenario_rejects_out_of_range_ratios(
-    field_name: str,
-    value: float,
-) -> None:
-    kwargs = {
-        "version": "demography-v1",
-        "population_target": PopulationTarget(
-            kind=PopulationTargetKind.TOTAL_POPULATION,
-            value=1_000,
-        ),
-        "occupancy_ratio": 0.9,
-        "residential_area_per_person_m2": 30.0,
-        "average_household_size": 2.5,
-        "residential_gfa_share": 0.8,
-        "age_groups": _age_groups(),
-        "working_population_ratio": 0.6,
-    }
-    kwargs[field_name] = value
-
-    with pytest.raises(DemographicScenarioError):
-        DemographicScenario(**kwargs)  # type: ignore[arg-type]
-
-
-@pytest.mark.parametrize(
-    ("field_name", "value"),
-    [
         ("residential_area_per_person_m2", 0.0),
         ("residential_area_per_person_m2", -1.0),
         ("average_household_size", 0.0),
         ("average_household_size", -1.0),
     ],
 )
-def test_scenario_rejects_non_positive_scale_values(
+def test_scenario_rejects_invalid_numeric_assumptions(
     field_name: str,
     value: float,
 ) -> None:
@@ -157,6 +129,7 @@ def test_scenario_rejects_non_positive_scale_values(
 
     with pytest.raises(DemographicScenarioError):
         DemographicScenario(**kwargs)  # type: ignore[arg-type]
+
 
 
 def test_age_group_shares_must_sum_to_one() -> None:

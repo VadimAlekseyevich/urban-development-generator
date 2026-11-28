@@ -176,4 +176,4 @@ CI проверяет Ruff, mypy и unit-тесты в Python job; весь на
 - [Импорт](docs/INGEST_SUBMISSION.md), [интерфейс](docs/WORKSPACE_UI.md), [управление запусками](docs/RUN_CONTROL.md), [браузерные тесты](docs/PLAYWRIGHT_E2E.md).
 - [Исторические планы в Git](docs/07-planning/README.md), [ADR](docs/adr/).
 - [Карта исходного кода и этапов генерации](docs/WORKING_APPLICATION.md#карта-кода).
-- [Демография и инфраструктурный спрос](docs/DEMOGRAPHY.md), [генерация зданий](docs/BUILDING_CONFIG.md) — математические модели.
+- Математические модели: [кварталы и участки](docs/BLOCKS_AND_PARCELS.md), [генерация зданий](docs/BUILDING_CONFIG.md), [демография и инфраструктурный спрос](docs/DEMOGRAPHY.md).
