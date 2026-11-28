@@ -22,6 +22,7 @@ from core.urban_generator.buildings import (
     BuildingPlacementScope,
     BuildingSpacingPolicy,
     BuildingUse,
+    PerimeterCourtyardFootprintSpec,
     PlacedBuildingFootprint,
     RectangularPointFootprintSpec,
 )
@@ -85,17 +86,17 @@ def _context() -> RunContext:
     )
 
 
-def _square_graph():
+def _square_graph(size: float = 10.0):
     return RoadGraphBuilder(working_srid=WORKING_SRID).build(
         (
             RoadGraphInput(
                 road=NodedRoad(
                     road_id="generated:square",
                     parts=(
-                        LineString(((0.0, 0.0), (10.0, 0.0))),
-                        LineString(((10.0, 0.0), (10.0, 10.0))),
-                        LineString(((10.0, 10.0), (0.0, 10.0))),
-                        LineString(((0.0, 10.0), (0.0, 0.0))),
+                        LineString(((0.0, 0.0), (size, 0.0))),
+                        LineString(((size, 0.0), (size, size))),
+                        LineString(((size, size), (0.0, size))),
+                        LineString(((0.0, size), (0.0, 0.0))),
                     ),
                 ),
                 state=WorldStateContract.generated_for(RUN_ID),
@@ -104,8 +105,8 @@ def _square_graph():
     )
 
 
-def _blocks_output(snapshot: TerritorySnapshot, context: RunContext):
-    geometry = box(0.0, 0.0, 10.0, 10.0)
+def _blocks_output(snapshot: TerritorySnapshot, context: RunContext, size: float = 10.0):
+    geometry = box(0.0, 0.0, size, size)
     zone_ref = GeneratedZoneRef(
         zone_id=str(
             generated_zone_uuid(
@@ -118,14 +119,14 @@ def _blocks_output(snapshot: TerritorySnapshot, context: RunContext):
         seed_index=0,
         zone_class=ZoneClass.RESIDENTIAL,
         geometry=geometry,
-        area_m2=100.0,
+        area_m2=size * size,
         working_srid=WORKING_SRID,
     )
     return BlocksAndParcelsStage().execute(
         snapshot=snapshot,
         context=context,
         stage_input=BlocksAndParcelsStageInput(
-            road_graph=_square_graph(),
+            road_graph=_square_graph(size),
             developable_area=BlockDevelopableArea(
                 project_boundary=geometry,
                 developable_mask=geometry,
@@ -138,7 +139,7 @@ def _blocks_output(snapshot: TerritorySnapshot, context: RunContext):
                 access_tolerance_m=0.0,
                 minimum_frontage_m=1.0,
             ),
-            split_policy=OversizedBlockSplitPolicy(max_area_m2=200.0),
+            split_policy=OversizedBlockSplitPolicy(max_area_m2=2 * size * size),
             sliver_policy=SliverCleanupPolicy(min_area_m2=1.0),
             parcel_policy=ParcelSubdivisionPolicy(
                 target_frontage_m=20.0,
@@ -355,6 +356,64 @@ def test_adaptive_placement_prefers_fewer_larger_buildings_with_same_coverage() 
     assert result.output.sources[0].archetype is BuildingArchetype.BAR
     assert result.output.area_metrics.summary.coverage_ratio == 0.16
     assert result.output.area_metrics.summary.far == 0.32
+    assert result.fingerprint == BuildingStage().execute(
+        snapshot=snapshot, context=context, stage_input=stage_input, config=config,
+    ).fingerprint
+
+
+def test_whole_block_layout_replaces_parcels_without_double_counting_area() -> None:
+    snapshot, context = _snapshot(), _context()
+    blocks = _blocks_output(snapshot, context, size=40.0)
+    assert len(blocks.subdivision.parcels) >= 2
+    original = _config()
+    config = replace(
+        original,
+        building=replace(original.building, archetypes=original.building.archetypes + (
+            BuildingArchetypeConfig(
+                archetype=BuildingArchetype.COURTYARD,
+                footprint_strategy=BuildingFootprintStrategy.COURTYARD,
+                placement_scope=BuildingPlacementScope.BLOCK,
+                allowed_zones=(ZoneClass.RESIDENTIAL,),
+            ),
+        )),
+        attributes=replace(original.attributes, rules=original.attributes.rules + (
+            BuildingAttributeRule(
+                zone_class=ZoneClass.RESIDENTIAL, archetype=BuildingArchetype.COURTYARD,
+                use=BuildingUse.RESIDENTIAL, min_floors=2, max_floors=2,
+            ),
+        )),
+        archetype_specs=original.archetype_specs + (
+            BuildingArchetypeStageSpec(
+                archetype=BuildingArchetype.COURTYARD,
+                footprint_spec=PerimeterCourtyardFootprintSpec.courtyard(
+                    edge_setback_m=4, wing_depth_m=3,
+                ),
+                planning_floor_area_multiplier=2,
+            ),
+        ),
+        zone_targets=(BuildingZoneTarget(
+            zone_class=ZoneClass.RESIDENTIAL, target_coverage_ratio=348 / 1600,
+            target_far=696 / 1600,
+        ),),
+        adaptive_archetype_selection=True,
+        compare_block_layouts=True,
+    )
+    stage_input = BuildingStageInput(blocks=blocks)
+    control = BuildingStage().execute(
+        snapshot=snapshot, context=context, stage_input=stage_input,
+        config=replace(config, compare_block_layouts=False),
+    )
+    result = BuildingStage().execute(
+        snapshot=snapshot, context=context, stage_input=stage_input, config=config,
+    )
+    assert len(control.output.sources) >= 2
+    assert len(result.output.sources) == 1
+    assert len(result.output.area_subjects) == 1
+    subject = result.output.area_subjects[0]
+    assert subject.attributes.archetype is BuildingArchetype.COURTYARD
+    assert subject.geometry.area == 348
+    assert result.output.area_metrics.summary.coverage_ratio == 348 / 1600
+    assert subject.attributes.source_id == result.output.blocks[0].block_id
     assert result.fingerprint == BuildingStage().execute(
         snapshot=snapshot, context=context, stage_input=stage_input, config=config,
     ).fingerprint

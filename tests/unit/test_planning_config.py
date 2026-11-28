@@ -239,6 +239,7 @@ def test_urban_profile_reuses_all_implemented_geometry_strategies() -> None:
             if control["stages"][key] != urban["stages"][key]} == {"buildings"}
     buildings = urban["stages"]["buildings"]["config"]
     assert buildings["adaptive_archetype_selection"] is True
+    assert buildings["compare_block_layouts"] is True
     assert {item["archetype"] for item in buildings["building"]["archetypes"]} == {
         "point", "bar", "perimeter", "courtyard", "public",
     }

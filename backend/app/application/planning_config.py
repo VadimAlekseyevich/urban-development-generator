@@ -382,6 +382,7 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
             ),
             archetype_specs=specs,
             adaptive_archetype_selection=p.building_profile == "urban",
+            compare_block_layouts=p.building_profile == "urban",
             zone_targets=tuple(
                 BuildingZoneTarget(
                     zone_class=zone, target_coverage_ratio=p.coverage_ratio,

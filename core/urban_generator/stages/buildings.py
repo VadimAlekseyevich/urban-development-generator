@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from shapely.affinity import rotate
 from shapely.geometry import LineString, Polygon
 from shapely.geometry.base import BaseGeometry
+from shapely.ops import unary_union
 
 from core.urban_generator.blocks import PlanningParcel
 from core.urban_generator.buildings import (
@@ -235,8 +236,13 @@ class BuildingStageConfig:
     max_spacing_footprints: int = 100_000
     max_spacing_candidates: int = 20_000
     adaptive_archetype_selection: bool = False
+    compare_block_layouts: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.compare_block_layouts, bool):
+            raise TypeError("compare_block_layouts must be bool")
+        if self.compare_block_layouts and not self.adaptive_archetype_selection:
+            raise ValueError("block layout comparison requires adaptive archetype selection")
         if not isinstance(self.adaptive_archetype_selection, bool):
             raise TypeError("adaptive_archetype_selection must be bool")
         if not isinstance(self.building, BuildingConfig):
@@ -451,7 +457,10 @@ class BuildingStage:
         ] = {}
         spacing_footprints = list(value.existing_footprints)
 
-        for resolved in sources:
+        def place_source(
+            resolved: _ResolvedBuildingSource,
+            occupied: tuple[PlacedBuildingFootprint, ...],
+        ) -> BuildingSourceStageResult:
             target_policy = target_by_zone.get(resolved.zone_class)
             if target_policy is None:
                 raise ValueError(
@@ -466,24 +475,21 @@ class BuildingStage:
                 constraint_evaluators=self._constraint_evaluators,
             )
             if envelope.status is not BuildingEnvelopeStatus.READY:
-                source_results.append(
-                    BuildingSourceStageResult(
-                        source_id=resolved.source.source_id,
-                        source_kind=resolved.source.source_kind,
-                        zone_class=resolved.zone_class,
-                        archetype=None,
-                        envelope=envelope,
-                        candidate_count=0,
-                        proposal_count=0,
-                        placement=None,
-                    )
+                return BuildingSourceStageResult(
+                    source_id=resolved.source.source_id,
+                    source_kind=resolved.source.source_kind,
+                    zone_class=resolved.zone_class,
+                    archetype=None,
+                    envelope=envelope,
+                    candidate_count=0,
+                    proposal_count=0,
+                    placement=None,
                 )
-                continue
 
             preferred = _select_archetype(
                 source=resolved, config=config.building, context=context,
             )
-            profiles = (preferred,)
+            profiles: tuple[BuildingArchetypeConfig, ...] = (preferred,)
             if config.adaptive_archetype_selection:
                 profiles += tuple(
                     item for item in config.building.eligible_archetypes(resolved.zone_class)
@@ -505,7 +511,7 @@ class BuildingStage:
             trials: list[_ArchetypeTrial] = []
             for candidate_profile in profiles:
                 spec = spec_by_archetype[candidate_profile.archetype]
-                variants = (spec,)
+                variants: tuple[BuildingArchetypeStageSpec, ...] = (spec,)
                 if config.adaptive_archetype_selection:
                     variants += tuple(
                         replace(spec, footprint_spec=alternative, alternative_footprint_specs=())
@@ -530,7 +536,7 @@ class BuildingStage:
                         proposals,
                         targets=target_policy.targets(site_area_m2=resolved.site_area_m2),
                         baseline=baseline.placement,
-                        existing_footprints=tuple(spacing_footprints),
+                        existing_footprints=occupied,
                     )
                     trials.append(_ArchetypeTrial(
                         candidate_profile, candidate_count, len(proposals), placement,
@@ -539,33 +545,56 @@ class BuildingStage:
             profile = chosen.profile
             candidate_count = chosen.candidate_count
             placement = chosen.placement
-            source_results.append(
-                BuildingSourceStageResult(
-                    source_id=resolved.source.source_id,
-                    source_kind=resolved.source.source_kind,
-                    zone_class=resolved.zone_class,
-                    archetype=profile.archetype,
-                    envelope=envelope,
-                    candidate_count=candidate_count,
-                    proposal_count=chosen.proposal_count,
-                    placement=placement,
-                )
+            return BuildingSourceStageResult(
+                source_id=resolved.source.source_id,
+                source_kind=resolved.source.source_kind,
+                zone_class=resolved.zone_class,
+                archetype=profile.archetype,
+                envelope=envelope,
+                candidate_count=candidate_count,
+                proposal_count=chosen.proposal_count,
+                placement=placement,
             )
-            for proposal in placement.accepted:
-                accepted.append(proposal)
-                accepted_meta[proposal.proposal_id] = (
-                    resolved.zone_class,
-                    profile.archetype,
-                    resolved.block_id,
-                    resolved.zone_id,
-                )
-                spacing_footprints.append(
-                    PlacedBuildingFootprint(
-                        building_id=proposal.proposal_id,
-                        geometry=proposal.geometry,
-                        working_srid=context.working_srid,
+
+        # Compare alternative layouts of the same land, never stack them.
+        # Preserve legacy ordering and explicit source baseline accounting.
+        groups = _layout_groups(
+            sources, value.blocks, config.building,
+            enabled=config.compare_block_layouts and not value.source_baselines,
+        )
+        chosen_sources: list[_ResolvedBuildingSource] = []
+        compared_blocks = selected_blocks = 0
+        for group, whole_block in groups:
+            occupied = list(spacing_footprints)
+            results: list[BuildingSourceStageResult] = []
+            for resolved in group:
+                placed = place_source(resolved, tuple(occupied))
+                results.append(placed)
+                occupied.extend(_placed_footprints(placed, context.working_srid))
+            if whole_block is not None:
+                compared_blocks += 1
+                alternative = place_source(whole_block, tuple(spacing_footprints))
+                if _prefer_block_layout(
+                    results, alternative,
+                    target_by_zone[whole_block.zone_class].targets(
+                        site_area_m2=whole_block.site_area_m2,
+                    ),
+                ):
+                    group = (whole_block,)
+                    results = [alternative]
+                    selected_blocks += 1
+            for resolved, placed in zip(group, results, strict=True):
+                chosen_sources.append(resolved)
+                source_results.append(placed)
+                if placed.placement is None or placed.archetype is None:
+                    continue
+                for proposal in placed.placement.accepted:
+                    accepted.append(proposal)
+                    accepted_meta[proposal.proposal_id] = (
+                        resolved.zone_class, placed.archetype,
+                        resolved.block_id, resolved.zone_id,
                     )
-                )
+                spacing_footprints.extend(_placed_footprints(placed, context.working_srid))
 
         ordered_accepted = tuple(
             sorted(accepted, key=lambda item: item.proposal_id)
@@ -609,7 +638,7 @@ class BuildingStage:
             )
             for proposal in ordered_accepted
         )
-        total_site_area = math.fsum(source.site_area_m2 for source in sources)
+        total_site_area = math.fsum(source.site_area_m2 for source in chosen_sources)
         if total_site_area <= 0.0:
             raise ValueError("building stage requires positive total source area")
         total_area_baseline = BuildingAreaBaseline(
@@ -663,7 +692,7 @@ class BuildingStage:
                 StageDiagnostic(
                     code="buildings.completed",
                     message=(
-                        f"buildings completed: {len(sources)} sources, "
+                        f"buildings completed: {len(chosen_sources)} sources, "
                         f"{len(ordered_accepted)} accepted buildings, "
                         f"{unmet} unmet targets, {blocked} blocked envelopes"
                     ),
@@ -672,6 +701,11 @@ class BuildingStage:
                         if unmet or blocked
                         else StageDiagnosticLevel.INFO
                     ),
+                ),
+                StageDiagnostic(
+                    code="buildings.block_layout_comparison",
+                    message=f"Whole-block layouts selected: {selected_blocks}/{compared_blocks}",
+                    level=StageDiagnosticLevel.INFO,
                 ),
             ),
         )
@@ -743,6 +777,121 @@ def _choose_archetype_trial(trials: list[_ArchetypeTrial]) -> _ArchetypeTrial:
         (item for item in pool if item.floor_area >= 0.95 * best_area),
         key=lambda item: (item.mean_footprint, item.floor_area),
     )
+
+
+def _placed_footprints(
+    result: BuildingSourceStageResult, working_srid: int,
+) -> tuple[PlacedBuildingFootprint, ...]:
+    if result.placement is None:
+        return ()
+    return tuple(
+        PlacedBuildingFootprint(
+            building_id=item.proposal_id, geometry=item.geometry, working_srid=working_srid,
+        )
+        for item in result.placement.accepted
+    )
+
+
+def _prefer_block_layout(
+    parcels: list[BuildingSourceStageResult],
+    block: BuildingSourceStageResult,
+    targets: BuildingPlacementTargets,
+) -> bool:
+    if block.placement is None or not block.placement.accepted:
+        return False
+    old = tuple(
+        proposal for result in parcels if result.placement is not None
+        for proposal in result.placement.accepted
+    )
+    new = block.placement.accepted
+    if not old:
+        return True
+    old_area = math.fsum(item.footprint_area_m2 for item in old)
+    old_gfa = math.fsum(item.planning_floor_area_m2 for item in old)
+    new_area = math.fsum(item.footprint_area_m2 for item in new)
+    new_gfa = math.fsum(item.planning_floor_area_m2 for item in new)
+    old_coverage, old_far = old_area / targets.site_area_m2, old_gfa / targets.site_area_m2
+    old_met = (
+        targets.coverage_lower_bound - 1e-9 <= old_coverage
+        <= targets.coverage_upper_bound + 1e-9
+        and targets.far_lower_bound - 1e-9 <= old_far <= targets.far_upper_bound + 1e-9
+    )
+    new_met = block.placement.diagnostics.targets_met
+    if old_met and not new_met:
+        return False
+    if new_gfa < 0.95 * old_gfa or new_area < 0.95 * old_area:
+        return False
+    return (
+        new_met and not old_met
+        or new_area / len(new) > old_area / len(old) + 1e-9
+        or new_gfa > 1.05 * old_gfa
+    )
+
+
+def _layout_groups(
+    sources: tuple[_ResolvedBuildingSource, ...],
+    blocks: BlocksAndParcelsStageOutput,
+    config: BuildingConfig,
+    *,
+    enabled: bool,
+) -> tuple[tuple[tuple[_ResolvedBuildingSource, ...], _ResolvedBuildingSource | None], ...]:
+    """Offer a whole-block alternative only for complete homogeneous parcel partitions."""
+    if not enabled:
+        return tuple(((item,), None) for item in sources)
+    by_block: dict[str, list[_ResolvedBuildingSource]] = {}
+    for item in sources:
+        by_block.setdefault(item.block_id, []).append(item)
+    geometries = {
+        item.cleaned_block.block_id: item.cleaned_block.geometry
+        for item in blocks.association.blocks
+    }
+    alternatives: dict[str, _ResolvedBuildingSource] = {}
+    for block_id, group in by_block.items():
+        if len(group) < 2:
+            continue
+        first = group[0]
+        if any(
+            item.source.source_kind is not BuildingEnvelopeSourceKind.PARCEL
+            or item.zone_id != first.zone_id or item.zone_class is not first.zone_class
+            for item in group
+        ):
+            continue
+        if not any(
+            _scope_allows(profile.placement_scope, BuildingEnvelopeSourceKind.BLOCK)
+            for profile in config.eligible_archetypes(first.zone_class)
+        ):
+            continue
+        geometry = geometries[block_id]
+        partition = unary_union([item.source.geometry for item in group])
+        if not partition.equals(geometry) or not math.isclose(
+            math.fsum(item.site_area_m2 for item in group), geometry.area,
+            rel_tol=1e-9, abs_tol=1e-6,
+        ):
+            continue
+        # Never enlarge the union of buildable parcel masks.
+        mask = unary_union([item.mask.geometry for item in group])
+        alternatives[block_id] = _ResolvedBuildingSource(
+            source=BuildingEnvelopeSource(
+                block_id, BuildingEnvelopeSourceKind.BLOCK, geometry,
+                first.source.working_srid,
+            ),
+            mask=BuildingDevelopableMask(mask, first.source.working_srid),
+            block_id=block_id,
+            zone_id=first.zone_id,
+            zone_class=first.zone_class,
+            frontages=tuple(frontage for item in group for frontage in item.frontages),
+        )
+    groups: list[
+        tuple[tuple[_ResolvedBuildingSource, ...], _ResolvedBuildingSource | None]
+    ] = []
+    seen: set[str] = set()
+    for item in sources:
+        if item.block_id not in alternatives:
+            groups.append(((item,), None))
+        elif item.block_id not in seen:
+            groups.append((tuple(by_block[item.block_id]), alternatives[item.block_id]))
+            seen.add(item.block_id)
+    return tuple(groups)
 
 
 def _resolve_sources(
@@ -1168,6 +1317,7 @@ def _fingerprint(
         repr(config.orientation_policy),
         repr(config.spacing_policy),
         str(config.adaptive_archetype_selection),
+        str(config.compare_block_layouts),
         "|".join(evaluator_ids),
         "|".join(ref.source_ref for ref in snapshot.buildings),
     ]
