@@ -495,7 +495,9 @@ class BuildingStage:
                 block_id = item.cleaned_block.block_id
                 if block_id in frontages_by_block:
                     geometry = item.cleaned_block.geometry
-                    shared_origins[block_id] = (float(geometry.centroid.x), float(geometry.centroid.y))
+                    shared_origins[block_id] = (
+                        float(geometry.centroid.x), float(geometry.centroid.y),
+                    )
                     shared_axes[block_id] = block_layout_axis(
                         geometry, block_id=block_id,
                         working_srid=context.working_srid,
@@ -593,7 +595,8 @@ class BuildingStage:
                             working_srid=context.working_srid,
                             layout_axis=layout_axis,
                             grid_origin=(
-                                shared_origins[resolved.block_id] if layout_axis is not None else None
+                                shared_origins[resolved.block_id]
+                                if layout_axis is not None else None
                             ),
                         )
                         if value.reserved_school_sites:
