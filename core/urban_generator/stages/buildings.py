@@ -57,6 +57,7 @@ from core.urban_generator.buildings import (
     RectangularPointFootprintSpec,
     RectangularPointFootprintStrategy,
 )
+from core.urban_generator.buildings.placement import frontages_on_envelope
 from core.urban_generator.domain import (
     RunContext,
     RunMode,
@@ -920,9 +921,12 @@ def _proposals_for_source(
             0,
         )
 
+    buildable = envelope.buildable_geometry
+    if buildable is None:
+        raise ValueError("READY envelope must carry buildable geometry")
     candidates = candidate_generator.generate(
         envelope,
-        frontages=resolved.frontages,
+        frontages=frontages_on_envelope(buildable, resolved.frontages),
     )
     frontage_axes = tuple(
         BuildingOrientationAxis(

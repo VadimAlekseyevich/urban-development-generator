@@ -13,13 +13,16 @@ from core.urban_generator.buildings.envelope import (
     BuildingEnvelopeStatus,
 )
 from core.urban_generator.domain.crs import require_working_crs
+from core.urban_generator.domain.geometry_precision import (
+    BOUNDARY_POSITION_TOLERANCE_M,
+    line_on_boundary,
+)
 
 DEFAULT_MAX_GRID_SCAN_CELLS = 250_000
 DEFAULT_MAX_FRONTAGE_SAMPLES = 50_000
 DEFAULT_MAX_PLACEMENT_CANDIDATES = 50_000
 
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:._-]{0,255}$")
-_BOUNDARY_TOLERANCE_M = 1e-6
 
 
 class BuildingPlacementCandidateError(ValueError):
@@ -322,11 +325,9 @@ class BuildingPlacementCandidateGenerator:
             raise BuildingPlacementCandidateError(
                 "frontages must contain BuildingPlacementFrontage values"
             )
+        boundary = geometry.boundary
         for frontage in frontages:
-            off_boundary = float(
-                frontage.geometry.difference(geometry.boundary).length
-            )
-            if off_boundary > _BOUNDARY_TOLERANCE_M:
+            if not line_on_boundary(frontage.geometry, boundary):
                 raise BuildingPlacementCandidateError(
                     f"frontage {frontage.road_id!r} must lie on envelope boundary"
                 )
@@ -383,9 +384,42 @@ class BuildingPlacementCandidateGenerator:
             for distance in distances:
                 raw = frontage.geometry.interpolate(distance)
                 point = Point(float(raw.x), float(raw.y))
-                if geometry.boundary.distance(point) <= _BOUNDARY_TOLERANCE_M:
+                if geometry.boundary.distance(point) <= BOUNDARY_POSITION_TOLERANCE_M:
                     samples.append((point, frontage.road_id))
         return tuple(samples), sample_count
+
+
+def frontages_on_envelope(
+    geometry: BaseGeometry,
+    frontages: tuple[BuildingPlacementFrontage, ...],
+) -> tuple[BuildingPlacementFrontage, ...]:
+    """Keep road-backed frontage only where it survives envelope clipping.
+
+    A setback or HARD exclusion can remove the original parcel boundary.
+    Use exact linear overlap for partial matches, not a proximity buffer that
+    would invent frontage at transverse crossings. Grid placement remains
+    available when no road-backed envelope boundary survives.
+    """
+    boundary = geometry.boundary
+    retained: list[BuildingPlacementFrontage] = []
+    for frontage in frontages:
+        if line_on_boundary(frontage.geometry, boundary):
+            retained.append(frontage)
+            continue
+        overlap = frontage.geometry.intersection(boundary)
+        for part in _linear_parts(overlap):
+            if part.length > BOUNDARY_POSITION_TOLERANCE_M and line_on_boundary(part, boundary):
+                retained.append(BuildingPlacementFrontage(road_id=frontage.road_id, geometry=part))
+    unique = {(item.road_id, item.geometry.wkb_hex): item for item in retained}
+    return tuple(unique[key] for key in sorted(unique))
+
+
+def _linear_parts(geometry: BaseGeometry) -> tuple[LineString, ...]:
+    if isinstance(geometry, LineString):
+        return (geometry,) if not geometry.is_empty else ()
+    if geometry.geom_type in {"MultiLineString", "GeometryCollection"}:
+        return tuple(part for child in geometry.geoms for part in _linear_parts(child))
+    return ()
 
 
 def _axis_samples(minimum: float, maximum: float, spacing: float) -> tuple[float, ...]:

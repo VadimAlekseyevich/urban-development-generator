@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import pytest
-from shapely.geometry import LineString, MultiPolygon, box
+from shapely.geometry import LineString, MultiPolygon, Polygon, box
+from shapely.ops import substring
 
 from core.urban_generator.buildings import (
     BuildingEnvelopeResult,
@@ -13,6 +14,8 @@ from core.urban_generator.buildings import (
     BuildingPlacementCandidatePolicy,
     BuildingPlacementFrontage,
 )
+
+from core.urban_generator.buildings.placement import frontages_on_envelope
 
 WORKING_SRID = 3857
 
@@ -235,3 +238,56 @@ def test_candidate_policy_and_geometry_contracts_reject_invalid_inputs() -> None
         ),
     ).generate(_ready_envelope(multipolygon))
     assert len(result.candidates) >= 1
+
+
+def test_diagonal_frontage_roundoff_is_accepted_by_building_placement() -> None:
+    geometry = Polygon([
+        (540000, 6050000), (540037, 6050013),
+        (540037, 6050043), (540000, 6050030),
+    ])
+    edge = LineString(list(geometry.exterior.coords)[:2])
+    segment = substring(edge, 0.2, 0.8, normalized=True)
+    frontage = BuildingPlacementFrontage(road_id="road:diagonal", geometry=segment)
+    assert frontages_on_envelope(geometry, (frontage,)) == (frontage,)
+    result = BuildingPlacementCandidateGenerator(
+        working_srid=WORKING_SRID,
+        policy=BuildingPlacementCandidatePolicy(
+            include_grid=False, frontage_spacing_m=10,
+        ),
+    ).generate(_ready_envelope(geometry), frontages=(frontage,))
+    assert result.diagnostics.frontage_candidate_count == 2
+    assert all(geometry.boundary.distance(item.point) <= 1e-6 for item in result.candidates)
+
+
+def test_clipped_frontage_preserves_road_identity_without_inventing_segments() -> None:
+    frontage = BuildingPlacementFrontage(
+        road_id="road:front", geometry=LineString(((0, 0), (40, 0))),
+    )
+    clipped = box(10, 0, 30, 20)
+    retained = frontages_on_envelope(clipped, (frontage,))
+    assert len(retained) == 1
+    assert retained[0].road_id == frontage.road_id
+    assert retained[0].geometry.equals(LineString(((10, 0), (30, 0))))
+    result = BuildingPlacementCandidateGenerator(
+        working_srid=WORKING_SRID,
+    ).generate(_ready_envelope(clipped), frontages=retained)
+    assert result.diagnostics.frontage_candidate_count > 0
+    inset = box(1, 1, 39, 19)
+    assert frontages_on_envelope(inset, (frontage,)) == ()
+    grid = BuildingPlacementCandidateGenerator(
+        working_srid=WORKING_SRID,
+    ).generate(_ready_envelope(inset), frontages=())
+    assert grid.diagnostics.grid_candidate_count > 0
+    assert grid.diagnostics.frontage_candidate_count == 0
+
+
+def test_transverse_crossing_is_not_envelope_frontage() -> None:
+    geometry = box(0, 0, 40, 20)
+    chord = BuildingPlacementFrontage(
+        road_id="road:cross", geometry=LineString(((0, 10), (40, 10))),
+    )
+    assert frontages_on_envelope(geometry, (chord,)) == ()
+    with pytest.raises(BuildingPlacementCandidateError, match="must lie on envelope boundary"):
+        BuildingPlacementCandidateGenerator(working_srid=WORKING_SRID).generate(
+            _ready_envelope(geometry), frontages=(chord,),
+        )

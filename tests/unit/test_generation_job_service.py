@@ -27,6 +27,7 @@ from backend.app.application.generation import (
     generation_retry_delay_seconds,
 )
 from core.urban_generator.blocks import BlockMetricsError
+from core.urban_generator.buildings import BuildingPlacementCandidateError
 from core.urban_generator.domain import (
     ArtifactRef,
     ArtifactStat,
@@ -579,6 +580,19 @@ def test_known_block_geometry_error_is_visible_in_run_failure() -> None:
         ).run(run_id=RUN_ID)
     assert isinstance(store.failure_error, PermanentError)
     assert "BlockMetricsError: zero rectangle side" in store.failure_error.message
+
+
+def test_known_building_geometry_error_is_visible_in_run_failure() -> None:
+    runtime, _ = _runtime((
+        DummyStage("buildings", failure=BuildingPlacementCandidateError("off boundary")),
+    ))
+    store = FakeStateStore()
+    with pytest.raises(GenerationExecutionError):
+        GenerationJobService(
+            state_store=store, runtime_factory=StaticFactory(runtime)
+        ).run(run_id=RUN_ID)
+    assert isinstance(store.failure_error, PermanentError)
+    assert "BuildingPlacementCandidateError: off boundary" in store.failure_error.message
 
 
 class TransientAssemblyFactory:

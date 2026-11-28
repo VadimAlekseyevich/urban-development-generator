@@ -19,6 +19,19 @@ from core.urban_generator.blocks import (
     ParcelSubdivisionError,
     SliverCleanupError,
 )
+from core.urban_generator.buildings import (
+    BarFootprintError,
+    BuildingAreaMetricsError,
+    BuildingAttributeAssignmentError,
+    BuildingConfigError,
+    BuildingEnvelopeError,
+    BuildingFootprintError,
+    BuildingOrientationError,
+    BuildingPlacementCandidateError,
+    BuildingPlacementConvergenceError,
+    BuildingSpacingError,
+    PerimeterCourtyardFootprintError,
+)
 from core.urban_generator.domain import PipelineContext, StageResult
 from core.urban_generator.domain.errors import (
     CancelledError,
@@ -49,11 +62,29 @@ _PUBLIC_GEOMETRY_ERRORS = (
 )
 
 
+_PUBLIC_BUILDING_ERRORS = (
+    BarFootprintError,
+    BuildingAreaMetricsError,
+    BuildingAttributeAssignmentError,
+    BuildingConfigError,
+    BuildingEnvelopeError,
+    BuildingFootprintError,
+    BuildingOrientationError,
+    BuildingPlacementCandidateError,
+    BuildingPlacementConvergenceError,
+    BuildingSpacingError,
+    PerimeterCourtyardFootprintError,
+)
+
+
 def _public_stage_error(exc: Exception, stage_name: str | None) -> PermanentError:
     message = f"generation execution failed at stage: {stage_name or 'assembly'}"
     # Domain geometry validation messages are intended for diagnostics.
     # Do not expose arbitrary infrastructure exceptions, SQL or tracebacks.
-    if stage_name == "blocks_and_parcels" and isinstance(exc, _PUBLIC_GEOMETRY_ERRORS):
+    if (
+        (stage_name == "blocks_and_parcels" and isinstance(exc, _PUBLIC_GEOMETRY_ERRORS))
+        or (stage_name == "buildings" and isinstance(exc, _PUBLIC_BUILDING_ERRORS))
+    ):
         reason = " ".join(str(exc).split())[:500]
         return PermanentError(f"{message}: {type(exc).__name__}: {reason}")
     return PermanentError(message)

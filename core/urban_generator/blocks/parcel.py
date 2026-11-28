@@ -8,6 +8,7 @@ from shapely.geometry import LineString, MultiLineString, MultiPolygon, Polygon
 from shapely.geometry.base import BaseGeometry
 
 from core.urban_generator.domain.crs import require_working_crs
+from core.urban_generator.domain.geometry_precision import line_on_boundary
 from core.urban_generator.zoning.config import ZoneClass
 
 PLANNING_PARCEL_SEMANTICS = "planning_lot_non_cadastral"
@@ -17,7 +18,6 @@ _AREA_REL_TOLERANCE = 1e-9
 _AREA_ABS_TOLERANCE_M2 = 1e-6
 _LENGTH_REL_TOLERANCE = 1e-9
 _LENGTH_ABS_TOLERANCE_M = 1e-6
-_BOUNDARY_POSITION_TOLERANCE_M = 1e-6
 
 
 class ParcelDomainError(ValueError):
@@ -100,24 +100,14 @@ class PlanningParcel:
             raise ParcelDomainError("frontages must be unique")
 
         parcel_boundary = self.geometry.boundary
-        boundary_band: BaseGeometry | None = None
         for frontage in self.frontages:
             tolerance_m = max(
                 _LENGTH_ABS_TOLERANCE_M,
                 frontage.length_m * _LENGTH_REL_TOLERANCE,
             )
-            off_boundary_length_m = float(
-                frontage.geometry.difference(parcel_boundary).length
-            )
-            if off_boundary_length_m <= tolerance_m:
-                continue
-            # Overlay can round new vertices off their original diagonal edge.
-            # Exact line difference then reports the entire frontage as outside.
-            # Require the whole segment (not just its endpoints) to remain within
-            # a fixed micrometre-wide metric tolerance; do not move either geometry.
-            if boundary_band is None:
-                boundary_band = parcel_boundary.buffer(_BOUNDARY_POSITION_TOLERANCE_M)
-            if not boundary_band.covers(frontage.geometry):
+            if not line_on_boundary(
+                frontage.geometry, parcel_boundary, length_tolerance_m=tolerance_m,
+            ):
                 raise ParcelDomainError(
                     f"frontage for road {frontage.road_id!r} must lie on parcel boundary"
                 )
