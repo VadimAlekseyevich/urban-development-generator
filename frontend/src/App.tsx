@@ -20,6 +20,7 @@ import { DemographyPanel } from './DemographyPanel'
 import { InfrastructurePanel } from './InfrastructurePanel'
 import { LayerTree } from './LayerTree'
 import { LocalDemoPanel } from './LocalDemoPanel'
+import { DEFAULT_RYAZAN_AREA, rectangle, rectangleGeometry, ryazanAreaError } from './territorySelection'
 import { MetricsDashboard } from './MetricsDashboard'
 import { RoadsPanel } from './RoadsPanel'
 import { ProjectPanel } from './ProjectPanel'
@@ -55,6 +56,7 @@ import {
   type GeoJsonFeature,
   type GeoJsonFeatureCollection,
   type GeoJsonGeometry,
+  type Position,
   type ProjectBoundaryResponse,
   type SourceLayerApiName,
   type SourceLayerKey,
@@ -184,6 +186,11 @@ function App() {
   const [contextError, setContextError] = useState<string | null>(null)
   const [apiStatus, setApiStatus] = useState<ApiStatus>('checking')
   const [mapReady, setMapReady] = useState(false)
+  const [demoBounds, setDemoBounds] = useState<Bounds>(DEFAULT_RYAZAN_AREA)
+  const [drawing, setDrawing] = useState(false)
+  const [firstCorner, setFirstCorner] = useState<Position | null>(null)
+  const [drawError, setDrawError] = useState<string | null>(null)
+  const drawingRef = useRef(false)
   const [loadStatus, setLoadStatus] = useState<LoadStatus>('idle')
   const [loadMessage, setLoadMessage] = useState('Укажите Project ID и DatasetVersion ID.')
   const visibility = useLayerVisibilitySnapshot()
@@ -222,10 +229,20 @@ function App() {
 
     map.on('load', () => {
       addSourceLayers(map)
+      map.addSource('demo-area-draft', { type: 'geojson', data: EMPTY_FEATURE_COLLECTION })
+      map.addLayer({
+        id: 'demo-area-fill', source: 'demo-area-draft', type: 'fill',
+        paint: { 'fill-color': '#2563eb', 'fill-opacity': 0.15 },
+      })
+      map.addLayer({
+        id: 'demo-area-line', source: 'demo-area-draft', type: 'line',
+        paint: { 'line-color': '#2563eb', 'line-width': 3, 'line-dasharray': [2, 2] },
+      })
       setMapReady(true)
     })
 
     map.on('click', (event) => {
+      if (drawingRef.current) return
       const layers = Object.keys(MAP_LAYER_TO_SOURCE).filter((id) => map.getLayer(id))
       const feature = map.queryRenderedFeatures(event.point, { layers })[0]
       if (!feature) {
@@ -237,6 +254,10 @@ function App() {
     })
 
     map.on('mousemove', (event) => {
+      if (drawingRef.current) {
+        map.getCanvas().style.cursor = 'crosshair'
+        return
+      }
       const layers = Object.keys(MAP_LAYER_TO_SOURCE).filter((id) => map.getLayer(id))
       const hasHit = map.queryRenderedFeatures(event.point, { layers }).length > 0
       map.getCanvas().style.cursor = hasHit ? 'pointer' : ''
@@ -435,7 +456,65 @@ function App() {
     window.history.replaceState({}, '', url)
   }
 
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !mapReady) return
+    const source = map.getSource('demo-area-draft') as GeoJSONSource
+    source.setData(view === 'data' ? featureCollectionOf({
+      type: 'Feature', id: 'demo-area', geometry: rectangleGeometry(demoBounds), properties: {},
+    }) : EMPTY_FEATURE_COLLECTION)
+  }, [mapReady, demoBounds, view])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !drawing) return
+    const onClick = (event: maplibregl.MapMouseEvent) => {
+      const point: Position = [event.lngLat.lng, event.lngLat.lat]
+      if (!firstCorner) {
+        setFirstCorner(point)
+        setDrawError(null)
+        return
+      }
+      const next = rectangle(firstCorner, point)
+      const error = ryazanAreaError(next)
+      if (error) {
+        setDrawError(error)
+        setFirstCorner(null)
+        return
+      }
+      setDemoBounds(next)
+      setDrawError(null)
+      setFirstCorner(null)
+      drawingRef.current = false
+      setDrawing(false)
+    }
+    map.getCanvas().style.cursor = 'crosshair'
+    map.on('click', onClick)
+    return () => {
+      map.off('click', onClick)
+      map.getCanvas().style.cursor = ''
+    }
+  }, [drawing, firstCorner])
+
+  function cancelDrawing(): void {
+    drawingRef.current = false
+    setDrawing(false)
+    setFirstCorner(null)
+    setDrawError(null)
+  }
+
+  function startDrawing(): void {
+    const map = mapRef.current
+    if (!map || !mapReady) return
+    drawingRef.current = true
+    setDrawing(true)
+    setFirstCorner(null)
+    setDrawError(null)
+    fitMap(map, demoBounds)
+  }
+
   function chooseProject(nextProjectId: string): void {
+    cancelDrawing()
     const next = selectProject(selection, nextProjectId)
     setProjectId(next.projectId ?? '')
     setDatasetVersionId(next.datasetVersionId ?? '')
@@ -446,6 +525,7 @@ function App() {
   }
 
   function openDemo(nextProjectId: string, versionIds: string[]): void {
+    cancelDrawing()
     setDemoInputs({ projectId: nextProjectId, ids: [...versionIds] })
     const next = selectDatasetVersion(selectProject(selection, nextProjectId), versionIds[0])
     setProjectId(next.projectId ?? '')
@@ -457,6 +537,7 @@ function App() {
   }
 
   function chooseVersion(versionId: string): void {
+    cancelDrawing()
     const next = selectDatasetVersion(selection, versionId)
     setDatasetVersionId(next.datasetVersionId ?? '')
     setContextError(null)
@@ -466,6 +547,7 @@ function App() {
   }
 
   function changeView(nextView: WorkspaceView): void {
+    cancelDrawing()
     setView(nextView)
     commitWorkspace(selection, nextView)
   }
@@ -542,7 +624,11 @@ function App() {
         />
 
         <div className="workspace-section" hidden={view !== 'data'} aria-label="Данные и проекты">
-        <LocalDemoPanel apiBase={API_BASE} onOpen={openDemo} />
+        <LocalDemoPanel apiBase={API_BASE} onOpen={openDemo}
+          bounds={demoBounds} mapReady={mapReady} drawing={drawing}
+          drawingHint={firstCorner ? 'Укажите противоположный угол.' : 'Укажите первый угол участка.'}
+          drawError={drawError} onDraw={startDrawing} onCancelDraw={cancelDrawing}
+          onDefault={() => { cancelDrawing(); setDemoBounds(DEFAULT_RYAZAN_AREA); if (mapRef.current) fitMap(mapRef.current, DEFAULT_RYAZAN_AREA) }} />
         <section className="panel" aria-label="Как начать">
           <h2>1. Подготовьте территорию</h2>
           <p className="helper-text">Создайте или выберите проект, сохраните границу территории и импортируйте исходные слои. Для Рязани рабочая система координат — EPSG:32637.</p>

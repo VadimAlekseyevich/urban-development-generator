@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react'
+import type { Bounds } from './sourceLayers'
+import { DEFAULT_RYAZAN_AREA } from './territorySelection'
 
 type DemoState = {
   status: 'idle' | 'preparing' | 'importing' | 'ready' | 'failed' | 'interrupted'
   attempt_id?: string
+  bbox?: Bounds
   project_id?: string
   dataset_version_ids?: string[]
   error?: string
@@ -15,6 +18,14 @@ type DemoState = {
 type Props = {
   apiBase: string
   onOpen: (projectId: string, versionIds: string[]) => void
+  bounds: Bounds
+  mapReady: boolean
+  drawing: boolean
+  drawingHint: string
+  drawError: string | null
+  onDraw: () => void
+  onCancelDraw: () => void
+  onDefault: () => void
 }
 
 const LABELS: Record<DemoState['status'], string> = {
@@ -26,7 +37,8 @@ const LABELS: Record<DemoState['status'], string> = {
   interrupted: 'Подготовка прервана перезапуском сервера.',
 }
 
-export function LocalDemoPanel({ apiBase, onOpen }: Props) {
+export function LocalDemoPanel({ apiBase, onOpen, bounds, mapReady, drawing, drawingHint,
+  drawError, onDraw, onCancelDraw, onDefault }: Props) {
   const [state, setState] = useState<DemoState | null>(null)
   const [disabled, setDisabled] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -62,16 +74,16 @@ export function LocalDemoPanel({ apiBase, onOpen }: Props) {
   }, [url])
 
   async function start() {
-    if (busy) return
+    if (busy || drawing) return
     setBusy(true)
     setError(null)
     try {
       const response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ confirm: true }),
+        body: JSON.stringify({ confirm: true, bbox: bounds }),
       })
-      if (!response.ok) throw new Error('HTTP ' + response.status)
+      if (!response.ok) throw new Error('HTTP ' + response.status + ': ' + (await response.text()).slice(0, 200))
       setState(await response.json() as DemoState)
     } catch (caught) {
       setError(String(caught))
@@ -82,18 +94,31 @@ export function LocalDemoPanel({ apiBase, onOpen }: Props) {
 
   if (disabled) return null
   const running = state?.status === 'preparing' || state?.status === 'importing'
-  const ready = state?.status === 'ready' && Boolean(state.project_id && state.dataset_version_ids?.length)
+  const sameArea = (state?.bbox ?? DEFAULT_RYAZAN_AREA).every((value, i) => value === bounds[i])
+  const ready = state?.status === 'ready' && sameArea && Boolean(state.project_id && state.dataset_version_ids?.length)
   return (
     <section className="panel" aria-label="Реальные данные Рязани">
       <div className="section-heading">
         <h2>Быстрый старт: Рязань</h2>
       </div>
       <p className="helper-text">
-        Пробный участок города. Дороги, здания, землепользование и высоты из реальных
+        Выберите участок Рязани. Дороги, здания, землепользование и высоты из реальных
         источников. Первое скачивание OSM может занимать значительное время и место на диске.
       </p>
+      <div className="upload-button-row">
+        <button className="button" type="button" disabled={!mapReady || busy || running}
+          onClick={drawing ? onCancelDraw : onDraw}>
+          {drawing ? 'Отменить выбор' : 'Выбрать участок на карте'}
+        </button>
+        <button className="button" type="button" disabled={!mapReady || busy || running}
+          onClick={onDefault}>Пример участка</button>
+      </div>
+      {drawing && <p className="helper-text" role="status">{drawingHint}</p>}
+      {drawError && <p role="alert" className="form-error">{drawError}</p>}
+      <p className="helper-text">Участок: {bounds.map(value => value.toFixed(5)).join(', ')}</p>
       <p role="status" className="helper-text">
-        {state ? LABELS[state.status] : 'Проверка готовности…'}
+        {state?.status === 'ready' && !sameArea ? 'Выбран новый участок.' :
+          state ? LABELS[state.status] : 'Проверка готовности…'}
       </p>
       {running && (state?.layers_total
         ? <progress aria-label="Импорт слоёв" max={state.layers_total} value={state.layers_ready ?? 0} />
@@ -121,7 +146,7 @@ export function LocalDemoPanel({ apiBase, onOpen }: Props) {
         Открыть проект и перейти к генерации
       </button>}
       {!ready && <button className="button button-primary" type="button"
-        disabled={!state || busy || running} onClick={() => { void start() }}>
+        disabled={!state || busy || running || drawing} onClick={() => { void start() }}>
         {state?.status === 'failed' || state?.status === 'interrupted'
           ? 'Повторить подготовку' : 'Загрузить данные Рязани'}
       </button>}

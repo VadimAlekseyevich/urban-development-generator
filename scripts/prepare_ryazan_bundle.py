@@ -29,13 +29,13 @@ from backend.app.services.osm_pbf_reader import (
     OsmFeatureCategory,
 )
 from backend.app.services.osm_road_semantics import OsmRoadSemanticsNormalizer
+from backend.app.services.ryazan_bounds import DEFAULT_BBOX, RYAZAN_BBOX, validate_bbox
 from scripts.import_demo_bundle import inspect_bundle, sha256
 
 GEOFABRIK_URL = (
     "https://download.geofabrik.de/russia/"
     "central-fed-district-latest.osm.pbf"
 )
-RYAZAN_BBOX = (39.50, 54.50, 39.95, 54.75)
 TAG_COLUMNS = (
     "access",
     "aeroway",
@@ -82,9 +82,6 @@ TAG_COLUMNS = (
     "width",
 )
 
-# Approx. 0.65 km² in western Ryazan. An illustrative rectangle, not a
-# surveyed development site or administrative boundary. Override with --bbox.
-DEFAULT_BBOX = (39.640, 54.650, 39.653, 54.657)
 DEM_TILE = "Copernicus_DSM_COG_10_N54_00_E039_00_DEM"
 DEM_URL = f"https://copernicus-dem-30m.s3.amazonaws.com/{DEM_TILE}/{DEM_TILE}.tif"
 MAX_DOWNLOAD_BYTES = 2 * 1024**3
@@ -96,17 +93,6 @@ SPECS = (
     ("water_polygons.geojson", "multipolygons", OsmFeatureCategory.WATER),
     ("facilities.geojson", "points", OsmFeatureCategory.POI),
 )
-
-
-def validate_bbox(bounds: tuple[float, float, float, float]) -> None:
-    west, south, east, north = bounds
-    if not all(math.isfinite(value) for value in bounds):
-        raise ValueError("Bounds must be finite")
-    w, s, e, n = RYAZAN_BBOX
-    if not (w <= west < east <= e and s <= south < north <= n):
-        raise ValueError("Use a rectangle inside the supported Ryazan download area")
-    if east - west > 0.05 or north - south > 0.03:
-        raise ValueError("Choose a neighbourhood, not the entire city")
 
 
 def download(url: str, path: Path) -> None:

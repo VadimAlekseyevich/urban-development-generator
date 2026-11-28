@@ -15,6 +15,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from pydantic import BaseModel
 
 from backend.app.core.config import settings
+from backend.app.services.ryazan_bounds import DEFAULT_BBOX, validate_bbox
 
 router = APIRouter(prefix="/local-demo/ryazan", tags=["local-demo"])
 logger = logging.getLogger(__name__)
@@ -25,6 +26,7 @@ _ACTIVE_STATES = {"preparing", "importing"}
 
 class StartDemo(BaseModel):
     confirm: Literal[True]
+    bbox: tuple[float, float, float, float] = DEFAULT_BBOX
 
 
 def _root() -> Path:
@@ -69,22 +71,25 @@ def _run(module: str, args: list[str], log: Path, timeout: int) -> None:
         )
 
 
-def _execute(attempt_id: str) -> None:
+def _execute(attempt_id: str, bounds: tuple[float, float, float, float]) -> None:
     global _active
     root = _root()
-    directory = root / "ryazan"
     attempt = root / "attempts" / attempt_id
-    state: dict[str, Any] = {"status": "preparing", "attempt_id": attempt_id}
+    directory = attempt / "bundle"
+    state: dict[str, Any] = {
+        "status": "preparing", "attempt_id": attempt_id, "bbox": list(bounds),
+    }
     try:
         attempt.mkdir(parents=True)
         log = attempt / "process.log"
-        if not directory.exists():
-            _run("scripts.prepare_ryazan_bundle", [
-                "--cache", str(root / "cache"),
-                "--output", str(directory),
-            ], log, 2400)
-        if not (directory / "sources.json").is_file():
-            raise RuntimeError("Prepared bundle does not contain source provenance")
+        _run("scripts.prepare_ryazan_bundle", [
+            "--cache", str(root / "cache"),
+            "--output", str(directory),
+            "--bbox", *(str(value) for value in bounds),
+        ], log, 2400)
+        provenance = json.loads((directory / "sources.json").read_text(encoding="utf-8"))
+        if provenance.get("bbox") != list(bounds):
+            raise RuntimeError("Prepared bundle boundary does not match the requested area")
         state["status"] = "importing"
         with _lock:
             _save(state)
@@ -159,7 +164,7 @@ def status() -> dict[str, Any]:
 
 @router.post("", status_code=202)
 def start(
-    request: Request, _payload: StartDemo, tasks: BackgroundTasks,
+    request: Request, payload: StartDemo, tasks: BackgroundTasks,
 ) -> dict[str, Any]:
     global _active
     _require_enabled()
@@ -169,15 +174,23 @@ def start(
         raise HTTPException(403, "Local browser origin required")
     if origin not in settings.cors_origin_list:
         raise HTTPException(403, "Origin is not configured")
+    try:
+        validate_bbox(payload.bbox)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    bounds = list(payload.bbox)
     with _lock:
-        if _active:
-            return _read()
         current = _read()
-        if current["status"] == "ready":
+        same_area = current.get("bbox", list(DEFAULT_BBOX)) == bounds
+        if _active:
+            if not same_area:
+                raise HTTPException(409, "Another area is being prepared")
+            return current
+        if current["status"] == "ready" and same_area:
             return current
         attempt_id = uuid4().hex
-        state = {"status": "preparing", "attempt_id": attempt_id}
+        state = {"status": "preparing", "attempt_id": attempt_id, "bbox": bounds}
         _save(state)
         _active = True
-        tasks.add_task(_execute, attempt_id)
+        tasks.add_task(_execute, attempt_id, payload.bbox)
         return state
