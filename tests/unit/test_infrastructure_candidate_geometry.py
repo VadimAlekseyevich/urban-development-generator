@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from shapely.affinity import rotate, translate
-from shapely.geometry import box
+from shapely.geometry import Polygon, box
 from shapely.strtree import STRtree
 
 from core.urban_generator.demography import DemographicDemandCategory
@@ -362,3 +364,33 @@ def test_school_layout_fits_rotated_site_and_rejects_narrow_site() -> None:
     legacy = builder.build(candidates, infrastructure_type=_type())
     assert len(legacy.candidates) == 2
     assert all(item.school_building is None for item in legacy.candidates)
+
+
+def test_campus_layout_fits_capacity_and_preserves_open_space() -> None:
+    candidates = _result((
+        _candidate(InfrastructureCandidateSource.BLOCK, "wide",
+                   geometry=rotate(box(0, 0, 80, 65), 27)),
+        _candidate(InfrastructureCandidateSource.BLOCK, "triangle",
+                   geometry=Polygon(((100, 0), (200, 0), (150, 100)))),
+        _candidate(InfrastructureCandidateSource.BLOCK, "narrow",
+                   geometry=box(300, 0, 320, 250)),
+    ))
+    policy = replace(_type(target_site_area_m2=5000), capacity=200,
+                     minimum_site_area_m2=2500)
+    builder = InfrastructureCandidateGeometryBuilder()
+    result = builder.build(
+        candidates, infrastructure_type=policy,
+        design_school_buildings=True, school_campus_layout=True,
+    )
+    assert len(result.candidates) == 1
+    school = result.candidates[0]
+    assert school.source_id == "wide"
+    assert school.school_building is not None and school.site_geometry is not None
+    assert 800 <= school.school_building.area <= 0.45 * school.site_area_m2
+    assert school.school_building.area > 648
+    assert school.site_geometry.buffer(-3, join_style="mitre").covers(school.school_building)
+    assert school.school_layout_version == "conceptual-campus-v2"
+    assert builder.build(
+        candidates, infrastructure_type=policy,
+        design_school_buildings=True, school_campus_layout=True,
+    ) == result

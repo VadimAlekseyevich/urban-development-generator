@@ -222,7 +222,7 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
     if p.building_profile == "urban":
         # Reuse the existing footprint strategies. Larger bars have a smaller
         # alternative for constrained parcels; point remains the compact fallback.
-        building_version = "neighbourhood-urban-v1"
+        building_version = "neighbourhood-urban-v2"
         specs = (specs[0], BuildingArchetypeStageSpec(
             archetype=BuildingArchetype.BAR,
             footprint_spec=BarFootprintSpec(length_m=48, depth_m=12),
@@ -249,6 +249,7 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
                 placement_scope=BuildingPlacementScope.BLOCK,
                 allowed_zones=(ZoneClass.RESIDENTIAL, ZoneClass.MIXED),
             ),)
+            footprint = replace(footprint, require_usable_court=True)
             specs += (BuildingArchetypeStageSpec(
                 archetype=archetype, footprint_spec=footprint,
                 alternative_footprint_specs=tuple(
@@ -291,7 +292,8 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
         # Exploratory scenario assumptions, not statutory school requirements.
         # The existing child group is 0–17; 0.65 is a school-age demand proxy.
         infrastructure_types += (InfrastructureType(
-            version="neighbourhood-school-v1", code="school.general",
+            version=("neighbourhood-school-v2" if p.building_profile == "urban"
+                     else "neighbourhood-school-v1"), code="school.general",
             category=InfrastructureCategory.EDUCATION,
             demand_model=InfrastructureDemandModel(
                 signal=DemographicDemandCategory.AGE_GROUP,
@@ -299,7 +301,8 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
             ),
             capacity=200, max_network_distance_m=1000,
             allowed_zones=(ZoneClass.PUBLIC, ZoneClass.MIXED),
-            minimum_site_area_m2=1500, target_site_area_m2=3000,
+            minimum_site_area_m2=2500 if p.building_profile == "urban" else 1500,
+            target_site_area_m2=5000 if p.building_profile == "urban" else 3000,
             candidate_policy=InfrastructureCandidatePolicy(
                 sources=(InfrastructureCandidateSource.BLOCK, InfrastructureCandidateSource.PARCEL),
             ),
@@ -430,6 +433,7 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
             snap_policy=InfrastructureNetworkSnapPolicy(max_snap_distance_m=100),
             mapping_rules=mapping_rules,
             design_school_buildings=p.building_profile == "urban",
+            school_campus_layout=p.building_profile == "urban",
         )),
         ("final_validation", FinalValidationStageConfig(hard_bounds=(
             AggregateMetricBound(RawMetricId.BUILDINGS_COVERAGE_RATIO, minimum=0, maximum=1),

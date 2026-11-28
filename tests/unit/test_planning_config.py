@@ -250,6 +250,8 @@ def test_urban_profile_reuses_all_implemented_geometry_strategies() -> None:
     for item in buildings["archetype_specs"]:
         if item["archetype"] in ("perimeter", "courtyard"):
             assert len(item["alternative_footprint_specs"]) == 3
+            assert item["footprint_spec"]["require_usable_court"] is True
+            assert all(spec["require_usable_court"] for spec in item["alternative_footprint_specs"])
     assert all(item["placement_scope"] == "block"
                for item in buildings["building"]["archetypes"]
                if item["archetype"] in ("perimeter", "courtyard"))
@@ -264,3 +266,15 @@ def test_school_reservation_enabled_only_in_current_school_scenario() -> None:
             building_profile=profile, infrastructure_profile=infrastructure,
         ))
         assert config["stages"]["buildings"]["config"]["reserve_school_sites"] is expected
+
+
+def test_current_school_configuration_uses_larger_campus_not_legacy_sizes() -> None:
+    for profile, minimum, target in (("urban", 2500, 5000), ("mixed", 1500, 3000)):
+        config = build_planning_config(PlanningParameters(
+            building_profile=profile, infrastructure_profile="clinic_school",
+        ))["stages"]["infrastructure"]["config"]
+        assert config["school_campus_layout"] is (profile == "urban")
+        school = next(item for item in config["infrastructure_types"]
+                      if item["code"] == "school.general")
+        assert school["minimum_site_area_m2"] == minimum
+        assert school["target_site_area_m2"] == target

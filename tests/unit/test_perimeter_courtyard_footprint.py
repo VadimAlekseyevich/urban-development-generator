@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
-from shapely.geometry import MultiPolygon, Point, box
+from shapely.affinity import rotate
+from shapely.geometry import MultiPolygon, Point, Polygon, box
 
 from core.urban_generator.buildings import (
     BuildingEnvelopeResult,
@@ -226,3 +229,28 @@ def test_perimeter_courtyard_specs_validate_metric_and_opening_contracts() -> No
         )
     with pytest.raises(ValueError, match="not projected"):
         PerimeterCourtyardFootprintStrategy(working_srid=4326)
+
+
+@pytest.mark.parametrize("kind", ["courtyard", "perimeter"])
+def test_urban_ring_guard_rejects_triangular_block_but_keeps_rectangles(kind) -> None:
+    spec = (PerimeterCourtyardFootprintSpec.courtyard(edge_setback_m=2, wing_depth_m=5)
+            if kind == "courtyard" else PerimeterCourtyardFootprintSpec.perimeter(
+                edge_setback_m=2, wing_depth_m=5, opening_width_m=6,
+            ))
+    spec = replace(spec, require_usable_court=True)
+    strategy = PerimeterCourtyardFootprintStrategy(working_srid=WORKING_SRID)
+    triangle = Polygon(((0, 0), (120, 0), (40, 80)))
+    assert strategy.create(_block_envelope(triangle), spec=spec).status is (
+        PerimeterCourtyardFootprintStatus.UNSUITABLE_SHAPE
+    )
+    assert strategy.create(_block_envelope(box(0, 0, 60, 50)), spec=spec).is_ready
+    assert strategy.create(_block_envelope(box(0, 0, 80, 22)), spec=spec).status is (
+        PerimeterCourtyardFootprintStatus.UNSUITABLE_SHAPE
+    )
+    if kind == "courtyard":
+        assert strategy.create(
+            _block_envelope(rotate(box(0, 0, 60, 50), 33)), spec=spec,
+        ).is_ready
+    assert strategy.create(
+        _block_envelope(triangle), spec=replace(spec, require_usable_court=False),
+    ).is_ready

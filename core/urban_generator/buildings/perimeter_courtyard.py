@@ -48,6 +48,7 @@ class PerimeterCourtyardFootprintStatus(StrEnum):
     NO_COURT_SPACE = "NO_COURT_SPACE"
     MULTIPART_UNSUPPORTED = "MULTIPART_UNSUPPORTED"
     INVALID_OPENING = "INVALID_OPENING"
+    UNSUITABLE_SHAPE = "UNSUITABLE_SHAPE"
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,8 +60,11 @@ class PerimeterCourtyardFootprintSpec:
     wing_depth_m: float
     opening_width_m: float | None = None
     opening_side: PerimeterOpeningSide | None = None
+    require_usable_court: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.require_usable_court, bool):
+            raise PerimeterCourtyardFootprintError("require_usable_court must be bool")
         if not isinstance(self.kind, PerimeterCourtyardKind):
             raise PerimeterCourtyardFootprintError(
                 "kind must be a PerimeterCourtyardKind value"
@@ -265,6 +269,11 @@ class PerimeterCourtyardFootprintStrategy:
                 status=PerimeterCourtyardFootprintStatus.NO_COURT_SPACE,
             )
         inner = inner_raw
+        if spec.require_usable_court and not _usable_court(outer, inner):
+            return self._rejected(
+                envelope=envelope, spec=spec, strategy=strategy,
+                status=PerimeterCourtyardFootprintStatus.UNSUITABLE_SHAPE,
+            )
 
         ring_raw = outer.difference(inner)
         if not isinstance(ring_raw, Polygon):
@@ -426,6 +435,29 @@ class PerimeterCourtyardFootprintStrategy:
             status=status,
             proposed_geometry=None,
         )
+
+
+def _usable_court(outer: Polygon, inner: Polygon) -> bool:
+    """Experimental geometry guard, not a statutory building standard.
+
+    Reject triangular rings, sharp corners and courts without a usable core.
+    Collinear vertices do not count as architectural corners.
+    """
+    for polygon in (outer, inner):
+        hull = polygon.convex_hull
+        if not isinstance(hull, Polygon) or len(hull.exterior.coords) < 5:
+            return False
+        coords = list(hull.exterior.coords)[:-1]
+        for index, point in enumerate(coords):
+            previous, following = coords[index - 1], coords[(index + 1) % len(coords)]
+            a = (previous[0] - point[0], previous[1] - point[1])
+            b = (following[0] - point[0], following[1] - point[1])
+            length = math.hypot(*a) * math.hypot(*b)
+            if length > 0 and (a[0] * b[0] + a[1] * b[1]) / length > math.cos(
+                math.radians(65)
+            ):
+                return False
+    return inner.area >= 144 and not inner.buffer(-6).is_empty
 
 
 def _strategy_for_kind(

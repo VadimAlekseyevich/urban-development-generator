@@ -92,6 +92,7 @@ class InfrastructureStageConfig:
     max_spatial_inputs: int = _MAX_SPATIAL_INPUTS
     skip_unmapped: bool = False
     design_school_buildings: bool = False
+    school_campus_layout: bool = False
 
     def __post_init__(self) -> None:
         if (
@@ -117,6 +118,10 @@ class InfrastructureStageConfig:
             1 <= self.max_spatial_inputs <= _MAX_SPATIAL_INPUTS
         ):
             raise ValueError("infrastructure spatial input limit out of range")
+        if type(self.school_campus_layout) is not bool:
+            raise ValueError("school_campus_layout must be boolean")
+        if self.school_campus_layout and not self.design_school_buildings:
+            raise ValueError("school campus layout requires school building design")
         if type(self.design_school_buildings) is not bool:
             raise ValueError("design_school_buildings must be boolean")
         if type(self.skip_unmapped) is not bool:
@@ -304,6 +309,7 @@ class InfrastructureStage:
             geometry = InfrastructureCandidateGeometryBuilder().build(
                 selected, infrastructure_type=infra_type, occupied=static_occupied,
                 design_school_buildings=config.design_school_buildings,
+                school_campus_layout=config.school_campus_layout,
             )
             if reserved and infra_type.code == "school.general":
                 candidates = {item.candidate_id: item for item in geometry.candidates}

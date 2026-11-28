@@ -53,6 +53,7 @@ class InfrastructureCandidateGeometry:
     zone_id: str | None = None
     block_id: str | None = None
     school_building: BaseGeometry | None = None
+    school_layout_version: str | None = None
 
     def __post_init__(self) -> None:
         _require_id("candidate_id", self.candidate_id)
@@ -247,6 +248,7 @@ class InfrastructureCandidateGeometryBuilder:
         infrastructure_type: InfrastructureType,
         occupied: STRtree | None = None,
         design_school_buildings: bool = False,
+        school_campus_layout: bool = False,
     ) -> InfrastructureCandidateGeometryResult:
         if not isinstance(candidates, InfrastructureCandidateSiteResult):
             raise InfrastructureCandidateGeometryError(
@@ -296,7 +298,10 @@ class InfrastructureCandidateGeometryBuilder:
                         candidate, site, clipped = free, alternative, alternative_clipped
             school_building = None
             if design_school_buildings and infrastructure_type.code == "school.general":
-                school_building = _school_building(site)
+                school_building = (
+                    _school_campus_building(site, infrastructure_type.capacity)
+                    if school_campus_layout else _school_building(site)
+                )
                 if school_building is None:
                     continue
             output.append(
@@ -316,6 +321,10 @@ class InfrastructureCandidateGeometryBuilder:
                     zone_id=candidate.zone_id,
                     block_id=candidate.block_id,
                     school_building=school_building,
+                    school_layout_version=(
+                        "conceptual-campus-v2" if school_campus_layout
+                        else "conceptual-rectangle-v1"
+                    ) if school_building is not None else None,
                 )
             )
             if clipped:
@@ -478,6 +487,61 @@ def _school_building(site: BaseGeometry) -> Polygon | None:
                 footprint = rotate(candidate, angle, origin=origin)
                 if isinstance(footprint, Polygon) and inner.covers(footprint):
                     return footprint
+    return None
+
+
+def _school_campus_building(site: BaseGeometry, capacity: float) -> Polygon | None:
+    """Conceptual two-storey school: 8 m2 gross floor area per place.
+
+    Model assumptions only. A usable site must keep at least 55% open land,
+    have a reasonably compact shape and fit the whole body with 3m clearance.
+    No claimed compliance with school design regulations.
+    """
+    if not isinstance(site, Polygon) or site.interiors:
+        return None
+    rectangle = site.minimum_rotated_rectangle
+    if not isinstance(rectangle, Polygon) or site.area < 0.65 * rectangle.area:
+        return None
+    coords = list(rectangle.exterior.coords)
+    sides = [
+        (math.hypot(b[0] - a[0], b[1] - a[1]),
+         math.degrees(math.atan2(b[1] - a[1], b[0] - a[0])) % 180)
+        for a, b in zip(coords, coords[1:], strict=False)
+    ]
+    longest, angle = max(sides)
+    shortest = min(length for length, _ in sides)
+    if shortest < 35 or longest > 2.5 * shortest:
+        return None
+    inner = site.buffer(-3, join_style="mitre")
+    if inner.is_empty:
+        return None
+    origin = (float(site.centroid.x), float(site.centroid.y))
+    aligned = rotate(inner, -angle, origin=origin)
+    x0, y0, x1, y1 = aligned.bounds
+    point = aligned.representative_point()
+    centers = [(point.x, point.y), (aligned.centroid.x, aligned.centroid.y)]
+    centers += [
+        (x0 + (x1 - x0) * x / 8, y0 + (y1 - y0) * y / 8)
+        for x in range(1, 8) for y in range(1, 8)
+    ]
+    # Larger buildings need larger sites. No reduction of assumed floor area
+    # per place just to make a candidate fit.
+    required = capacity * 4
+    maximum = site.area * 0.45
+    for length, depth, wing in ((48, 30, 12), (42, 28, 12), (36, 24, 12)):
+        for shape in ("L", "rectangle"):
+            for width, height in ((length, depth), (depth, length)):
+                for x, y in centers:
+                    left, bottom = x - width / 2, y - height / 2
+                    right, top = x + width / 2, y + height / 2
+                    body: BaseGeometry = box(left, bottom, right, top)
+                    if shape == "L":
+                        body = body.difference(box(left + wing, bottom + wing, right, top))
+                    if not required <= body.area <= maximum or not aligned.covers(body):
+                        continue
+                    footprint = rotate(body, angle, origin=origin)
+                    if isinstance(footprint, Polygon) and inner.covers(footprint):
+                        return footprint
     return None
 
 

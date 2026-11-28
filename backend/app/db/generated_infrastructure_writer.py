@@ -360,7 +360,9 @@ class SqlAlchemyGeneratedInfrastructureWriter:
                         projection.transform, candidate.school_building,
                     )),
                     "school_building_area_m2": float(candidate.school_building.area),
-                    "school_layout_version": "conceptual-rectangle-v1",
+                    "school_layout_version": (
+                        candidate.school_layout_version or "conceptual-rectangle-v1"
+                    ),
                 }
             rows.append(
                 {
