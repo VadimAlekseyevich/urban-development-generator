@@ -1,9 +1,10 @@
 import numpy as np
-from shapely.geometry import LineString
+from shapely.geometry import LineString, box
 
 from core.urban_generator.domain import NetworkPoint, WorldStateContract
 from core.urban_generator.roads import (
     CandidateRoadAnchor,
+    LeastCostConnectorPolicy,
     NodedRoad,
     RoadGraphBuilder,
     RoadGraphInput,
@@ -12,6 +13,7 @@ from core.urban_generator.roads.fixed_network_attachment import (
     FixedNetworkAttachmentConnector,
     FixedNetworkAttachmentPolicy,
     FixedNetworkAttachmentStatus,
+    propose_component_links,
 )
 from core.urban_generator.suitability import (
     HardExclusionMask,
@@ -189,3 +191,80 @@ def test_attachment_tries_reachable_alternative_when_nearest_node_is_blocked() -
     assert all(x == 0.5 for x, _ in attachment.geometry.coords)
     assert attachment.visited_cell_count > 4
     assert connector.attach(**kwargs) == result
+
+
+def test_final_component_links_join_isolated_source_roads_without_moving_endpoints() -> None:
+    suitability, hard = _surface()
+    graph = RoadGraphBuilder(working_srid=WORKING_SRID).build((
+        RoadGraphInput(
+            NodedRoad("a", (LineString(((0.2, 0.5), (0.8, 0.5))),)),
+            WorldStateContract.fixed_source(),
+        ),
+        RoadGraphInput(
+            NodedRoad("b", (LineString(((3.2, 0.5), (3.8, 0.5))),)),
+            WorldStateContract.fixed_source(),
+        ),
+    ))
+    kwargs = dict(
+        graph=graph, ground_road_ids=frozenset({"a", "b"}),
+        suitability=suitability, hard_mask=hard,
+        policy=FixedNetworkAttachmentPolicy(max_distance_m=4.0),
+        pair_policy=LeastCostConnectorPolicy(),
+        forbidden=(),
+    )
+    links, eligible = propose_component_links(**kwargs)
+    assert eligible == (2, 2)
+    assert len(links) == 1
+    assert set((links[0].coords[0], links[0].coords[-1])) == {(0.8, 0.5), (3.2, 0.5)}
+    result = RoadGraphBuilder(working_srid=WORKING_SRID).build(tuple(
+        RoadGraphInput(NodedRoad(edge.road_id, (edge.geometry,)), edge.state)
+        for edge in graph.edges
+    ) + (
+        RoadGraphInput(NodedRoad("link", links), WorldStateContract.fixed_source()),
+    ))
+    assert result.diagnostics.component_count == 1
+    assert propose_component_links(**kwargs) == (links, eligible)
+
+    kwargs["ground_road_ids"] = frozenset({"a"})
+    assert propose_component_links(**kwargs) == ((), (2, 0))
+
+
+def test_final_component_links_respect_raster_wall_and_vector_guard() -> None:
+    suitability, _ = _surface()
+    excluded = np.zeros(suitability.grid.shape, dtype=np.bool_)
+    excluded[:, 1] = True
+    hard = HardExclusionMask(
+        grid=suitability.grid, excluded=excluded, source_codes=("wall",),
+    )
+    suitability = WeightedSuitabilityResult(
+        grid=suitability.grid, scores=np.where(excluded, 0.0, 1.0),
+        valid_mask=~excluded, hard_excluded_mask=hard.excluded,
+        config_version="1", config_fingerprint="a" * 64,
+        factor_versions=(("constant", "1"),),
+    )
+    graph = RoadGraphBuilder(working_srid=WORKING_SRID).build((
+        RoadGraphInput(
+            NodedRoad("a", (LineString(((0.2, 0.5), (0.8, 0.5))),)),
+            WorldStateContract.fixed_source(),
+        ),
+        RoadGraphInput(
+            NodedRoad("b", (LineString(((3.2, 0.5), (3.8, 0.5))),)),
+            WorldStateContract.fixed_source(),
+        ),
+    ))
+    common = dict(
+        graph=graph, ground_road_ids=frozenset({"a", "b"}),
+        policy=FixedNetworkAttachmentPolicy(max_distance_m=4.0),
+        pair_policy=LeastCostConnectorPolicy(),
+    )
+    links, eligible = propose_component_links(
+        **common, suitability=suitability, hard_mask=hard, forbidden=(),
+    )
+    assert links == ()
+    assert eligible == (2, 2)
+    suitability, hard = _surface()
+    links, _ = propose_component_links(
+        **common, suitability=suitability, hard_mask=hard,
+        forbidden=(box(1.0, 0.0, 2.0, 4.0),),
+    )
+    assert links == ()

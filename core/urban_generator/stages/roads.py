@@ -59,6 +59,7 @@ from core.urban_generator.roads.fixed_network_attachment import (
     FixedNetworkAttachmentConnector,
     FixedNetworkAttachmentPolicy,
     FixedNetworkAttachmentResult,
+    propose_component_links,
 )
 from core.urban_generator.roads.semantic_noding import NodedRoad
 from core.urban_generator.stages.catalog import ROADS_STAGE, ZONING_STAGE
@@ -273,6 +274,60 @@ class RoadStage:
             graph, value.forbidden_geometries,
         )
 
+        proposed_links = 0
+        accepted_links = 0
+        eligible_nodes: tuple[int, ...] = ()
+        if context.mode is RunMode.EXPANSION and config.fixed_attachment_policy is not None:
+            links, eligible_nodes = propose_component_links(
+                graph=graph,
+                ground_road_ids=frozenset(
+                    road.road_id for road in all_roads
+                    if road.layer == 0 and not road.bridge and not road.tunnel
+                ),
+                suitability=routing_suitability,
+                hard_mask=routing_mask,
+                policy=config.fixed_attachment_policy,
+                pair_policy=config.least_cost_policy,
+                forbidden=value.forbidden_geometries,
+            )
+            proposed_links = len(links)
+            if links:
+                repairs = tuple(
+                    SemanticRoad(road_id=f"generated:component_link:{index:04d}", geometry=line)
+                    for index, line in enumerate(links)
+                )
+                candidate = self._build_graph(
+                    roads=all_roads + repairs,
+                    states={
+                        **states,
+                        **{
+                            road.road_id: WorldStateContract.generated_for(context.run_id)
+                            for road in repairs
+                        },
+                    },
+                    working_srid=working_srid,
+                    endpoint_policy=config.endpoint_snapping,
+                    cleanup_policy=config.cleanup_policy,
+                )
+                assert candidate is not None
+                candidate, rejected = _remove_forbidden_generated_edges(
+                    candidate, value.forbidden_geometries,
+                )
+                # Never accept a repair that does not improve real topology.
+                # Reject the batch if any edge was removed by the vector guard.
+                if (
+                    not rejected and
+                    candidate.diagnostics.component_count < graph.diagnostics.component_count
+                ):
+                    graph = candidate
+                    retained_ids = {edge.road_id for edge in graph.edges}
+                    for road in repairs:
+                        if road.road_id in retained_ids:
+                            generated_origins[road.road_id] = (
+                                RoadClassificationOrigin.BASELINE_GENERATED
+                            )
+                            accepted_links += 1
+
         classification = _classify_final_graph(
             graph=graph,
             fixed_by_id=fixed_by_id,
@@ -335,6 +390,11 @@ class RoadStage:
             f"; final components: {source_only} source-only, "
             f"{mixed} mixed, {generated_only} generated-only"
         )
+        if eligible_nodes:
+            message += (
+                f"; component links: {accepted_links}/{proposed_links} accepted; "
+                f"eligible ground nodes by pre-repair component: {eligible_nodes}"
+            )
         if fixed_attachment is not None:
             attachment = fixed_attachment.diagnostics
             message += (

@@ -5,7 +5,12 @@ from enum import StrEnum
 from heapq import nsmallest
 from math import floor, hypot, isfinite
 
+import networkx as nx
+import numpy as np
+from scipy.ndimage import label
 from shapely.geometry import LineString
+from shapely.geometry.base import BaseGeometry
+from shapely.strtree import STRtree
 
 from core.urban_generator.domain import NetworkPoint
 from core.urban_generator.roads.candidate_anchors import CandidateRoadAnchor
@@ -21,6 +26,7 @@ from core.urban_generator.roads.spatial_snapping import (
     SpatialSnapTarget,
 )
 from core.urban_generator.suitability import HardExclusionMask, WeightedSuitabilityResult
+from core.urban_generator.zoning import ZoneClass
 
 # Keep fallback routing bounded even on dense imported road networks.
 _MAX_ROUTE_ATTEMPTS = 8
@@ -351,6 +357,163 @@ class FixedNetworkAttachmentConnector:
             length_m=float(geometry.length),
             visited_cell_count=connection.visited_cell_count,
         )
+
+
+def propose_component_links(
+    *,
+    graph: RoadGraph,
+    ground_road_ids: frozenset[str],
+    suitability: WeightedSuitabilityResult,
+    hard_mask: HardExclusionMask,
+    policy: FixedNetworkAttachmentPolicy,
+    pair_policy: LeastCostConnectorPolicy,
+    forbidden: tuple[BaseGeometry, ...],
+) -> tuple[tuple[LineString, ...], tuple[int, ...]]:
+    """Propose bounded A* links between actual post-noding graph components.
+
+    Only exact nodes on ground-level roads in traversable raster cells are
+    eligible. Rank components by size and link each to an earlier component
+    when possible. Do not infer junctions from proximity or remove source roads.
+    The caller must re-node, apply the vector guard and validate the result.
+    """
+    if graph.diagnostics.component_count <= 1:
+        return (), ()
+    if (
+        graph.diagnostics.component_count > policy.max_attachments + 1
+        or len(graph.nodes) > policy.max_fixed_nodes
+    ):
+        return (), ()
+
+    topology = nx.Graph()
+    topology.add_nodes_from(node.node.node_id for node in graph.nodes)
+    topology.add_edges_from(
+        (edge.source.node_id, edge.target.node_id) for edge in graph.edges
+    )
+    groups = sorted(
+        (tuple(sorted(group)) for group in nx.connected_components(topology)),
+        key=lambda group: (-len(group), group),
+    )
+    ranks = {node_id: index for index, group in enumerate(groups) for node_id in group}
+    ground_nodes = {
+        node_id
+        for edge in graph.edges if edge.road_id in ground_road_ids
+        for node_id in (edge.source.node_id, edge.target.node_id)
+    }
+    valid = suitability.valid_mask & ~hard_mask.excluded
+    # With corner-cut prevention, diagonal moves cannot join different
+    # four-connected islands. Use eight-connectivity only when permitted.
+    structure = (
+        np.ones((3, 3), dtype=np.bool_)
+        if pair_policy.allow_diagonal and not pair_policy.prevent_corner_cutting
+        else None
+    )
+    islands, _ = label(valid, structure=structure)
+    targets: dict[str, _FixedTarget] = {}
+    for node in graph.nodes:
+        node_id = node.node.node_id
+        if node_id not in ground_nodes:
+            continue
+        cell = _cell_for_point(node.point, suitability)
+        if cell is None or not valid[cell]:
+            continue
+        row, col = cell
+        targets[node_id] = _FixedTarget(
+            node_id, node.point, row, col, _cell_center(suitability, row=row, col=col),
+        )
+
+    eligible = tuple(sum(node_id in targets for node_id in group) for group in groups)
+    index = SpatialSnapIndex(
+        targets=tuple(
+            SpatialSnapTarget(target.node_id, target.point) for target in targets.values()
+        ),
+        working_srid=graph.working_crs.srid,
+        max_targets=policy.max_fixed_nodes,
+    )
+    obstacle_index = STRtree(forbidden) if forbidden else None
+    connector = LeastCostConnector()
+    links: list[LineString] = []
+    comparisons = 0
+    for rank, group in enumerate(groups[1:], start=1):
+        pairs: list[tuple[float, str, str]] = []
+        for node_id in group:
+            start = targets.get(node_id)
+            if start is None:
+                continue
+            cell = (start.raster_row, start.raster_col)
+            matches = index.candidates(start.point, tolerance_m=policy.max_distance_m)
+            comparisons += len(matches)
+            if comparisons > 1_000_000:
+                return tuple(links), eligible
+            for match in matches:
+                other_id = match.target.target_id
+                if ranks[other_id] >= rank:
+                    continue
+                target = targets[other_id]
+                if islands[cell] != islands[target.raster_row, target.raster_col]:
+                    continue
+                pairs.append((match.distance_m, node_id, other_id))
+
+        tried_cells: set[tuple[int, int, int, int]] = set()
+        for _, first, second in sorted(pairs):
+            a, b = targets[first], targets[second]
+            cell_pair = (a.raster_row, a.raster_col, b.raster_row, b.raster_col)
+            if cell_pair in tried_cells:
+                continue
+            if len(tried_cells) >= _MAX_ROUTE_ATTEMPTS:
+                break
+            tried_cells.add(cell_pair)
+            line = _route_graph_nodes(
+                a, b, connector=connector, suitability=suitability,
+                hard_mask=hard_mask, policy=pair_policy,
+            )
+            if line is None or (
+                obstacle_index is not None and
+                len(obstacle_index.query(line, predicate="intersects"))
+            ):
+                continue
+            links.append(line)
+            break
+    return tuple(links), eligible
+
+
+def _route_graph_nodes(
+    a: _FixedTarget,
+    b: _FixedTarget,
+    *,
+    connector: LeastCostConnector,
+    suitability: WeightedSuitabilityResult,
+    hard_mask: HardExclusionMask,
+    policy: LeastCostConnectorPolicy,
+) -> LineString | None:
+    start = (a.point.x_m, a.point.y_m)
+    end = (b.point.x_m, b.point.y_m)
+    if (a.raster_row, a.raster_col) == (b.raster_row, b.raster_col):
+        return LineString((start, end)) if start != end else None
+
+    def anchor(target: _FixedTarget) -> CandidateRoadAnchor:
+        return CandidateRoadAnchor(
+            anchor_id=target.node_id,
+            point=target.cell_center,
+            zone_class=ZoneClass.RESIDENTIAL,
+            zoning_cell_index=0,
+            raster_row=target.raster_row,
+            raster_col=target.raster_col,
+            suitability_score=float(suitability.scores[target.raster_row, target.raster_col]),
+        )
+
+    result = connector.connect(
+        start=anchor(a), target=anchor(b), suitability=suitability,
+        hard_mask=hard_mask, policy=policy,
+    )
+    if result.geometry is None:
+        return None
+    coords = list(result.geometry.coords)
+    if start != coords[0]:
+        coords.insert(0, start)
+    if end != coords[-1]:
+        coords.append(end)
+    line = LineString(coords)
+    return line if line.is_valid and line.length > 0 else None
 
 
 def _validate_anchors(
