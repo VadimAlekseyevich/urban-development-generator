@@ -36,7 +36,7 @@ React + MapLibre
 
 S04–S09 algorithm capabilities подключаются через thin typed stage adapters без дублирования алгоритмов. Persisted lifecycle/progress/checkpoint metadata принадлежат application/persistence layer (`RunStageResult`, `Job`, `Artifact`), а не core StageResult.
 
-До закрытия `docs/07-planning/IMPLEMENTATION_READINESS.md` новые feature work items после S10-T05 заблокированы.
+Исторический M0 gate закрыт; актуальные приоритеты и критерии готовности определены в [WORKING_APPLICATION.md](WORKING_APPLICATION.md).
 
 ## Backend request boundary
 

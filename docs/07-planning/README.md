@@ -1,15 +1,17 @@
-# 07 — Planning
+# 07 — Архив планирования
 
-**Current priority:** working application; see [WORKING_APPLICATION.md](../WORKING_APPLICATION.md)
-and [P0 #202](https://github.com/VadimAlekseyevich/urban-development-generator/issues/202).
+Актуальные задачи: [рабочее приложение](../WORKING_APPLICATION.md) и
+[issue #202](https://github.com/VadimAlekseyevich/urban-development-generator/issues/202).
 
-M0 acceptance established architectural contracts, not production product
-acceptance. The earlier ordered sprint/task sequence is retained as historical
-engineering evidence and a capability catalogue, not the current work queue.
+Старые планы, отчёты M0 и каталоги AI-задач сохранены в
+[истории Git на ревизии a07ce2d](https://github.com/VadimAlekseyevich/urban-development-generator/tree/a07ce2d6a763c208bddb2c89f59cb70aa564051f/docs/07-planning).
+[Исторический roadmap](https://github.com/VadimAlekseyevich/urban-development-generator/blob/a07ce2d6a763c208bddb2c89f59cb70aa564051f/docs/IMPLEMENTATION_VERSION_ROADMAP.md).
+Они не задают порядок текущей разработки.
 
-- [IMPLEMENTATION_READINESS.md](IMPLEMENTATION_READINESS.md) — historical M0 acceptance and current delivery gate.
-- [MILESTONES.md](MILESTONES.md) — integrated capability acceptance criteria.
-- [AI_EXECUTION_TASKS.md](AI_EXECUTION_TASKS.md) and [capability roadmap](../IMPLEMENTATION_VERSION_ROADMAP.md) — historical work-item catalogue.
-- [ARCHITECTURE_STABILIZATION_PLAN.md](ARCHITECTURE_STABILIZATION_PLAN.md), [ARCHITECTURE_DEBT_AUDIT.md](ARCHITECTURE_DEBT_AUDIT.md), [M0_ARCHITECTURE_REGRESSION_GATES.md](M0_ARCHITECTURE_REGRESSION_GATES.md), [M0_CROSS_CUTTING_INVARIANTS.md](M0_CROSS_CUTTING_INVARIANTS.md), [M0_PERSISTENCE_ORCHESTRATION_BOUNDARY.md](M0_PERSISTENCE_ORCHESTRATION_BOUNDARY.md) — M0 evidence.
-- [DELIVERY_RISK_AUDIT_2026-10-11.md](DELIVERY_RISK_AUDIT_2026-10-11.md) and [ROADMAP_AUDIT.md](ROADMAP_AUDIT.md) — dated audits.
-- [RISKS.md](RISKS.md) and [DECISION_LOG.md](DECISION_LOG.md) — living risk and decision records.
+Сохраняемые технические справочники: [решения](DECISION_LOG.md),
+[риски](RISKS.md), [архитектурный аудит](ARCHITECTURE_DEBT_AUDIT.md),
+[M0 regression gates](M0_ARCHITECTURE_REGRESSION_GATES.md),
+[M0 invariants](M0_CROSS_CUTTING_INVARIANTS.md),
+[M0 in-memory spine](M0_IN_MEMORY_SPINE.md),
+[M0 persistence boundary](M0_PERSISTENCE_ORCHESTRATION_BOUNDARY.md),
+[исторические критерии этапов](MILESTONES.md).

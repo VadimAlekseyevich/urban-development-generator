@@ -69,26 +69,9 @@ A combined source + suitability view can include all three parameters:
 http://localhost:5173/?project_id=<project-uuid>&dataset_version_id=<dataset-version-uuid>&suitability_artifact_id=<artifact-uuid>
 ```
 
-## Hands-on Ryazan demo
+## Проверка
 
-A synthetic, geographically positioned demo is provided only to exercise the UI. It is **not** a real suitability analysis of Ryazan and is intentionally isolated from core algorithms/configuration.
-
-Start the stack, then seed the artifact inside the API container so DB and mounted artifact storage use the same runtime configuration:
-
-```bash
-cp .env.example .env
-docker compose up -d --build
-docker compose exec api uv run python scripts/seed_ryazan_suitability_demo.py
-```
-
-The command prints a `Suitability Artifact ID` and a ready-to-open URL such as:
-
-```text
-http://localhost:5173/?suitability_artifact_id=<printed-uuid>
-```
-
-The synthetic raster is placed over the Ryazan reference area in EPSG:32637. The city reference exists only in the demo script; API contracts, storage contracts, CRS handling and suitability algorithms remain city-agnostic.
-
-## Current boundary
-
-S04-T12 visualizes an existing suitability artifact. A user-friendly workflow that automatically turns arbitrary uploaded source data into a completed suitability artifact is still separate orchestration work; the demo seeder exists so this visualization slice can be verified now without pretending that end-to-end generation already exists.
+Используйте обычную генерацию и карту результата.
+Быстрый старт с реальными входами описан в [REAL_DATA_DEMO.md](REAL_DATA_DEMO.md).
+Полная приёмка на реальных геоданных остаётся отдельной задачей.
+Синтетические тестовые артефакты используются только в автоматических тестах.

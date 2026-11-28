@@ -139,4 +139,5 @@ Production generation worker подключён в #216; интеграцион�
 - [Постановка ВКР](docs/PROJECT_DESCRIPTION.md) и [ТЗ](docs/DEVELOPMENT_PLAN.md) — целевой продукт.
 - [API](docs/API.md), [модель данных](docs/DATA_MODEL.md), [архитектура](docs/ARCHITECTURE.md) и [Stage-контракт](docs/02-architecture/PIPELINE_MODEL.md).
 - [Импорт](docs/INGEST_SUBMISSION.md), [интерфейс](docs/WORKSPACE_UI.md), [управление запусками](docs/RUN_CONTROL.md), [браузерные тесты](docs/PLAYWRIGHT_E2E.md).
-- [Исторические планы и инженерные решения](docs/07-planning/README.md), [ADR](docs/adr/).
+- [Исторические планы в Git](docs/07-planning/README.md), [ADR](docs/adr/).
+- [Карта исходного кода и этапов генерации](docs/WORKING_APPLICATION.md#карта-кода).

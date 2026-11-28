@@ -4,7 +4,7 @@
 
 > Статус документа: нормативное ТЗ для версии `v1.0.0`.
 >
-> Этот документ определяет, **что именно строится, как устроена система, какие архитектурные инварианты нельзя нарушать, какие качества считаются обязательными и как валидируется результат**. Атомарная последовательность реализации вынесена в `docs/IMPLEMENTATION_VERSION_ROADMAP.md`.
+> Этот документ определяет, **что именно строится, как устроена система, какие архитектурные инварианты нельзя нарушать, какие качества считаются обязательными и как валидируется результат**. Текущие приоритеты описаны в [WORKING_APPLICATION.md](WORKING_APPLICATION.md), прежний план — в истории Git.
 >
 > Термины **ДОЛЖЕН**, **СЛЕДУЕТ**, **МОЖЕТ** используются в инженерном смысле: обязательное, рекомендуемое и допустимое требование.
 
@@ -178,7 +178,6 @@ territory × config × seed × ablation
 
 - несколько stateless API replicas;
 - отдельное масштабирование worker pools;
-- замену local artifact storage на S3/MinIO;
 - замену/добавление network backend;
 - MVT для больших слоёв;
 - partitioning generated tables при реальной необходимости;
@@ -245,8 +244,8 @@ FastAPI (stateless API)
              Algorithmic Core
                       |
              ArtifactStore port
-                 /          \
-        Local filesystem   S3/MinIO
+                      |
+                Local filesystem
 ```
 
 ### 5.3. Направление зависимостей
@@ -436,8 +435,7 @@ temporary -> ready -> referenced
 
 Хранилище:
 
-- dev: LocalArtifactStore;
-- scalable deployment: S3/MinIO-compatible store.
+- LocalArtifactStore (локальное хранилище).
 
 БД содержит metadata, checksum и URI.
 

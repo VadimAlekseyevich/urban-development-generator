@@ -16,9 +16,9 @@ Canonical ownership:
 - stable system boundaries -> `docs/ARCHITECTURE.md`;
 - pipeline/stage execution semantics -> `docs/02-architecture/PIPELINE_MODEL.md`;
 - current functional priorities and product acceptance -> `docs/WORKING_APPLICATION.md` and issue #202;
-- historical capability and task catalogues -> `docs/IMPLEMENTATION_VERSION_ROADMAP.md`, `docs/07-planning/AI_EXECUTION_TASKS.md`;
+- historical capability and task catalogues -> Git archive linked from `docs/07-planning/README.md`;
 - meaningful trade-offs -> ADRs under `docs/adr/`;
-- current blockers/readiness -> `docs/WORKING_APPLICATION.md`; historical M0 acceptance -> `docs/07-planning/IMPLEMENTATION_READINESS.md`;
+- current blockers/readiness -> `docs/WORKING_APPLICATION.md`; historical M0 acceptance -> Git archive;
 - discovered architecture debt -> `docs/07-planning/ARCHITECTURE_DEBT_AUDIT.md`.
 
 ## 2. Document status
