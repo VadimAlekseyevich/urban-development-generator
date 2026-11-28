@@ -1,7 +1,8 @@
 import { resolveMapRunId } from './compareSelection'
 import { useLayerVisibility } from './layerVisibility'
+import { setSourceData } from './mapLayerAdapter'
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
-import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
+import type { Map as MapLibreMap } from 'maplibre-gl'
 
 import {
   EMPTY_FEATURE_COLLECTION,
@@ -62,15 +63,6 @@ type RoadsPanelProps = {
   map: MapLibreMap | null
   projectId: string | null
   pinnedRunId: string | null
-}
-
-function setSourceData(
-  map: MapLibreMap,
-  sourceId: string,
-  data: GeoJsonFeatureCollection,
-): void {
-  const source = map.getSource(sourceId) as GeoJSONSource | undefined
-  source?.setData(data)
 }
 
 function ensureRoadLayers(map: MapLibreMap): void {

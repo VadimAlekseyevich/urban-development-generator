@@ -1,5 +1,6 @@
 import { resolveMapRunId } from './compareSelection'
 import { useLayerVisibility } from './layerVisibility'
+import { setSourceData } from './mapLayerAdapter'
 import {
   useCallback,
   useEffect,
@@ -9,7 +10,6 @@ import {
   type ChangeEvent,
 } from 'react'
 import type {
-  GeoJSONSource,
   Map as MapLibreMap,
   MapGeoJSONFeature,
   MapMouseEvent,
@@ -19,6 +19,8 @@ import {
   EMPTY_FEATURE_COLLECTION,
   bboxParam,
   printableProperty,
+  textProperty,
+  numberProperty,
   viewportBounds,
   type GeoJsonFeature,
   type GeoJsonFeatureCollection,
@@ -69,15 +71,6 @@ type BlockParcelsPanelProps = {
   map: MapLibreMap | null
   projectId: string | null
   pinnedRunId: string | null
-}
-
-function setSourceData(
-  map: MapLibreMap,
-  sourceId: string,
-  data: GeoJsonFeatureCollection,
-): void {
-  const source = map.getSource(sourceId) as GeoJSONSource | undefined
-  source?.setData(data)
 }
 
 function ensureLayers(map: MapLibreMap): void {
@@ -198,22 +191,6 @@ function mapFeature(feature: MapGeoJSONFeature): GeoJsonFeature {
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   return value as Record<string, unknown>
-}
-
-function textProperty(
-  properties: Record<string, unknown>,
-  key: string,
-): string | null {
-  const value = properties[key]
-  return typeof value === 'string' && value ? value : null
-}
-
-function numberProperty(
-  properties: Record<string, unknown>,
-  key: string,
-): number | null {
-  const value = properties[key]
-  return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
 function booleanProperty(

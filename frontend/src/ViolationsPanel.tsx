@@ -1,5 +1,6 @@
 import { resolveMapRunId } from './compareSelection'
 import { useLayerVisibility } from './layerVisibility'
+import { setSourceData } from './mapLayerAdapter'
 import {
   useCallback,
   useEffect,
@@ -9,7 +10,6 @@ import {
   type ChangeEvent,
 } from 'react'
 import {
-  type GeoJSONSource,
   type Map as MapLibreMap,
   type MapMouseEvent,
 } from 'maplibre-gl'
@@ -24,7 +24,6 @@ import {
 import {
   EMPTY_FEATURE_COLLECTION,
   viewportBounds,
-  type GeoJsonFeatureCollection,
 } from './sourceLayers'
 
 const SOURCE_ID = 'validation-violations'
@@ -151,14 +150,6 @@ function ensureViolationLayers(map: MapLibreMap): void {
   }
 }
 
-function setViolationData(
-  map: MapLibreMap,
-  data: GeoJsonFeatureCollection,
-): void {
-  const source = map.getSource(SOURCE_ID) as GeoJSONSource | undefined
-  source?.setData(data)
-}
-
 function selectionFromDetail(detail: ViolationDetail): ViolationSelection {
   return {
     violation_index: detail.violation_index,
@@ -246,7 +237,7 @@ export function ViolationsPanel({
     setSelected(null)
     setViewportCount(0)
     setViewportTruncated(false)
-    if (map) setViolationData(map, EMPTY_FEATURE_COLLECTION)
+    if (map) setSourceData(map, SOURCE_ID, EMPTY_FEATURE_COLLECTION)
   }, [map, pinnedRunId])
 
   useEffect(() => {
@@ -267,7 +258,7 @@ export function ViolationsPanel({
       }
     }
     if (!visible) {
-      setViolationData(map, EMPTY_FEATURE_COLLECTION)
+      setSourceData(map, SOURCE_ID, EMPTY_FEATURE_COLLECTION)
       setViewportCount(0)
       setViewportTruncated(false)
     }
@@ -353,7 +344,7 @@ export function ViolationsPanel({
 
   const loadViewport = useCallback(async () => {
     if (!map || !projectId || !selectedRunId || !visible) {
-      if (map) setViolationData(map, EMPTY_FEATURE_COLLECTION)
+      if (map) setSourceData(map, SOURCE_ID, EMPTY_FEATURE_COLLECTION)
       setViewportCount(0)
       setViewportTruncated(false)
       return
@@ -378,7 +369,7 @@ export function ViolationsPanel({
         controller.signal,
       )
       if (controller.signal.aborted) return
-      setViolationData(map, response)
+      setSourceData(map, SOURCE_ID, response)
       setViewportCount(response.features.length)
       setViewportTruncated(response.truncated)
       setLoadStatus('ready')
@@ -387,7 +378,7 @@ export function ViolationsPanel({
       )
     } catch (error: unknown) {
       if (controller.signal.aborted) return
-      setViolationData(map, EMPTY_FEATURE_COLLECTION)
+      setSourceData(map, SOURCE_ID, EMPTY_FEATURE_COLLECTION)
       setViewportCount(0)
       setViewportTruncated(false)
       setLoadStatus('error')

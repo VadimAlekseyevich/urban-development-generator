@@ -1,5 +1,6 @@
 import { resolveMapRunId } from './compareSelection'
 import { useLayerVisibility } from './layerVisibility'
+import { setSourceData } from './mapLayerAdapter'
 import {
   useCallback,
   useEffect,
@@ -10,7 +11,6 @@ import {
 } from 'react'
 import type {
   ExpressionSpecification,
-  GeoJSONSource,
   Map as MapLibreMap,
   MapGeoJSONFeature,
   MapMouseEvent,
@@ -20,6 +20,8 @@ import {
   EMPTY_FEATURE_COLLECTION,
   bboxParam,
   printableProperty,
+  textProperty,
+  numberProperty,
   viewportBounds,
   type GeoJsonFeature,
   type GeoJsonFeatureCollection,
@@ -335,15 +337,6 @@ function schoolBuildingFeatures(features: GeoJsonFeature[]): GeoJsonFeature[] {
   })
 }
 
-function setSourceData(
-  map: MapLibreMap,
-  sourceId: string,
-  data: GeoJsonFeatureCollection,
-): void {
-  const source = map.getSource(sourceId) as GeoJSONSource | undefined
-  source?.setData(data)
-}
-
 function mapGeoJsonFeature(feature: MapGeoJSONFeature): GeoJsonFeature {
   const properties = feature.properties ?? {}
   const fallback =
@@ -365,22 +358,6 @@ function mapFacilityFeature(feature: MapGeoJSONFeature): SelectedInfrastructure 
   const origin: Origin =
     mapped.properties.origin === 'existing' ? 'existing' : 'generated'
   return { origin, feature: mapped }
-}
-
-function textProperty(
-  properties: Record<string, unknown>,
-  key: string,
-): string | null {
-  const value = properties[key]
-  return typeof value === 'string' && value.length > 0 ? value : null
-}
-
-function numberProperty(
-  properties: Record<string, unknown>,
-  key: string,
-): number | null {
-  const value = properties[key]
-  return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
 function formatRun(run: InfrastructureRunSummary): string {

@@ -1,5 +1,6 @@
 import { resolveMapRunId } from './compareSelection'
 import { useLayerVisibility } from './layerVisibility'
+import { setSourceData } from './mapLayerAdapter'
 import {
   useCallback,
   useEffect,
@@ -9,7 +10,6 @@ import {
   type ChangeEvent,
 } from 'react'
 import type {
-  GeoJSONSource,
   Map as MapLibreMap,
   MapGeoJSONFeature,
   MapMouseEvent,
@@ -19,6 +19,8 @@ import {
   EMPTY_FEATURE_COLLECTION,
   bboxParam,
   printableProperty,
+  textProperty,
+  numberProperty,
   viewportBounds,
   type GeoJsonFeature,
   type GeoJsonFeatureCollection,
@@ -59,14 +61,6 @@ type BuildingsPanelProps = {
   map: MapLibreMap | null
   projectId: string | null
   pinnedRunId: string | null
-}
-
-function setSourceData(
-  map: MapLibreMap,
-  data: GeoJsonFeatureCollection,
-): void {
-  const source = map.getSource(BUILDING_SOURCE_ID) as GeoJSONSource | undefined
-  source?.setData(data)
 }
 
 function ensureLayers(map: MapLibreMap): void {
@@ -148,22 +142,6 @@ function mapFeature(feature: MapGeoJSONFeature): GeoJsonFeature {
   }
 }
 
-function textProperty(
-  properties: Record<string, unknown>,
-  key: string,
-): string | null {
-  const value = properties[key]
-  return typeof value === 'string' && value ? value : null
-}
-
-function numberProperty(
-  properties: Record<string, unknown>,
-  key: string,
-): number | null {
-  const value = properties[key]
-  return typeof value === 'number' && Number.isFinite(value) ? value : null
-}
-
 function formatArea(value: number | null): string {
   if (value === null) return '—'
   return `${value.toFixed(value >= 1000 ? 0 : 1)} m²`
@@ -195,7 +173,7 @@ export function BuildingsPanel({
     abortRef.current?.abort()
     setSelected(null)
     if (!map) return
-    setSourceData(map, EMPTY_FEATURE_COLLECTION)
+    setSourceData(map, BUILDING_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
   }, [map, pinnedRunId])
 
   useEffect(() => {
@@ -233,7 +211,7 @@ export function BuildingsPanel({
     setSelected(null)
     setCount(0)
     setTruncated(false)
-    if (map) setSourceData(map, EMPTY_FEATURE_COLLECTION)
+    if (map) setSourceData(map, BUILDING_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
 
     if (!projectId) {
       setLoadStatus('idle')
@@ -280,7 +258,7 @@ export function BuildingsPanel({
 
   const loadViewport = useCallback(async () => {
     if (!map || !projectId || !selectedRunId || !visible) {
-      if (map && !visible) setSourceData(map, EMPTY_FEATURE_COLLECTION)
+      if (map && !visible) setSourceData(map, BUILDING_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
       return
     }
 
@@ -314,7 +292,7 @@ export function BuildingsPanel({
         type: 'FeatureCollection',
         features: payload.features,
       }
-      setSourceData(map, collection)
+      setSourceData(map, BUILDING_SOURCE_ID, collection)
       setCount(payload.features.length)
       setTruncated(payload.truncated)
       setLoadStatus('ready')

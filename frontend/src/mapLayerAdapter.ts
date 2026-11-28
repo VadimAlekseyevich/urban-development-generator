@@ -2,7 +2,7 @@
  * GeoJSON uses a current viewport collection, MVT uses exact owner tile URLs,
  * and suitability uses georeferenced image coordinates from artifact metadata.
  */
-import type { LayerSpecification, Map as MapLibreMap } from 'maplibre-gl'
+import type { GeoJSONSource, LayerSpecification, Map as MapLibreMap } from 'maplibre-gl'
 import { EMPTY_FEATURE_COLLECTION, type GeoJsonFeatureCollection } from './sourceLayers'
 import {
   LAYER_REGISTRY,
@@ -13,6 +13,16 @@ import {
 } from './layerRegistry'
 import { MAP_LAYER_STYLES, type LayerStylePart } from './layerStyles'
 import type { SuitabilityImageCoordinates } from './suitabilityLayer'
+
+/** Update an already-installed GeoJSON source; a removed source is a no-op. */
+export function setSourceData(
+  map: MapLibreMap,
+  sourceId: string,
+  data: GeoJsonFeatureCollection,
+): void {
+  const source = map.getSource(sourceId) as GeoJSONSource | undefined
+  source?.setData(data)
+}
 
 function nextLayerId(map: MapLibreMap, id: LayerId): string | undefined {
   const index = LAYER_REGISTRY.findIndex((entry) => entry.id === id)

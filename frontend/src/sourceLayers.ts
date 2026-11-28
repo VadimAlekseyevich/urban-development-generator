@@ -188,3 +188,13 @@ export function printableProperty(value: unknown): string {
     return String(value)
   }
 }
+
+export function textProperty(properties: Record<string, unknown>, key: string): string | null {
+  const value = properties[key]
+  return typeof value === 'string' && value.length > 0 ? value : null
+}
+
+export function numberProperty(properties: Record<string, unknown>, key: string): number | null {
+  const value = properties[key]
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}

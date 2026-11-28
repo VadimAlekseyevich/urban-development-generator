@@ -1,5 +1,6 @@
 import { resolveMapRunId } from './compareSelection'
 import { useLayerVisibility } from './layerVisibility'
+import { setSourceData } from './mapLayerAdapter'
 import {
   useCallback,
   useEffect,
@@ -10,7 +11,6 @@ import {
 } from 'react'
 import type {
   ExpressionSpecification,
-  GeoJSONSource,
   Map as MapLibreMap,
   MapGeoJSONFeature,
   MapMouseEvent,
@@ -19,6 +19,7 @@ import type {
 import {
   EMPTY_FEATURE_COLLECTION,
   bboxParam,
+  numberProperty,
   viewportBounds,
   type GeoJsonFeatureCollection,
 } from './sourceLayers'
@@ -141,19 +142,6 @@ function ensureLayers(map: MapLibreMap, mode: MetricMode): void {
   }
 }
 
-function setData(map: MapLibreMap, data: GeoJsonFeatureCollection): void {
-  const source = map.getSource(SOURCE_ID) as GeoJSONSource | undefined
-  source?.setData(data)
-}
-
-function finiteProperty(
-  properties: Record<string, unknown>,
-  key: string,
-): number {
-  const value = properties[key]
-  return typeof value === 'number' && Number.isFinite(value) ? value : 0
-}
-
 function selectedBlock(feature: MapGeoJSONFeature): SelectedBlock {
   const properties = feature.properties ?? {}
   const rawAgeGroups = properties.age_groups
@@ -172,9 +160,9 @@ function selectedBlock(feature: MapGeoJSONFeature): SelectedBlock {
         : String(feature.id ?? 'block'),
     zoneClass:
       typeof properties.zone_class === 'string' ? properties.zone_class : '—',
-    population: finiteProperty(properties, 'population'),
-    density: finiteProperty(properties, 'population_density_per_km2'),
-    jobs: finiteProperty(properties, 'jobs_estimate'),
+    population: (numberProperty(properties, 'population') ?? 0),
+    density: (numberProperty(properties, 'population_density_per_km2') ?? 0),
+    jobs: (numberProperty(properties, 'jobs_estimate') ?? 0),
     ageGroups,
   }
 }
@@ -225,13 +213,13 @@ export function DemographyPanel({
     setMetrics(null)
     setFeatureCount(0)
     setTruncated(false)
-    if (map) setData(map, EMPTY_FEATURE_COLLECTION)
+    if (map) setSourceData(map, SOURCE_ID, EMPTY_FEATURE_COLLECTION)
   }, [map, pinnedRunId])
 
   useEffect(() => {
     if (!map) return
     ensureLayers(map, metricMode)
-    return () => setData(map, EMPTY_FEATURE_COLLECTION)
+    return () => setSourceData(map, SOURCE_ID, EMPTY_FEATURE_COLLECTION)
   }, [map, metricMode])
 
   useEffect(() => {
@@ -274,7 +262,7 @@ export function DemographyPanel({
     setSelected(null)
     setFeatureCount(0)
     setTruncated(false)
-    if (map) setData(map, EMPTY_FEATURE_COLLECTION)
+    if (map) setSourceData(map, SOURCE_ID, EMPTY_FEATURE_COLLECTION)
     if (!projectId) {
       setStatus('idle')
       setMessage('Выберите проект с рассчитанной демографией.')
@@ -352,7 +340,7 @@ export function DemographyPanel({
 
   const loadViewport = useCallback(async () => {
     if (!map || !projectId || !runId || !visible) {
-      if (map) setData(map, EMPTY_FEATURE_COLLECTION)
+      if (map) setSourceData(map, SOURCE_ID, EMPTY_FEATURE_COLLECTION)
       return
     }
     viewportAbortRef.current?.abort()
@@ -388,7 +376,7 @@ export function DemographyPanel({
     }
     const result = (await response.json()) as DemographyResponse
     if (controller.signal.aborted) return
-    setData(map, {
+    setSourceData(map, SOURCE_ID, {
       type: 'FeatureCollection',
       features: result.features,
     })
