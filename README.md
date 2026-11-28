@@ -57,7 +57,16 @@ docker compose up --build
 - API: `http://localhost:8000`
 - Swagger: `http://localhost:8000/docs`
 - Frontend: `http://localhost:5173`
-- PostgreSQL: `localhost:5432`
+
+PostgreSQL и Redis доступны только внутри сети Docker (`db:5432`, `redis:6379`).
+Порты 5432 и 6379 на Windows не занимаются. Для диагностики БД:
+
+```bash
+docker compose exec db psql -U urban -d urban_generator
+```
+
+При конфликте порта 5432 в старой версии обновите репозиторий и повторно
+запустите `build_and_run.bat`. Не удаляйте том PostgreSQL (`down -v`).
 
 Проверка готовности backend и его зависимостей:
 
