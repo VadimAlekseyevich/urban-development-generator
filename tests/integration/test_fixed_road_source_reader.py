@@ -7,6 +7,7 @@ from alembic import command
 from alembic.config import Config
 from geoalchemy2.elements import WKTElement
 from sqlalchemy import text
+from shapely.geometry import MultiLineString
 from sqlalchemy.orm import Session
 
 from backend.app.adapters.fixed_road_source_reader import (
@@ -237,3 +238,36 @@ def test_reader_rejects_processing_versions_and_bad_refs() -> None:
             boundary=snapshot.boundary,
         )
     ) == ()
+
+
+def test_reader_retains_existing_exterior_link_between_two_in_scope_roads() -> None:
+    with _session() as session:
+        project = _project(session)
+        osm = _version(session, project)
+        _road(session, osm, feature_id="a", geometry="MULTILINESTRING((20 90, 20 110))")
+        _road(session, osm, feature_id="b", geometry="MULTILINESTRING((80 90, 80 110))")
+        _road(
+            session, osm, feature_id="connector",
+            geometry="MULTILINESTRING((10 110, 20 110, 80 110, 90 110))",
+        )
+        _road(
+            session, osm, feature_id="dangling",
+            geometry="MULTILINESTRING((20 110, 20 130))",
+        )
+        _road(
+            session, osm, feature_id="wrong-grade",
+            geometry="MULTILINESTRING((20 110, 80 110))",
+            layer=1, bridge=True,
+        )
+        session.flush()
+        osm.status = "ready"
+        session.flush()
+        run = _run(session, project, osm)
+        snapshot = _snapshot(project, run, osm)
+
+    roads = SqlAlchemyFixedRoadSourceReader(session_factory=_session).read(snapshot=snapshot)
+    by_id = {item.road.road_id: item.road for item in roads}
+    assert set(by_id) == {f"fixed:{osm.id}:{name}" for name in ("a", "b", "connector")}
+    assert by_id[f"fixed:{osm.id}:connector"].geometry.equals_exact(
+        MultiLineString([[(20, 110), (80, 110)]]), tolerance=0,
+    )
