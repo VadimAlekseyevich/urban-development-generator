@@ -139,3 +139,14 @@ def test_optional_profiles_change_only_the_selected_stage(
         name for name, stage in baseline["stages"].items()
         if stage != variant["stages"][name]
     } == {changed_stage}
+
+
+def test_refined_road_profile_changes_only_road_geometry_policy() -> None:
+    baseline = build_planning_config(PlanningParameters())
+    refined = build_planning_config(PlanningParameters(road_geometry_profile="refined"))
+    assert baseline["stages"]["roads"]["config"]["geometry_simplification_cell_fraction"] == 0
+    assert refined["stages"]["roads"]["config"]["geometry_simplification_cell_fraction"] == 0.75
+    assert {
+        name for name in baseline["stages"]
+        if baseline["stages"][name] != refined["stages"][name]
+    } == {"roads"}

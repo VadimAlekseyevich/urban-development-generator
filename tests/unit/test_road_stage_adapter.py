@@ -26,7 +26,8 @@ from core.urban_generator.roads.endpoint_snapping import EndpointRoadSnappingPol
 from core.urban_generator.roads.fixed_network_attachment import (
     FixedNetworkAttachmentPolicy,
 )
-from core.urban_generator.roads.road_graph import RoadGraphBuilder, RoadGraphInput
+from core.urban_generator.roads.geometry_refinement import refine_road_geometry
+from core.urban_generator.roads.road_graph import RoadGraph, RoadGraphBuilder, RoadGraphInput
 from core.urban_generator.roads.semantic_noding import NodedRoad
 from core.urban_generator.stages import (
     ConstraintMaskStage,
@@ -317,3 +318,79 @@ def test_final_road_guard_preserves_source_and_recalculates_connectivity() -> No
     assert all(
         not edge.geometry.intersects(obstacle) for edge in retained.edges if not edge.is_source
     )
+
+
+def _refinement_graph(
+    *roads: tuple[str, LineString, bool],
+) -> tuple[RoadGraph, dict[str, SemanticRoad]]:
+    inputs = tuple(
+        RoadGraphInput(
+            NodedRoad(road_id=key, parts=(line,)),
+            WorldStateContract.fixed_source() if fixed
+            else WorldStateContract.generated_for(_context(RunMode.FROM_SCRATCH).run_id),
+        )
+        for key, line, fixed in roads
+    )
+    return (
+        RoadGraphBuilder(working_srid=WORKING_SRID).build(inputs),
+        {key: SemanticRoad(road_id=key, geometry=line) for key, line, _ in roads},
+    )
+
+
+def test_vector_refinement_removes_grid_steps_without_moving_junctions() -> None:
+    context = _context(RunMode.FROM_SCRATCH)
+    _, suitability, _ = _upstream(_snapshot(context.mode), context)
+    step = LineString(((0.5, 0.5), (1.5, 0.5), (1.5, 1.5), (2.5, 1.5), (2.5, 2.5)))
+    fixed = LineString(((2.5, 2.5), (5.5, 2.5)))
+    graph, semantics = _refinement_graph(("step", step, False), ("fixed", fixed, True))
+    result = refine_road_geometry(
+        graph, suitability=suitability, forbidden=(), semantics=semantics, cell_fraction=0.75,
+    )
+    assert result.simplified_edges == 1
+    assert result.removed_vertices == 3
+    assert result.graph.nodes == graph.nodes
+    assert result.graph.diagnostics.component_count == graph.diagnostics.component_count
+    assert result.graph.diagnostics.total_length_m < graph.diagnostics.total_length_m
+    assert next(e for e in result.graph.edges if e.is_source).geometry.equals_exact(fixed, 0)
+    assert refine_road_geometry(
+        graph, suitability=suitability, forbidden=(), semantics=semantics, cell_fraction=0,
+    ).graph == graph
+
+
+def test_vector_refinement_does_not_create_crossing_or_cross_obstacle() -> None:
+    context = _context(RunMode.FROM_SCRATCH)
+    _, suitability, _ = _upstream(_snapshot(context.mode), context)
+    step = LineString(((0.5, 0.5), (1.5, 0.5), (1.5, 1.5), (2.5, 1.5), (2.5, 2.5)))
+    crossing = LineString(((0.9, 1.1), (1.1, 0.9)))
+    graph, semantics = _refinement_graph(("step", step, False), ("fixed", crossing, True))
+    result = refine_road_geometry(
+        graph, suitability=suitability, forbidden=(), semantics=semantics, cell_fraction=0.75,
+    )
+    assert result.rejected_intersections == 1
+    assert result.graph.edges == graph.edges
+
+    graph, semantics = _refinement_graph(("step", step, False))
+    result = refine_road_geometry(
+        graph, suitability=suitability, forbidden=(box(0.9, 0.9, 1.1, 1.1),),
+        semantics=semantics, cell_fraction=0.75,
+    )
+    assert result.rejected_constraints == 1
+    assert result.graph.edges == graph.edges
+
+
+def test_vector_refinement_removes_only_geometrically_identical_same_grade_duplicates() -> None:
+    context = _context(RunMode.FROM_SCRATCH)
+    _, suitability, _ = _upstream(_snapshot(context.mode), context)
+    straight = LineString(((0.5, 0.5), (2.5, 0.5)))
+    redundant = LineString(((2.5, 0.5), (1.5, 0.5), (0.5, 0.5)))
+    parallel = LineString(((0.5, 0.5), (1.5, 1.5), (2.5, 0.5)))
+    graph, semantics = _refinement_graph(
+        ("fixed", straight, True), ("duplicate", redundant, False), ("parallel", parallel, False),
+    )
+    result = refine_road_geometry(
+        graph, suitability=suitability, forbidden=(), semantics=semantics, cell_fraction=0.75,
+    )
+    assert result.duplicate_edges == 1
+    assert {edge.road_id for edge in result.graph.edges} == {"fixed", "parallel"}
+    assert result.graph.nodes == graph.nodes
+    assert result.graph.diagnostics.component_count == 1

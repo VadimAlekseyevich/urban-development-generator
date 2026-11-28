@@ -18,7 +18,7 @@ const FIELDS = [
 export type PlanningValues = Record<string, string>
 export const initialPlanningValues = (): PlanningValues => ({
   ...Object.fromEntries(FIELDS.map((field) => [field.key, String(field.initial)])),
-  building_profile: 'point', infrastructure_profile: 'clinic',
+  building_profile: 'point', infrastructure_profile: 'clinic', road_geometry_profile: 'refined',
 })
 
 const BASIC = new Set<string>([
@@ -38,6 +38,7 @@ export async function buildPlanningConfig(
     suitability_source: source,
     building_profile: values.building_profile ?? 'point',
     infrastructure_profile: values.infrastructure_profile ?? 'clinic',
+    road_geometry_profile: values.road_geometry_profile ?? 'refined',
   }
   for (const field of FIELDS) {
     const raw = values[field.key]
@@ -147,6 +148,17 @@ export function PlanningConfigPanel({ values, source, disabled, onChange, onSour
         {source === 'slope' ? 'Уклон оценивается от 0 до 30 градусов.'
           : 'Распознаются residential, grass, meadow, farmland; неизвестные классы не оцениваются.'}
       </p>
+      </section>
+      <section className="planning-group">
+        <h3>Дорожная сеть</h3>
+        <label>Геометрия дорог
+          <select aria-label="Геометрия дорог" value={values.road_geometry_profile ?? 'refined'}
+            onChange={(event) => onChange({ ...values, road_geometry_profile: event.target.value })}>
+            <option value="refined">Уточнённые трассы</option>
+            <option value="grid">Растровые трассы (контроль)</option>
+          </select>
+        </label>
+        <p className="helper-text">Уточнение удаляет лишние повороты без переноса узлов и пересечений. Контроль сохраняет исходные растровые трассы.</p>
       </section>
       <details className="run-advanced">
         <summary>Дополнительные параметры алгоритмов</summary>

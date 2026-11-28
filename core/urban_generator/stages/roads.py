@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from math import fsum
+from math import fsum, isfinite
 
 import numpy as np
 from shapely.geometry import LineString, MultiLineString, Point, box
@@ -61,6 +61,7 @@ from core.urban_generator.roads.fixed_network_attachment import (
     FixedNetworkAttachmentResult,
     propose_component_links,
 )
+from core.urban_generator.roads.geometry_refinement import refine_road_geometry
 from core.urban_generator.roads.semantic_noding import NodedRoad, _split_at_projected_points
 from core.urban_generator.stages.catalog import ROADS_STAGE, ZONING_STAGE
 from core.urban_generator.stages.zoning import ZoningStageOutput
@@ -114,10 +115,14 @@ class RoadStageConfig:
     validation_policy: RoadValidationPolicy = RoadValidationPolicy()
     metrics_policy: RoadMetricsPolicy = RoadMetricsPolicy()
     fixed_attachment_policy: FixedNetworkAttachmentPolicy | None = None
+    geometry_simplification_cell_fraction: float = 0.0
 
     def __post_init__(self) -> None:
         if not isinstance(self.endpoint_snapping, EndpointRoadSnappingPolicy):
             raise TypeError("endpoint_snapping must be EndpointRoadSnappingPolicy")
+        fraction = self.geometry_simplification_cell_fraction
+        if isinstance(fraction, bool) or not isfinite(fraction) or not 0 <= fraction <= 1:
+            raise ValueError("geometry_simplification_cell_fraction must be between 0 and 1")
         expected = (
             ("anchor_policy", CandidateRoadAnchorPolicy),
             ("least_cost_policy", LeastCostConnectorPolicy),
@@ -274,6 +279,7 @@ class RoadStage:
             graph, value.forbidden_geometries,
         )
 
+        repairs: tuple[SemanticRoad, ...] = ()
         proposed_links = 0
         accepted_links = 0
         eligible_nodes: tuple[int, ...] = ()
@@ -330,6 +336,19 @@ class RoadStage:
                                 RoadClassificationOrigin.BASELINE_GENERATED
                             )
                             accepted_links += 1
+
+        # Refine the actual final graph, not its visual representation. All downstream
+        # stages (blocks, buildings, accessibility, metrics) consume this same geometry.
+        road_semantics = {road.road_id: road for road in all_roads}
+        if context.mode is RunMode.EXPANSION and config.fixed_attachment_policy is not None:
+            if proposed_links:
+                road_semantics.update({road.road_id: road for road in repairs})
+        before_length = graph.diagnostics.total_length_m
+        refinement = refine_road_geometry(
+            graph, suitability=routing_suitability, forbidden=value.forbidden_geometries,
+            semantics=road_semantics, cell_fraction=config.geometry_simplification_cell_fraction,
+        )
+        graph = refinement.graph
 
         classification = _classify_final_graph(
             graph=graph,
@@ -393,6 +412,15 @@ class RoadStage:
             f"; final components: {source_only} source-only, "
             f"{mixed} mixed, {generated_only} generated-only"
         )
+        if config.geometry_simplification_cell_fraction > 0:
+            message += (
+                f"; vector refinement: {refinement.simplified_edges} edges simplified, "
+                f"{refinement.removed_vertices} vertices removed, "
+                f"{refinement.duplicate_edges} same-grade duplicates removed, "
+                f"{refinement.rejected_constraints} constraint rejections, "
+                f"{refinement.rejected_intersections} intersection rejections, "
+                f"network length {before_length:.2f} -> {graph.diagnostics.total_length_m:.2f} m"
+            )
         if eligible_nodes:
             message += (
                 f"; component links: {accepted_links}/{proposed_links} accepted; "
