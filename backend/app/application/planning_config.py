@@ -186,13 +186,13 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
                 LanduseClassWeight("farmland", 0.5),
             ),
         )
-    profiles = (BuildingArchetypeConfig(
+    profiles: tuple[BuildingArchetypeConfig, ...] = (BuildingArchetypeConfig(
         archetype=BuildingArchetype.POINT,
         footprint_strategy=BuildingFootprintStrategy.RECTANGULAR_POINT,
         placement_scope=BuildingPlacementScope.PARCEL_OR_BLOCK,
         allowed_zones=buildable,
     ),)
-    specs = (BuildingArchetypeStageSpec(
+    specs: tuple[BuildingArchetypeStageSpec, ...] = (BuildingArchetypeStageSpec(
         archetype=BuildingArchetype.POINT,
         footprint_spec=RectangularPointFootprintSpec.point(size_m=12),
         planning_floor_area_multiplier=p.floors,
@@ -212,7 +212,7 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
             planning_floor_area_multiplier=p.floors,
         ),)
 
-    infrastructure_types = (InfrastructureType(
+    infrastructure_types: tuple[InfrastructureType, ...] = (InfrastructureType(
         version="neighbourhood-v1", code="clinic.primary",
         category=InfrastructureCategory.HEALTHCARE,
         demand_model=InfrastructureDemandModel(
@@ -224,7 +224,9 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
             sources=(InfrastructureCandidateSource.BUILDING,),
         ),
     ),)
-    mapping_rules = (ExistingFacilityMappingRule("clinic", "clinic.primary"),)
+    mapping_rules: tuple[ExistingFacilityMappingRule, ...] = (
+        ExistingFacilityMappingRule("clinic", "clinic.primary"),
+    )
     if p.infrastructure_profile == "clinic_school":
         # Exploratory scenario assumptions, not statutory school requirements.
         # The existing child group is 0–17; 0.65 is a school-age demand proxy.

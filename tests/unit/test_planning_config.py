@@ -112,7 +112,9 @@ def test_optional_profiles_use_existing_strategies_and_preserve_baseline() -> No
         ("residential", "bar"), ("mixed", "bar"),
     }
     infrastructure = stages["infrastructure"]["config"]
-    school = next(t for t in infrastructure["infrastructure_types"] if t["code"] == "school.general")
+    school = next(
+        t for t in infrastructure["infrastructure_types"] if t["code"] == "school.general"
+    )
     assert school["category"] == "education"
     assert school["demand_model"]["demographic_group"] == "child"
     assert school["candidate_policy"]["sources"] == ["block", "parcel"]
