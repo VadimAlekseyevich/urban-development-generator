@@ -39,6 +39,11 @@ from core.urban_generator.domain import (
     WorldStateContract,
 )
 from core.urban_generator.roads import NodedRoad, RoadGraphBuilder, RoadGraphInput
+from core.urban_generator.infrastructure import (
+    InfrastructureCandidateGeometry,
+    InfrastructureCandidateGeometryKind,
+    InfrastructureCandidateSource,
+)
 from core.urban_generator.stages.blocks import (
     BlocksAndParcelsStage,
     BlocksAndParcelsStageConfig,
@@ -417,3 +422,35 @@ def test_whole_block_layout_replaces_parcels_without_double_counting_area() -> N
     assert result.fingerprint == BuildingStage().execute(
         snapshot=snapshot, context=context, stage_input=stage_input, config=config,
     ).fingerprint
+
+
+def test_school_reservation_excludes_buildings_without_changing_site_denominator() -> None:
+    snapshot, context = _snapshot(), _context()
+    blocks = _blocks_output(snapshot, context, size=40.0)
+    config = replace(_config(), reserve_school_sites=True)
+    control = BuildingStage().execute(
+        snapshot=snapshot, context=context, stage_input=BuildingStageInput(blocks=blocks),
+        config=config,
+    )
+    first = control.output.accepted_proposals[0].geometry
+    parcel = blocks.subdivision.parcels[0]
+    site = first.buffer(0.1)
+    reservation = InfrastructureCandidateGeometry(
+        candidate_id="school.general:block:reserved", infrastructure_type_code="school.general",
+        source_kind=InfrastructureCandidateSource.BLOCK, source_id=parcel.block_id,
+        zone_class=ZoneClass.MIXED, working_srid=context.working_srid,
+        anchor=site.representative_point(), kind=InfrastructureCandidateGeometryKind.SITE,
+        site_geometry=site, site_area_m2=site.area, school_building=first,
+        block_id=parcel.block_id, zone_id=parcel.zone_id,
+    )
+    result = BuildingStage().execute(
+        snapshot=snapshot, context=context,
+        stage_input=BuildingStageInput(blocks=blocks, reserved_school_sites=(reservation,)),
+        config=config,
+    )
+    assert result.output.reserved_school_sites == (reservation,)
+    assert all(not item.geometry.intersects(site) for item in result.output.accepted_proposals)
+    assert result.output.area_metrics.summary.site_area_m2 == (
+        control.output.area_metrics.summary.site_area_m2
+    )
+    assert result.fingerprint != control.fingerprint

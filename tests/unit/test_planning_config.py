@@ -250,3 +250,14 @@ def test_urban_profile_reuses_all_implemented_geometry_strategies() -> None:
     assert all(item["placement_scope"] == "block"
                for item in buildings["building"]["archetypes"]
                if item["archetype"] in ("perimeter", "courtyard"))
+
+
+def test_school_reservation_enabled_only_in_current_school_scenario() -> None:
+    for profile, infrastructure, expected in (
+        ("urban", "clinic_school", True), ("urban", "clinic", False),
+        ("mixed", "clinic_school", False),
+    ):
+        config = build_planning_config(PlanningParameters(
+            building_profile=profile, infrastructure_profile=infrastructure,
+        ))
+        assert config["stages"]["buildings"]["config"]["reserve_school_sites"] is expected

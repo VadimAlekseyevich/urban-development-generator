@@ -34,6 +34,7 @@ from core.urban_generator.domain import (
     RunContext,
     TerritorySnapshot,
 )
+from core.urban_generator.infrastructure import InfrastructureCandidateGeometry
 from core.urban_generator.roads import NetworkXBackend
 from core.urban_generator.stages import (
     BlocksAndParcelsStage,
@@ -81,6 +82,7 @@ from core.urban_generator.stages.persist_manifest import (
     PersistManifestStageInput,
 )
 from core.urban_generator.stages.registry import StageAny
+from core.urban_generator.stages.school_reservation import reserve_school_sites
 from core.urban_generator.stages.suitability import PreparedSuitabilityStageConfig
 from core.urban_generator.suitability import (
     HardExclusionMask,
@@ -277,10 +279,36 @@ class SpatialGenerationInputResolver(EarlyGenerationInputResolver):
         elif stage.name == BuildingStage.name and isinstance(config, BuildingStageConfig):
             blocks = _require(outputs, BlocksAndParcelsStage.name, BlocksAndParcelsStageOutput)
             footprints = self._polygons.read_buildings(snapshot=context.snapshot)
-            value = BuildingStageInput(blocks=blocks, existing_footprints=footprints)
+            reserved: tuple[InfrastructureCandidateGeometry, ...] = ()
+            if config.reserve_school_sites:
+                infrastructure = context.require_config(
+                    InfrastructureStage.name, InfrastructureStageConfig,
+                )
+                demographic = context.require_config(DemographyStage.name, DemographyStageConfig)
+                roads_output = _require(outputs, RoadStage.name, RoadStageOutput)
+                prepared = _require(outputs, PrepareSnapshotStage.name, ConstraintMaskStageInput)
+                reserved = reserve_school_sites(
+                    snapshot=context.snapshot, context=context.run, blocks=blocks,
+                    scenario=demographic.scenario, config=infrastructure,
+                    network=NetworkXBackend.from_road_graph(
+                        roads_output.graph, snapshot_id=f"roads:{context.run.run_id}",
+                    ),
+                    fixed_facilities=self._facilities.read(snapshot=context.snapshot),
+                    fixed_building_footprints=tuple(item.geometry for item in footprints),
+                    site_obstacles=tuple(geom for layer in prepared.geometry_layers
+                                         for geom in layer.geometries),
+                )
+            value = BuildingStageInput(
+                blocks=blocks, existing_footprints=footprints, reserved_school_sites=reserved,
+            )
             parts = (
                 *(ref.source_ref for ref in context.snapshot.buildings),
                 *(item.geometry.wkb for item in footprints),
+                *(part for item in reserved for part in (
+                    item.candidate_id,
+                    item.site_geometry.wkb if item.site_geometry is not None else b"",
+                    item.school_building.wkb if item.school_building is not None else b"",
+                )),
             )
         elif stage.name == DemographyStage.name and isinstance(config, DemographyStageConfig):
             if context.snapshot.demography:
@@ -306,6 +334,7 @@ class SpatialGenerationInputResolver(EarlyGenerationInputResolver):
                 blocks=blocks.association, parcels=blocks.subdivision.parcels,
                 buildings=buildings.area_subjects, fixed_facilities=facilities,
                 fixed_building_footprints=tuple(item.geometry for item in footprints),
+                reserved_school_sites=buildings.reserved_school_sites,
             )
             parts = (
                 *(ref.source_ref for ref in (

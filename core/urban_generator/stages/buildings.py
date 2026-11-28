@@ -8,6 +8,7 @@ from shapely.affinity import rotate
 from shapely.geometry import LineString, Polygon
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
+from shapely.strtree import STRtree
 
 from core.urban_generator.blocks import PlanningParcel
 from core.urban_generator.buildings import (
@@ -71,6 +72,7 @@ from core.urban_generator.domain import (
     build_stage_fingerprint,
     require_stage_input,
 )
+from core.urban_generator.infrastructure import InfrastructureCandidateGeometry
 from core.urban_generator.stages.blocks import BlocksAndParcelsStageOutput
 from core.urban_generator.stages.catalog import (
     BLOCKS_AND_PARCELS_STAGE,
@@ -189,6 +191,7 @@ class BuildingStageInput:
     blocks: BlocksAndParcelsStageOutput
     existing_footprints: tuple[PlacedBuildingFootprint, ...] = ()
     source_baselines: tuple[BuildingSourceBaseline, ...] = ()
+    reserved_school_sites: tuple[InfrastructureCandidateGeometry, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.blocks, BlocksAndParcelsStageOutput):
@@ -211,6 +214,16 @@ class BuildingStageInput:
             raise TypeError(
                 "source_baselines must contain BuildingSourceBaseline values"
             )
+        if not isinstance(self.reserved_school_sites, tuple) or any(
+            not isinstance(item, InfrastructureCandidateGeometry)
+            or item.infrastructure_type_code != "school.general"
+            or item.site_geometry is None or item.school_building is None
+            for item in self.reserved_school_sites
+        ):
+            raise ValueError("invalid reserved school sites")
+        ids = tuple(item.candidate_id for item in self.reserved_school_sites)
+        if ids != tuple(sorted(set(ids))):
+            raise ValueError("reserved school sites must be sorted and unique")
         source_ids = tuple(item.source_id for item in self.source_baselines)
         if len(source_ids) != len(set(source_ids)):
             raise ValueError("source baseline ids must be unique")
@@ -237,8 +250,11 @@ class BuildingStageConfig:
     max_spacing_candidates: int = 20_000
     adaptive_archetype_selection: bool = False
     compare_block_layouts: bool = False
+    reserve_school_sites: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.reserve_school_sites, bool):
+            raise TypeError("reserve_school_sites must be bool")
         if not isinstance(self.compare_block_layouts, bool):
             raise TypeError("compare_block_layouts must be bool")
         if self.compare_block_layouts and not self.adaptive_archetype_selection:
@@ -332,6 +348,7 @@ class BuildingStageOutput:
     area_subjects: tuple[BuildingAreaSubject, ...]
     area_metrics: BuildingAreaCalculationResult
     fixed_building_refs: tuple[SnapshotLayerRef, ...]
+    reserved_school_sites: tuple[InfrastructureCandidateGeometry, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -456,6 +473,10 @@ class BuildingStage:
             tuple[ZoneClass, BuildingArchetype, str, str],
         ] = {}
         spacing_footprints = list(value.existing_footprints)
+        reserved_index = STRtree([
+            item.site_geometry.buffer(max(0.01, config.spacing_policy.minimum_gap_m))
+            for item in value.reserved_school_sites if item.site_geometry is not None
+        ])
 
         def place_source(
             resolved: _ResolvedBuildingSource,
@@ -532,6 +553,11 @@ class BuildingStage:
                         orientation_strategy=orientation_strategy,
                         working_srid=context.working_srid,
                     )
+                    if value.reserved_school_sites:
+                        proposals = tuple(
+                            item for item in proposals
+                            if not len(reserved_index.query(item.geometry, predicate="intersects"))
+                        )
                     placement = converger.converge(
                         proposals,
                         targets=target_policy.targets(site_area_m2=resolved.site_area_m2),
@@ -667,6 +693,7 @@ class BuildingStage:
             area_subjects=area_subjects,
             area_metrics=area_metrics,
             fixed_building_refs=snapshot.buildings,
+            reserved_school_sites=value.reserved_school_sites,
         )
         unmet = sum(
             result.placement is not None
@@ -707,6 +734,12 @@ class BuildingStage:
                     message=f"Whole-block layouts selected: {selected_blocks}/{compared_blocks}",
                     level=StageDiagnosticLevel.INFO,
                 ),
+                StageDiagnostic(
+                    code="buildings.school_reservations",
+                    message=(f"Reserved school sites before building placement: "
+                             f"{len(value.reserved_school_sites)}"),
+                    level=StageDiagnosticLevel.INFO,
+                ),
             ),
         )
 
@@ -732,6 +765,10 @@ class BuildingStage:
             raise ValueError(
                 "existing building footprints must match run working_srid"
             )
+        if value.reserved_school_sites and not config.reserve_school_sites:
+            raise ValueError("school reservations require the configured reservation policy")
+        if any(item.working_srid != working_srid for item in value.reserved_school_sites):
+            raise ValueError("school reservations must match run working_srid")
         if context.mode is RunMode.FROM_SCRATCH:
             if snapshot.buildings:
                 raise ValueError(
@@ -1318,6 +1355,7 @@ def _fingerprint(
         repr(config.spacing_policy),
         str(config.adaptive_archetype_selection),
         str(config.compare_block_layouts),
+        str(config.reserve_school_sites),
         "|".join(evaluator_ids),
         "|".join(ref.source_ref for ref in snapshot.buildings),
     ]
@@ -1362,4 +1400,10 @@ def _fingerprint(
                 subject.geometry.wkb,
             )
         )
+    for site in output.reserved_school_sites:
+        parts.append(site.candidate_id)
+        if site.site_geometry is not None:
+            parts.append(site.site_geometry.wkb)
+        if site.school_building is not None:
+            parts.append(site.school_building.wkb)
     return build_stage_fingerprint(*parts)

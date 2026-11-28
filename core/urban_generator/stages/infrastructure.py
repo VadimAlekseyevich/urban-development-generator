@@ -36,6 +36,7 @@ from core.urban_generator.infrastructure import (
     InfrastructureCandidateAccessibilityPolicy,
     InfrastructureCandidateGeometry,
     InfrastructureCandidateGeometryBuilder,
+    InfrastructureCandidateGeometryDiagnostics,
     InfrastructureCandidateGeometryResult,
     InfrastructureCandidateRef,
     InfrastructureCandidateSiteGenerator,
@@ -131,6 +132,8 @@ class InfrastructureStageInput:
     buildings: tuple[BuildingAreaSubject, ...] = ()
     fixed_facilities: tuple[ExistingFacilitySourceRecord, ...] = ()
     fixed_building_footprints: tuple[BaseGeometry, ...] = ()
+    reserved_school_sites: tuple[InfrastructureCandidateGeometry, ...] = ()
+    site_obstacles: tuple[BaseGeometry, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,6 +186,8 @@ class InfrastructureStage:
             or not isinstance(value.buildings, tuple)
             or not isinstance(value.fixed_facilities, tuple)
             or not isinstance(value.fixed_building_footprints, tuple)
+            or not isinstance(value.reserved_school_sites, tuple)
+            or not isinstance(value.site_obstacles, tuple)
         ):
             raise TypeError("infrastructure inputs must use canonical immutable spatial types")
         srid = context.working_srid
@@ -205,15 +210,31 @@ class InfrastructureStage:
         count = sum(map(len, (
             value.blocks.blocks, value.parcels, value.buildings,
             value.fixed_facilities, value.fixed_building_footprints,
+            value.reserved_school_sites, value.site_obstacles,
         )))
         if count > config.max_spatial_inputs:
             raise ValueError("infrastructure spatial input limit exceeded")
         if any(
             not isinstance(geom, BaseGeometry) or geom.is_empty or not geom.is_valid
-            for geom in value.fixed_building_footprints
+            for geom in (*value.fixed_building_footprints, *value.site_obstacles)
         ):
             raise ValueError("invalid fixed building footprint")
         types = tuple(sorted(config.infrastructure_types, key=lambda item: item.code))
+        if value.reserved_school_sites and (
+            not config.design_school_buildings
+            or not any(item.code == "school.general" for item in types)
+        ):
+            raise ValueError("school reservations require school layout configuration")
+        if any(
+            not isinstance(item, InfrastructureCandidateGeometry)
+            or item.infrastructure_type_code != "school.general"
+            or item.site_geometry is None or item.school_building is None
+            or item.working_srid != srid for item in value.reserved_school_sites
+        ):
+            raise ValueError("invalid school reservation geometry")
+        reserved = {item.candidate_id: item for item in value.reserved_school_sites}
+        if len(reserved) != len(value.reserved_school_sites):
+            raise ValueError("duplicate school reservation")
         existing = ExistingInfrastructureAdapter().adapt(
             snapshot, records=value.fixed_facilities, infrastructure_types=types,
             mapping_rules=config.mapping_rules, skip_unmapped=config.skip_unmapped,
@@ -235,6 +256,7 @@ class InfrastructureStage:
             *(item.geometry for item in value.buildings),
             *value.fixed_building_footprints,
             *(item.geometry for item in value.fixed_facilities),
+            *value.site_obstacles,
         ])
         accepted_geometries: list[BaseGeometry] = []
         served: list[InfrastructureServedDemand] = []
@@ -255,6 +277,13 @@ class InfrastructureStage:
                 infra_type, zoned_blocks=value.blocks, parcels=value.parcels,
                 buildings=value.buildings,
             )
+            if reserved and infra_type.code == "school.general":
+                matching = tuple(item for item in sites.candidates if item.candidate_id in reserved)
+                if len(matching) != len(reserved):
+                    raise ValueError("reserved school source is no longer available")
+                sites = replace(sites, candidates=matching, diagnostics=replace(
+                    sites.diagnostics, candidate_count=len(matching),
+                ))
             selected = _budgeted_sites(sites, len(demands), config.candidate_policy)
             if len(selected.candidates) < len(sites.candidates):
                 budget_diagnostics.append(StageDiagnostic(
@@ -266,10 +295,28 @@ class InfrastructureStage:
                     ),
                     level=StageDiagnosticLevel.WARNING,
                 ))
-            geometry = InfrastructureCandidateGeometryBuilder().build(
-                selected, infrastructure_type=infra_type, occupied=static_occupied,
-                design_school_buildings=config.design_school_buildings,
-            )
+            if reserved and infra_type.code == "school.general":
+                # Keep the precise reserved geometry; the normal feasibility and
+                # network demand tests still decide which schools are built.
+                candidates = tuple(reserved[item.candidate_id] for item in selected.candidates)
+                full_count = sum(
+                    math.isclose(reserved[item.candidate_id].site_area_m2 or 0,
+                                 item.available_area_m2, rel_tol=1e-9, abs_tol=1e-6)
+                    for item in selected.candidates
+                )
+                geometry = InfrastructureCandidateGeometryResult(
+                    infra_type.code, srid, candidates,
+                    InfrastructureCandidateGeometryDiagnostics(
+                        candidate_count=len(candidates), polygon_site_count=len(candidates),
+                        host_building_count=0, clipped_site_count=len(candidates) - full_count,
+                        full_source_site_count=full_count,
+                    ),
+                )
+            else:
+                geometry = InfrastructureCandidateGeometryBuilder().build(
+                    selected, infrastructure_type=infra_type, occupied=static_occupied,
+                    design_school_buildings=config.design_school_buildings,
+                )
             if config.design_school_buildings and infra_type.code == "school.general":
                 budget_diagnostics.append(StageDiagnostic(
                     code="infrastructure.school_layout",
@@ -378,6 +425,14 @@ class InfrastructureStage:
                     state, selection, infrastructure_type=infra_type,
                 )
             residual_demand = math.fsum(item.remaining_demand for item in state.remaining_demand)
+            if reserved and infra_type.code == "school.general":
+                placement_diagnostics.append(StageDiagnostic(
+                    code="infrastructure.school_reservations",
+                    message=(f"Reserved school sites used: {len(state.accepted_facilities)}"
+                             f"/{len(reserved)}; remaining demand={residual_demand:.6g}"),
+                    level=(StageDiagnosticLevel.WARNING if residual_demand > 1e-9
+                           else StageDiagnosticLevel.INFO),
+                ))
             rejected = Counter(
                 reason.value for item in feasibility for reason in item.rejection_reasons
             )
