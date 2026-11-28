@@ -288,7 +288,9 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
             straighten_routes_before_noding=p.road_geometry_profile in (
                 "straight", "balanced", "integrated", "street_first",
             ),
-            reuse_existing_street_corridors=p.road_geometry_profile in ("integrated", "street_first"),
+            reuse_existing_street_corridors=p.road_geometry_profile in (
+                "integrated", "street_first",
+            ),
             screen_existing_street_access=p.road_geometry_profile == "street_first",
         )),
         ("blocks_and_parcels", BlocksAndParcelsStageConfig(

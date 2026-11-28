@@ -561,8 +561,7 @@ class RoadStage:
                     f"Sampled {len(anchors.anchors)} road anchors; "
                     f"{len(screened.served_ids)} already served by nearby existing streets; "
                     f"{len(routing_anchors)} retained for routing; "
-                    f"access radius {access_radius:.2f} m. "
-                    f"Served anchor IDs: {', '.join(screened.served_ids)}"
+                    f"access radius {access_radius:.2f} m"
                 ),
                 level=StageDiagnosticLevel.INFO,
             ),)

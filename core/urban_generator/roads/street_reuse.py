@@ -197,7 +197,7 @@ def screen_source_served_anchors(
                 # zero-length access segment.
                 accessible = not len(obstacles.query(point, predicate="intersects"))
             else:
-                access = LineString((point, target))
+                access = LineString(((point.x, point.y), (target.x, target.y)))
                 accessible = (
                     _within_valid_cells(access, suitability)
                     and not len(obstacles.query(access, predicate="intersects"))
