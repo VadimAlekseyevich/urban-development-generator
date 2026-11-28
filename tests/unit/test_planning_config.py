@@ -162,3 +162,14 @@ def test_straight_road_profile_preserves_previous_profiles() -> None:
     assert {key for key in old if old[key] != new[key]} == {"straighten_routes_before_noding"}
     assert {key for key in previous["stages"]
             if previous["stages"][key] != straight["stages"][key]} == {"roads"}
+
+
+def test_balanced_road_profile_changes_only_growth_policy_relative_to_straight() -> None:
+    straight = build_planning_config(PlanningParameters(road_geometry_profile="straight"))
+    balanced = build_planning_config(PlanningParameters(road_geometry_profile="balanced"))
+    old, new = (item["stages"]["roads"]["config"] for item in (straight, balanced))
+    assert {key for key in old if old[key] != new[key]} == {"growth_policy"}
+    assert new["growth_policy"]["max_anchor_degree"] == 4
+    assert new["growth_policy"]["minimum_detour_ratio"] == 1.5
+    assert {key for key in straight["stages"]
+            if straight["stages"][key] != balanced["stages"][key]} == {"roads"}

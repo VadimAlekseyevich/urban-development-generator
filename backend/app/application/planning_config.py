@@ -64,6 +64,7 @@ from core.urban_generator.roads import (
     CandidateRoadAnchorPolicy,
     LeastCostConnectorPolicy,
     RoadValidationPolicy,
+    RuleBasedRoadGrowthPolicy,
 )
 from core.urban_generator.roads.endpoint_snapping import EndpointRoadSnappingPolicy
 from core.urban_generator.roads.fixed_network_attachment import FixedNetworkAttachmentPolicy
@@ -109,7 +110,7 @@ class PlanningParameters(BaseModel):
     recreation_percent: int = Field(default=10, ge=0, le=99)
     zoning_seeds: int = Field(default=16, ge=1, le=128)
     road_anchors: int = Field(default=24, ge=3, le=64)
-    road_geometry_profile: Literal["grid", "refined", "straight"] = "grid"
+    road_geometry_profile: Literal["grid", "refined", "straight", "balanced"] = "grid"
     max_block_area_m2: float = Field(default=20000, ge=400, le=100000)
     building_profile: Literal["point", "mixed"] = "point"
     infrastructure_profile: Literal["clinic", "clinic_school"] = "clinic"
@@ -265,14 +266,18 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
                 allowed_zone_classes=buildable, spatially_balanced=True,
             ),
             least_cost_policy=LeastCostConnectorPolicy(max_visited_cells=100_000),
+            growth_policy=RuleBasedRoadGrowthPolicy(
+                max_anchor_degree=4 if p.road_geometry_profile == "balanced" else None,
+                minimum_detour_ratio=1.5 if p.road_geometry_profile == "balanced" else None,
+            ),
             validation_policy=RoadValidationPolicy(
                 max_component_count=1, max_dead_end_ratio=1,
             ),
             fixed_attachment_policy=FixedNetworkAttachmentPolicy(max_distance_m=500),
             geometry_simplification_cell_fraction=(
-                0.75 if p.road_geometry_profile in ("refined", "straight") else 0.0
+                0.75 if p.road_geometry_profile in ("refined", "straight", "balanced") else 0.0
             ),
-            straighten_routes_before_noding=p.road_geometry_profile == "straight",
+            straighten_routes_before_noding=p.road_geometry_profile in ("straight", "balanced"),
         )),
         ("blocks_and_parcels", BlocksAndParcelsStageConfig(
             frontage_policy=BlockFrontagePolicy(

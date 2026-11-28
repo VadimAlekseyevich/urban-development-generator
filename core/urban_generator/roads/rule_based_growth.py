@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from enum import StrEnum
+from heapq import heappop, heappush
 from typing import Protocol, runtime_checkable
 
 import numpy as np
@@ -42,6 +43,7 @@ class RoadGrowthAttemptStatus(StrEnum):
     NO_PATH = "NO_PATH"
     SEARCH_LIMIT_REACHED = "SEARCH_LIMIT_REACHED"
     LENGTH_BUDGET_REJECTED = "LENGTH_BUDGET_REJECTED"
+    REDUNDANT_ROUTE = "REDUNDANT_ROUTE"
 
 
 class RoadGrowthStopReason(StrEnum):
@@ -59,12 +61,21 @@ class RuleBasedRoadGrowthPolicy:
     max_iterations: int = DEFAULT_MAX_GROWTH_ITERATIONS
     max_added_length_m: float = DEFAULT_MAX_GROWTH_LENGTH_M
     max_candidate_pairs: int = DEFAULT_MAX_GROWTH_CANDIDATE_PAIRS
+    max_anchor_degree: int | None = None
+    minimum_detour_ratio: float | None = None
 
     def __post_init__(self) -> None:
         _require_positive_int("max_iterations", self.max_iterations)
         length_m = _require_positive_finite("max_added_length_m", self.max_added_length_m)
         object.__setattr__(self, "max_added_length_m", length_m)
         _require_positive_int("max_candidate_pairs", self.max_candidate_pairs)
+        if self.max_anchor_degree is not None:
+            _require_positive_int("max_anchor_degree", self.max_anchor_degree)
+        if self.minimum_detour_ratio is not None:
+            ratio = _require_positive_finite("minimum_detour_ratio", self.minimum_detour_ratio)
+            if ratio < 1:
+                raise RuleBasedRoadGrowthError("minimum_detour_ratio must be at least 1")
+            object.__setattr__(self, "minimum_detour_ratio", ratio)
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,6 +126,7 @@ class RoadGrowthAttempt:
         if self.status in {
             RoadGrowthAttemptStatus.ADDED,
             RoadGrowthAttemptStatus.LENGTH_BUDGET_REJECTED,
+            RoadGrowthAttemptStatus.REDUNDANT_ROUTE,
         }:
             if self.connection.status is not LeastCostConnectionStatus.CONNECTED:
                 raise RuleBasedRoadGrowthError(
@@ -153,6 +165,9 @@ class RuleBasedRoadGrowthDiagnostics:
     visited_cell_count: int
     added_length_m: float
     stop_reason: RoadGrowthStopReason
+    degree_skipped_count: int = 0
+    detour_skipped_count: int = 0
+    redundant_route_count: int = 0
 
     def __post_init__(self) -> None:
         for field_name in (
@@ -167,6 +182,9 @@ class RuleBasedRoadGrowthDiagnostics:
             "no_path_count",
             "search_limit_reached_count",
             "length_budget_rejected_count",
+            "degree_skipped_count",
+            "detour_skipped_count",
+            "redundant_route_count",
             "visited_cell_count",
         ):
             _require_non_negative_int(field_name, getattr(self, field_name))
@@ -178,7 +196,10 @@ class RuleBasedRoadGrowthDiagnostics:
             raise RuleBasedRoadGrowthError(
                 "eligible candidates cannot exceed candidate pair evaluations"
             )
-        if self.attempted_connection_count > self.eligible_candidate_count:
+        if (
+            self.attempted_connection_count + self.degree_skipped_count + self.detour_skipped_count
+            > self.eligible_candidate_count
+        ):
             raise RuleBasedRoadGrowthError(
                 "attempted connections cannot exceed eligible candidates"
             )
@@ -187,6 +208,7 @@ class RuleBasedRoadGrowthDiagnostics:
             + self.no_path_count
             + self.search_limit_reached_count
             + self.length_budget_rejected_count
+            + self.redundant_route_count
         )
         if status_total != self.attempted_connection_count:
             raise RuleBasedRoadGrowthError(
@@ -376,7 +398,9 @@ class RuleBasedRoadGrower:
             anchors=ordered_anchors,
             baseline_pairs=baseline_pairs,
         )
-        attempts, added_length_m, visited_cell_count, stop_reason = self._run_candidates(
+        (attempts, added_length_m, visited_cell_count, stop_reason,
+         degree_skipped, detour_skipped) = self._run_candidates(
+            baseline=baseline,
             local_candidates=local_candidates,
             collector_candidates=collector_candidates,
             suitability=suitability,
@@ -392,6 +416,8 @@ class RuleBasedRoadGrower:
             visited_cell_count=visited_cell_count,
             added_length_m=added_length_m,
             stop_reason=stop_reason,
+            degree_skipped_count=degree_skipped,
+            detour_skipped_count=detour_skipped,
         )
         return RuleBasedRoadGrowthResult(
             working_srid=suitability.grid.working_srid,
@@ -407,6 +433,7 @@ class RuleBasedRoadGrower:
     def _run_candidates(
         self,
         *,
+        baseline: AnchorConnectivityResult,
         local_candidates: tuple[_GrowthCandidate, ...],
         collector_candidates: tuple[_GrowthCandidate, ...],
         suitability: WeightedSuitabilityResult,
@@ -417,6 +444,8 @@ class RuleBasedRoadGrower:
         float,
         int,
         RoadGrowthStopReason,
+        int,
+        int,
     ]:
         indexes = {
             RoadGrowthIntent.LOCAL: 0,
@@ -430,6 +459,16 @@ class RuleBasedRoadGrower:
         attempts: list[RoadGrowthAttempt] = []
         added_length_m = 0.0
         visited_cell_count = 0
+        degree_skipped = detour_skipped = 0
+        degree_cap = self._policy.max_anchor_degree
+        detour_ratio = self._policy.minimum_detour_ratio
+        filtered = degree_cap is not None or detour_ratio is not None
+        network: dict[str, dict[str, float]] = {key: {} for key in baseline.anchor_ids}
+        if filtered:
+            for edge in baseline.edges:
+                if edge.connected and edge.connection.length_m is not None:
+                    _add_link(network, edge.start_anchor_id, edge.target_anchor_id,
+                              edge.connection.length_m)
 
         while True:
             if len(attempts) >= self._policy.max_iterations:
@@ -457,6 +496,19 @@ class RuleBasedRoadGrower:
 
             indexes[chosen_intent] += 1
             preferred = _other_intent(chosen_intent)
+            start, target = candidate.start.anchor_id, candidate.target.anchor_id
+            existing_distance = _network_distance(network, start, target) if filtered else math.inf
+            # Do not prevent a connection between disconnected anchor components.
+            if math.isfinite(existing_distance):
+                if degree_cap is not None and (
+                    len(network[start]) >= degree_cap or len(network[target]) >= degree_cap
+                ):
+                    degree_skipped += 1
+                    continue
+                if (detour_ratio is not None
+                    and existing_distance <= detour_ratio * candidate.direct_distance_m):
+                    detour_skipped += 1
+                    continue
             connection = self._pair_connector.connect(
                 start=candidate.start,
                 target=candidate.target,
@@ -486,6 +538,13 @@ class RuleBasedRoadGrower:
                 connection=connection,
                 remaining_length_m=remaining_length_m,
             )
+            if (
+                attempt_status is RoadGrowthAttemptStatus.ADDED
+                and detour_ratio is not None
+                and connection.length_m is not None
+                and existing_distance <= detour_ratio * connection.length_m
+            ):
+                attempt_status = RoadGrowthAttemptStatus.REDUNDANT_ROUTE
             attempt = RoadGrowthAttempt(
                 attempt_index=len(attempts),
                 intent=candidate.intent,
@@ -502,13 +561,40 @@ class RuleBasedRoadGrower:
                         "CONNECTED pair result must provide length_m"
                     )
                 added_length_m += connection.length_m
+                if filtered:
+                    _add_link(network, start, target, connection.length_m)
 
         return (
             tuple(attempts),
             added_length_m,
             visited_cell_count,
             stop_reason,
+            degree_skipped,
+            detour_skipped,
         )
+
+
+def _add_link(network: dict[str, dict[str, float]], a: str, b: str, length: float) -> None:
+    network[a][b] = min(network[a].get(b, math.inf), length)
+    network[b][a] = network[a][b]
+
+
+def _network_distance(network: dict[str, dict[str, float]], a: str, b: str) -> float:
+    """Shortest routed distance in already accepted anchor connections."""
+    best = {a: 0.0}
+    queue = [(0.0, a)]
+    while queue:
+        distance, node = heappop(queue)
+        if distance > best[node]:
+            continue
+        if node == b:
+            return distance
+        for neighbor, length in network[node].items():
+            new = distance + length
+            if new < best.get(neighbor, math.inf):
+                best[neighbor] = new
+                heappush(queue, (new, neighbor))
+    return math.inf
 
 
 def _validate_inputs(
@@ -671,6 +757,8 @@ def _build_diagnostics(
     visited_cell_count: int,
     added_length_m: float,
     stop_reason: RoadGrowthStopReason,
+    degree_skipped_count: int = 0,
+    detour_skipped_count: int = 0,
 ) -> RuleBasedRoadGrowthDiagnostics:
     added = tuple(item for item in attempts if item.added)
     return RuleBasedRoadGrowthDiagnostics(
@@ -698,6 +786,11 @@ def _build_diagnostics(
         visited_cell_count=visited_cell_count,
         added_length_m=added_length_m,
         stop_reason=stop_reason,
+        degree_skipped_count=degree_skipped_count,
+        detour_skipped_count=detour_skipped_count,
+        redundant_route_count=sum(
+            item.status is RoadGrowthAttemptStatus.REDUNDANT_ROUTE for item in attempts
+        ),
     )
 
 

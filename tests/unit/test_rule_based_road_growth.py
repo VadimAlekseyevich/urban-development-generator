@@ -436,3 +436,57 @@ def test_baseline_anchor_set_and_hard_mask_must_match() -> None:
             suitability=suitability,
             hard_mask=mismatched,
         )
+
+
+def test_balanced_growth_closes_square_without_unnecessary_diagonals() -> None:
+    suitability, hard_mask, anchors, baseline = make_mixed_square()
+    result = RuleBasedRoadGrower(
+        policy=RuleBasedRoadGrowthPolicy(max_anchor_degree=4, minimum_detour_ratio=1.5),
+    ).grow(anchors=anchors, baseline=baseline, suitability=suitability, hard_mask=hard_mask)
+    assert attempt_ids(result) == (("c", "d"),)
+    assert result.diagnostics.added_edge_count == 1
+    assert result.diagnostics.detour_skipped_count == 2
+    assert result.diagnostics.degree_skipped_count == 0
+    assert result == RuleBasedRoadGrower(
+        policy=RuleBasedRoadGrowthPolicy(max_anchor_degree=4, minimum_detour_ratio=1.5),
+    ).grow(
+        anchors=tuple(reversed(anchors)), baseline=baseline,
+        suitability=suitability, hard_mask=hard_mask,
+    )
+
+
+def test_growth_degree_cap_limits_new_connections_without_removing_baseline() -> None:
+    suitability, hard_mask, anchors, baseline = make_mixed_square()
+    result = RuleBasedRoadGrower(
+        policy=RuleBasedRoadGrowthPolicy(max_anchor_degree=2),
+    ).grow(anchors=anchors, baseline=baseline, suitability=suitability, hard_mask=hard_mask)
+    assert attempt_ids(result) == (("c", "d"),)
+    assert result.diagnostics.degree_skipped_count == 2
+    assert result.diagnostics.added_edge_count == 1
+    assert sum(edge.connected for edge in baseline.edges) == 3
+
+
+def test_growth_rejects_routed_link_that_does_not_improve_existing_path() -> None:
+    suitability, hard_mask = make_surface(width=3, height=3, hard_cells=((1, 1),))
+    anchors = (
+        make_anchor(suitability, anchor_id="a", row=0, col=0),
+        make_anchor(suitability, anchor_id="b", row=0, col=2),
+        make_anchor(suitability, anchor_id="c", row=2, col=0, zone_class=ZoneClass.MIXED),
+        make_anchor(suitability, anchor_id="d", row=2, col=2, zone_class=ZoneClass.MIXED),
+    )
+    baseline = make_baseline(anchors=anchors, suitability=suitability, hard_mask=hard_mask)
+    result = RuleBasedRoadGrower(
+        policy=RuleBasedRoadGrowthPolicy(minimum_detour_ratio=1.2, max_iterations=1),
+    ).grow(anchors=anchors, baseline=baseline, suitability=suitability, hard_mask=hard_mask)
+    # The first diagonal detours around the obstacle and is no shorter than the
+    # baseline two-side path. It must not consume the length budget.
+    assert result.attempts[0].status is RoadGrowthAttemptStatus.REDUNDANT_ROUTE
+    assert result.diagnostics.redundant_route_count == 1
+    assert result.diagnostics.added_length_m == 0
+
+
+def test_balanced_policy_rejects_invalid_limits() -> None:
+    with pytest.raises(RuleBasedRoadGrowthError):
+        RuleBasedRoadGrowthPolicy(max_anchor_degree=0)
+    with pytest.raises(RuleBasedRoadGrowthError):
+        RuleBasedRoadGrowthPolicy(minimum_detour_ratio=0.9)

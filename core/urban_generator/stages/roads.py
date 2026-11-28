@@ -448,6 +448,19 @@ class RoadStage:
             f"; final components: {source_only} source-only, "
             f"{mixed} mixed, {generated_only} generated-only"
         )
+        degree_by_node: dict[str, int] = {}
+        for edge in graph.edges:
+            for node_id in (edge.source.node_id, edge.target.node_id):
+                degree_by_node[node_id] = degree_by_node.get(node_id, 0) + 1
+        message += (
+            f"; baseline links: {sum(edge.connected for edge in baseline.edges)}, "
+            f"growth links: {growth.diagnostics.added_edge_count}, "
+            f"degree skips: {growth.diagnostics.degree_skipped_count}, "
+            f"detour skips: {growth.diagnostics.detour_skipped_count}, "
+            f"redundant routed links: {growth.diagnostics.redundant_route_count}; "
+            f"graph maximum degree: {max(degree_by_node.values(), default=0)}, "
+            f"nodes above degree 4: {sum(degree > 4 for degree in degree_by_node.values())}"
+        )
         if straightening is not None:
             message += (
                 f"; route straightening: {straightening.changed_routes} routes simplified, "
