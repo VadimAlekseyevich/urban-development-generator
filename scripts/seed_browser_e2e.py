@@ -24,7 +24,13 @@ from backend.app.models.dataset import Dataset, DatasetVersion
 from backend.app.models.generation_run import GenerationRun
 from backend.app.models.project import Project
 from backend.app.models.source_layer import SourceLanduse, SourceRoad
-from core.urban_generator.domain import ValidationReport, serialize_validation_report
+from core.urban_generator.domain import (
+    ConstraintResult,
+    ConstraintScope,
+    ConstraintSeverity,
+    ValidationReport,
+    serialize_validation_report,
+)
 from core.urban_generator.domain.benchmarking import RawMetricId
 from core.urban_generator.metrics.score import (
     CompositeScoreMetricResult,
@@ -185,7 +191,32 @@ def seed(project_id: uuid.UUID) -> dict[str, object]:
                 session.flush()
                 run_ids.append(str(run.id))
 
+            # A failed run with a persisted report must be inspectable, not comparable.
+            failed_report = ValidationReport(results=(
+                ConstraintResult(
+                    code="roads.disconnected_components",
+                    severity=ConstraintSeverity.HARD,
+                    scope=ConstraintScope.ROAD,
+                    passed=False,
+                    message="Fixture: disconnected road components",
+                ),
+            ))
+            failed_run = GenerationRun(
+                project_id=project_id,
+                status="failed",
+                mode="EXPANSION",
+                seed=73,
+                working_srid=WORKING_SRID,
+                config_json={},
+                config_schema_version="1",
+                commit_sha=COMMIT_SHA,
+                validation_json=json.loads(serialize_validation_report(failed_report)),
+                dataset_versions=[version],
+            )
+            session.add(failed_run)
+            session.flush()
             return {
+                "failed_run_id": str(failed_run.id),
                 "version_id": str(version.id),
                 "landuse_version_id": str(landuse_version.id),
                 "run_ids": run_ids,

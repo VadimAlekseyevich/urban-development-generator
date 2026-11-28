@@ -136,6 +136,20 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
   expect(pendingRun.job?.id).toBeTruthy()
   await expect(page.locator('.run-panel')).toContainText(pendingRun.id.slice(0, 8))
 
+  // A failed run's persisted diagnostics must pin the exact owner, not a prior success.
+  await page.locator('.run-selector select').selectOption(fixture.failed_run_id)
+  const failedDetail = page.locator('.run-detail')
+  await expect(failedDetail.locator('.run-status')).toHaveText('Ошибка')
+  await failedDetail.getByRole('button', { name: 'Показать диагностику на карте' }).click()
+  await expect(page.locator('.workspace-context-summary')).toContainText(fixture.failed_run_id.slice(0, 8))
+  await page.getByRole('button', { name: 'Карта', exact: true }).click()
+  const validationPanel = page.locator('.violations-panel')
+  await expect(validationPanel.locator('select')).toHaveValue(fixture.failed_run_id)
+  await expect(validationPanel.locator('select')).toBeDisabled()
+  await expect(validationPanel.locator('.violations-list')).toContainText('roads.disconnected_components')
+  await expect(validationPanel).toContainText(fixture.failed_run_id.slice(0, 8))
+  expect(new URL(page.url()).searchParams.get('map_run_id')).toBe(fixture.failed_run_id)
+
   // Compare two persisted, canonical successful runs without any response mocks.
   await page.getByRole('button', { name: 'Анализ' }).click()
   const compare = page.locator('section.compare-panel')

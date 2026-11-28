@@ -404,10 +404,11 @@ export function RunsPanel({
           </p>}
           <div className="run-actions">
             <button className="button" type="button"
-              disabled={selected.status !== 'succeeded'}
+              disabled={!['succeeded', 'failed'].includes(selected.status)}
               aria-pressed={mapRunId === selected.id}
               onClick={() => onMapRunChange(mapRunId === selected.id ? null : selected.id)}>
-              {mapRunId === selected.id ? 'Открепить от карты' : 'Показать на карте'}
+              {mapRunId === selected.id ? 'Открепить от карты'
+                : selected.status === 'failed' ? 'Показать диагностику на карте' : 'Показать на карте'}
             </button>
             <button className="button" type="button" disabled={busy || !selected.job
               || !['queued', 'running'].includes(selected.status)
@@ -417,6 +418,9 @@ export function RunsPanel({
               || !['failed', 'cancelled'].includes(selected.status)}
               onClick={() => { void act('retry') }}>Повторить</button>
           </div>
+          {selected.status === 'failed' && <p className="warning-text">
+            Доступны только сохранённые результаты этапов. Это не успешная генерация.
+          </p>}
           <p className="section-kicker">Авторитетные этапы · {selected.stages.length}</p>
           {selected.stages.length === 0 && <p className="helper-text">
             Worker ещё не опубликовал прогресс этапов.

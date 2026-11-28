@@ -383,7 +383,7 @@ export function ViolationsPanel({
       setViewportTruncated(response.truncated)
       setLoadStatus('ready')
       setLoadMessage(
-        `Violations: ${detailTotal} total · ${response.matching_count} spatial in viewport.`,
+        `Run ${selectedRunId.slice(0, 8)} · Violations: ${detailTotal} total · ${response.matching_count} spatial in viewport.`,
       )
     } catch (error: unknown) {
       if (controller.signal.aborted) return
@@ -482,6 +482,11 @@ export function ViolationsPanel({
       </label>
 
       {selectedRun && (
+        <>
+        <p className="helper-text" title={selectedRun.id}>
+          Отчёт запуска: <code>{selectedRun.id.slice(0, 8)}</code> · {selectedRun.status}
+          {pinnedRunId === null && ' · не закреплён на карте'}
+        </p>
         <div className="violations-stats">
           <div>
             <span>Hard</span>
@@ -496,6 +501,7 @@ export function ViolationsPanel({
             <strong>{selectedRun.spatial_violation_count}</strong>
           </div>
         </div>
+        </>
       )}
 
       <label className="violations-layer-row">
