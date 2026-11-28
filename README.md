@@ -38,12 +38,17 @@
 
 ## Быстрый старт
 
-Требования: Docker Compose, Python 3.12+, Node.js 22+ (если запускать frontend вне Docker).
+Для использования приложения достаточно Docker Desktop (или Docker Engine с Compose v2) и Git. Python и Node.js на хосте нужны только для разработки вне контейнеров.
 
-Полный dev stack поднимается одной стандартной командой:
+### Windows
+
+Запустите Docker Desktop, затем откройте `build_and_run.bat` из корня репозитория. Скрипт сохраняет существующий `.env`, передаёт ревизию Git при сборке и открывает интерфейс после готовности Compose. Для остановки без удаления данных выполните `docker compose stop`.
+
+### Linux / macOS
 
 ```bash
-cp .env.example .env
+[ -f .env ] || cp .env.example .env
+export GENERATION_BUILD_REVISION=$(git rev-parse HEAD)
 docker compose up --build
 ```
 
@@ -67,7 +72,16 @@ curl http://localhost:8000/api/v1/health/ready
 
 ## Разработка
 
-Python-зависимости фиксируются в `uv.lock`; установка должна быть воспроизводимой:
+Python-зависимости фиксируются в `uv.lock`; установка должна быть воспроизводимой. Для PyCharm на Windows установите [uv](https://docs.astral.sh/uv/getting-started/installation/), затем из корня проекта в PowerShell выполните:
+
+```powershell
+uv python install 3.12
+uv sync --frozen --dev --python 3.12
+```
+
+В настройках Python Interpreter выберите существующий `.venv\Scripts\python.exe`. Старое окружение `.venv-coursework` от отменённого плана не используйте. Не устанавливайте зависимости по одной из подсказок IDE: используйте `uv sync`. Для запуска через BAT эти действия не нужны.
+
+Команды разработчика:
 
 ```bash
 make install
