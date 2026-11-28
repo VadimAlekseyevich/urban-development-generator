@@ -134,7 +134,7 @@ export function PlanningConfigPanel({ values, source, mode, disabled, onChange, 
         </select>
       </label>
       {values.infrastructure_profile === 'clinic_school' && <p className="helper-text">
-        Школа: модельные 200 мест, до 1000 м по сети, участок 1500–3000 м².
+        Школа: модельные 200 мест, до 1000 м по сети, целевой участок 5000 м² (минимум 2500 м²).
         При отсутствии допустимого участка спрос останется неудовлетворённым.
       </p>}
       </section>

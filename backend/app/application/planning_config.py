@@ -98,6 +98,13 @@ from core.urban_generator.suitability import (
 from core.urban_generator.zoning import ZoneClass, ZoneClassConfig, ZoningConfig
 
 
+# Historical road profiles are cumulative; keep their API names for replay.
+_ROAD_PROFILE_ORDER = (
+    "grid", "refined", "straight", "balanced", "integrated", "street_first",
+    "street_extend", "street_gaps",
+)
+
+
 class PlanningParameters(BaseModel):
     """Bounded inputs for the initial neighbourhood-scale planning profile."""
 
@@ -152,9 +159,11 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
     """Build and validate the actual twelve-stage envelope without DB writes.
 
     This is a pilot scenario, not a jurisdictional standard or success promise.
-    The default preserves the original point/clinic baseline. Optional profiles
-    expose existing bar geometry and school site placement; recreation remains unbuilt.
+    API defaults preserve the original baseline; the GUI selects urban buildings
+    and road settings by mode. Recreation remains unbuilt.
     """
+    road_features = _ROAD_PROFILE_ORDER[:_ROAD_PROFILE_ORDER.index(p.road_geometry_profile) + 1]
+    urban = p.building_profile == "urban"
     shares = {
         ZoneClass.RESIDENTIAL: p.residential_percent,
         ZoneClass.MIXED: p.mixed_percent,
@@ -219,7 +228,7 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
             planning_floor_area_multiplier=p.floors,
         ),)
 
-    if p.building_profile == "urban":
+    if urban:
         # Reuse the existing footprint strategies. Larger bars have a smaller
         # alternative for constrained parcels; point remains the compact fallback.
         building_version = "neighbourhood-urban-v3"
@@ -302,7 +311,7 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
         # Exploratory scenario assumptions, not statutory school requirements.
         # The existing child group is 0–17; 0.65 is a school-age demand proxy.
         infrastructure_types += (InfrastructureType(
-            version=("neighbourhood-school-v2" if p.building_profile == "urban"
+            version=("neighbourhood-school-v2" if urban
                      else "neighbourhood-school-v1"), code="school.general",
             category=InfrastructureCategory.EDUCATION,
             demand_model=InfrastructureDemandModel(
@@ -311,8 +320,8 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
             ),
             capacity=200, max_network_distance_m=1000,
             allowed_zones=(ZoneClass.PUBLIC, ZoneClass.MIXED),
-            minimum_site_area_m2=2500 if p.building_profile == "urban" else 1500,
-            target_site_area_m2=5000 if p.building_profile == "urban" else 3000,
+            minimum_site_area_m2=2500 if urban else 1500,
+            target_site_area_m2=5000 if urban else 3000,
             candidate_policy=InfrastructureCandidatePolicy(
                 sources=(InfrastructureCandidateSource.BLOCK, InfrastructureCandidateSource.PARCEL),
             ),
@@ -339,40 +348,21 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
             least_cost_policy=LeastCostConnectorPolicy(max_visited_cells=100_000),
             growth_policy=RuleBasedRoadGrowthPolicy(
                 use_existing_network_utility=p.road_network_utility,
-                max_anchor_degree=(
-                    4 if p.road_geometry_profile in (
-                        "balanced", "integrated", "street_first", "street_extend", "street_gaps",
-                    ) else None
-                ),
-                minimum_detour_ratio=(
-                    1.5 if p.road_geometry_profile in (
-                        "balanced", "integrated", "street_first", "street_extend", "street_gaps",
-                    ) else None
-                ),
+                max_anchor_degree=4 if "balanced" in road_features else None,
+                minimum_detour_ratio=1.5 if "balanced" in road_features else None,
             ),
             validation_policy=RoadValidationPolicy(
                 max_component_count=1, max_dead_end_ratio=1,
             ),
             fixed_attachment_policy=FixedNetworkAttachmentPolicy(
                 max_distance_m=500,
-                prefer_street_extensions=p.road_geometry_profile in (
-                    "street_extend", "street_gaps",
-                ),
-                prefer_aligned_component_gaps=p.road_geometry_profile == "street_gaps",
+                prefer_street_extensions="street_extend" in road_features,
+                prefer_aligned_component_gaps="street_gaps" in road_features,
             ),
-            geometry_simplification_cell_fraction=(
-                0.0 if p.road_geometry_profile == "grid" else 0.75
-            ),
-            straighten_routes_before_noding=p.road_geometry_profile in (
-                "straight", "balanced", "integrated", "street_first",
-                "street_extend", "street_gaps",
-            ),
-            reuse_existing_street_corridors=p.road_geometry_profile in (
-                "integrated", "street_first", "street_extend", "street_gaps",
-            ),
-            screen_existing_street_access=p.road_geometry_profile in (
-                "street_first", "street_extend", "street_gaps",
-            ),
+            geometry_simplification_cell_fraction=0.75 if "refined" in road_features else 0.0,
+            straighten_routes_before_noding="straight" in road_features,
+            reuse_existing_street_corridors="integrated" in road_features,
+            screen_existing_street_access="street_first" in road_features,
         )),
         ("blocks_and_parcels", BlocksAndParcelsStageConfig(
             frontage_policy=BlockFrontagePolicy(
@@ -398,11 +388,10 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
                 ),
             ),
             archetype_specs=specs,
-            adaptive_archetype_selection=p.building_profile == "urban",
-            compare_block_layouts=p.building_profile == "urban",
-            coherent_block_grid=p.building_profile == "urban",
-            reserve_school_sites=(p.building_profile == "urban"
-                                  and p.infrastructure_profile == "clinic_school"),
+            adaptive_archetype_selection=urban,
+            compare_block_layouts=urban,
+            coherent_block_grid=urban,
+            reserve_school_sites=urban and p.infrastructure_profile == "clinic_school",
             zone_targets=tuple(
                 BuildingZoneTarget(
                     zone_class=zone, target_coverage_ratio=p.coverage_ratio,
@@ -443,8 +432,8 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
             infrastructure_types=infrastructure_types,
             snap_policy=InfrastructureNetworkSnapPolicy(max_snap_distance_m=100),
             mapping_rules=mapping_rules,
-            design_school_buildings=p.building_profile == "urban",
-            school_campus_layout=p.building_profile == "urban",
+            design_school_buildings=urban,
+            school_campus_layout=urban,
         )),
         ("final_validation", FinalValidationStageConfig(hard_bounds=(
             AggregateMetricBound(RawMetricId.BUILDINGS_COVERAGE_RATIO, minimum=0, maximum=1),

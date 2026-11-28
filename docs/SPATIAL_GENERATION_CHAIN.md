@@ -1,34 +1,26 @@
-# Spatial generation composition (#202)
+# Пространственная цепочка генерации
 
-The spatial registry binds the first eight canonical stages, from prepare_snapshot
-to demography. Source reads are run-linked PostGIS and normalized DEM. Suitability
-uses configured slope, road proximity and categorical landuse factors. The v2
-suitability config requires explicit class weights when landuse is enabled.
+Production-реестр содержит все 12 этапов; его собирает
+[spatial_generation_chain.py](../backend/app/adapters/spatial_generation_chain.py).
+Общий жизненный цикл описан в [COMPLETE_GENERATION_WORKER.md](COMPLETE_GENERATION_WORKER.md),
+порядок и назначение стадий — в [WORKING_APPLICATION.md](WORKING_APPLICATION.md#карта-кода).
 
-Zoning uses a polygonized mask of valid cells meeting the configured minimum
-score, clipped to the actual boundary and exact polygonal hard exclusions.
-The derived zoning validity mask prevents selecting below-threshold cells;
-original suitability remains available for reporting and road cost calculations.
-The polygon count and coordinate count are bounded. Road validation receives
-hard geometries and fixed building footprints; this detects crossing rather
-than claiming every route is automatically repaired. Blocks use the zoning
-developable geometry; building spacing uses actual fixed footprints.
+Исходные данные читаются из привязанных к запуску версий PostGIS и DEM.
+Ядро поддерживает пригодность по уклону, близости к дорогам и землепользованию;
+при включении последнего нужны веса классов. Зонирование использует
+полигонализованную маску пригодных ячеек, ограниченную границей территории и
+точными запретными полигонами. Для расчёта стоимости дорог сохраняется
+исходная поверхность пригодности. Дорожная валидация проверяет пересечение
+запретных геометрий и существующих зданий, не гарантируя автоматическое
+исправление каждого маршрута. Кварталы ограничиваются пригодной зоной,
+здания учитывают существующие пятна и при необходимости школьные площадки.
 
-SpatialOutputPublisher delegates zones, roads, blocks/parcels, buildings and
-demography to the existing writers. TransactionalSpatialMaterializer uses the
-existing SQL state store completion transaction and nested writer savepoints
-on the same connection, so stage success and output rows commit together.
-Cancellation is checked under the existing run/job locks before writing.
-Suitability is serialized by the existing two-band GeoTIFF writer, then
-published through the canonical artifact publisher and linked to the stage.
-Blob promotion remains external to SQL; orphan GC reclaims unreferenced
-bytes after rollback. The test executes real PostGIS-selected roads and
-landuse through eight stages and verifies rows, stage states and raster
-ownership without marking the incomplete run succeeded. The prior DEM test
-covers GeoTIFF inputs. Production worker startup is not yet installed.
+[spatial_output_publisher.py](../backend/app/adapters/spatial_output_publisher.py)
+публикует результаты через существующие SQL writers в общей транзакции
+завершения этапа. Растр пригодности хранится как двухканальный GeoTIFF.
+Продвижение локального файла выполняется вне SQL; сборщик мусора удаляет
+осиротевшие файлы после отката.
 
-Not yet supported in this composition: fixed zones, actual demographic
-baselines, existing building GFA baseline allocation, infrastructure,
-final validation, metrics, manifest, full worker startup and full crash/retry
-acceptance. Do not register the partial
-registry as a production worker or declare release acceptance.
+Сохраняется отдельный тест первых восьми стадий для локализации геометрических
+ошибок. Он не заменяет тест полного runtime. Историческое описание частичной
+цепочки находится в [Git](https://github.com/VadimAlekseyevich/urban-development-generator/blob/a4b1747f598dda8fb32fcf9bd6d74f8bbdb286e6/docs/SPATIAL_GENERATION_CHAIN.md).
