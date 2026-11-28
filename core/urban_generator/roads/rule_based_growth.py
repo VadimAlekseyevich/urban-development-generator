@@ -410,6 +410,7 @@ class RuleBasedRoadGrower:
         physical_distances = (
             _physical_anchor_distances(existing_network, ordered_anchors)
             if self._policy.use_existing_network_utility and existing_network is not None
+            and self._policy.minimum_detour_ratio is not None
             and existing_network.working_crs.srid == suitability.grid.working_srid
             else {}
         )

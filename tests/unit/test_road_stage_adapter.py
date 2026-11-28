@@ -21,6 +21,7 @@ from core.urban_generator.domain import (
 from core.urban_generator.roads import (
     CandidateRoadAnchorPolicy,
     LeastCostConnectorPolicy,
+    MSTBaselineConnector,
     RoadValidationPolicy,
     SemanticRoad,
 )
@@ -34,6 +35,7 @@ from core.urban_generator.roads.geometry_refinement import (
     straighten_generated_routes,
 )
 from core.urban_generator.roads.road_graph import RoadGraph, RoadGraphBuilder, RoadGraphInput
+from core.urban_generator.roads.rule_based_growth import _physical_anchor_distances
 from core.urban_generator.roads.semantic_noding import NodedRoad
 from core.urban_generator.roads.street_reuse import (
     reuse_existing_streets,
@@ -632,3 +634,39 @@ def test_expansion_street_first_keeps_sample_provenance_and_routes_only_unserved
         snapshot=snapshot, context=context, stage_input=value, config=config,
     )
     assert repeated.fingerprint == result.fingerprint
+
+
+def test_utility_graph_nodes_baseline_at_existing_street_intersections() -> None:
+    context = _context(RunMode.EXPANSION)
+    hard, suitability, _ = _upstream(_snapshot(context.mode), context)
+    anchors = (
+        _access_anchor("a", 0.5, 0.5),
+        _access_anchor("b", 0.5, 5.5),
+        _access_anchor("c", 5.5, 0.5),
+        _access_anchor("d", 5.5, 5.5),
+    )
+    baseline = MSTBaselineConnector().connect(
+        anchors=anchors, suitability=suitability, hard_mask=hard,
+    )
+    assert {frozenset((edge.start_anchor_id, edge.target_anchor_id))
+            for edge in baseline.edges} == {
+        frozenset(("a", "b")), frozenset(("a", "c")), frozenset(("b", "d")),
+    }
+    fixed, _ = _refinement_graph(
+        ("street", LineString(((3.5, 0.5), (3.5, 5.5))), True),
+    )
+    kwargs = dict(
+        fixed_graph=fixed, baseline=baseline, context=context, config=_config(expansion=True),
+    )
+    utility = RoadStage._existing_utility_graph(
+        **kwargs, eligible_ids=frozenset({"street"}), forbidden=(),
+    )
+    assert utility is not None
+    assert _physical_anchor_distances(utility, anchors)[("c", "d")] == 9.0
+    assert sum(edge.length_m for edge in utility.edges if edge.is_fixed) == 5.0
+    assert RoadStage._existing_utility_graph(
+        **kwargs, eligible_ids=frozenset(), forbidden=(),
+    ) is None
+    assert RoadStage._existing_utility_graph(
+        **kwargs, eligible_ids=frozenset({"street"}), forbidden=(box(3, 2, 4, 3),),
+    ) is None

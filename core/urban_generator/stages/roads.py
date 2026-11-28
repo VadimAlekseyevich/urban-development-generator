@@ -260,6 +260,7 @@ class RoadStage:
         if (
             context.mode is RunMode.EXPANSION and fixed_graph is not None
             and config.growth_policy.use_existing_network_utility and eligible_ids
+            and config.growth_policy.minimum_detour_ratio is not None
         ):
             utility_graph = self._existing_utility_graph(
                 fixed_graph=fixed_graph, eligible_ids=eligible_ids, baseline=baseline,
