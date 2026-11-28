@@ -1,0 +1,121 @@
+import { useEffect, useState } from 'react'
+
+type DemoState = {
+  status: 'idle' | 'preparing' | 'importing' | 'ready' | 'failed' | 'interrupted'
+  attempt_id?: string
+  project_id?: string
+  dataset_version_ids?: string[]
+  error?: string
+  warnings?: string[]
+}
+
+type Props = {
+  apiBase: string
+  onOpen: (projectId: string, versionIds: string[]) => void
+}
+
+const LABELS: Record<DemoState['status'], string> = {
+  idle: 'Данные ещё не подготовлены.',
+  preparing: 'Скачивание и подготовка геоданных…',
+  importing: 'Импорт данных в проект…',
+  ready: 'Данные готовы. Можно переходить к генерации.',
+  failed: 'Не удалось подготовить проект.',
+  interrupted: 'Подготовка прервана перезапуском сервера.',
+}
+
+export function LocalDemoPanel({ apiBase, onOpen }: Props) {
+  const [state, setState] = useState<DemoState | null>(null)
+  const [disabled, setDisabled] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const url = apiBase.replace(/\/$/, '') + '/local-demo/ryazan'
+  useEffect(() => {
+    const controller = new AbortController()
+    let timer: number | undefined
+    async function poll() {
+      try {
+        const response = await fetch(url, { signal: controller.signal })
+        if (controller.signal.aborted) return
+        if (response.status === 404) {
+          setDisabled(true)
+          return
+        }
+        if (!response.ok) throw new Error('HTTP ' + response.status)
+        const next = await response.json() as DemoState
+        if (!controller.signal.aborted) {
+          setState(next)
+          setError(null)
+        }
+      } catch (caught) {
+        if (!controller.signal.aborted) setError(String(caught))
+      }
+      if (!controller.signal.aborted) timer = window.setTimeout(() => { void poll() }, 3000)
+    }
+    void poll()
+    return () => {
+      controller.abort()
+      window.clearTimeout(timer)
+    }
+  }, [url])
+
+  async function start() {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirm: true }),
+      })
+      if (!response.ok) throw new Error('HTTP ' + response.status)
+      setState(await response.json() as DemoState)
+    } catch (caught) {
+      setError(String(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (disabled) return null
+  const running = state?.status === 'preparing' || state?.status === 'importing'
+  const ready = state?.status === 'ready' && Boolean(state.project_id && state.dataset_version_ids?.length)
+  return (
+    <section className="panel" aria-label="Реальные данные Рязани">
+      <div className="section-heading">
+        <h2>Быстрый старт: Рязань</h2>
+      </div>
+      <p className="helper-text">
+        Пробный участок города. Дороги, здания, землепользование и высоты из реальных
+        источников. Первое скачивание OSM может занимать значительное время и место на диске.
+      </p>
+      <p role="status" className="helper-text">
+        {state ? LABELS[state.status] : 'Проверка готовности…'}
+      </p>
+      {running && <progress aria-label="Подготовка данных" />}
+      {error && <p role="alert" className="form-error">{error}</p>}
+      {state?.error && <p role="alert" className="form-error">{state.error}</p>}
+      {state?.error && state.attempt_id && <details>
+        <summary>Журнал попытки</summary>
+        <p className="helper-text">
+          storage/demo/browser/attempts/{state.attempt_id}/process.log
+        </p>
+        <p className="helper-text">Повтор создаёт новый проект, если прежний импорт не завершён.</p>
+      </details>}
+      {ready && state?.project_id && state.dataset_version_ids && <button
+        className="button button-primary" type="button"
+        onClick={() => onOpen(state.project_id!, state.dataset_version_ids!)}>
+        Открыть проект и перейти к генерации
+      </button>}
+      {!ready && <button className="button button-primary" type="button"
+        disabled={!state || busy || running} onClick={() => { void start() }}>
+        {state?.status === 'failed' || state?.status === 'interrupted'
+          ? 'Повторить подготовку' : 'Загрузить данные Рязани'}
+      </button>}
+      {ready && <p className="helper-text">
+        Источники: © OpenStreetMap contributors (ODbL), Copernicus DEM.
+        Отсутствие объектов в OSM не означает отсутствие ограничений.
+      </p>}
+    </section>
+  )
+}

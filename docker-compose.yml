@@ -82,8 +82,10 @@ services:
       args:
         GENERATION_BUILD_REVISION: ${GENERATION_BUILD_REVISION:-}
     env_file: .env
+    environment:
+      LOCAL_RYAZAN_DEMO_ENABLED: "true"
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
       - ./storage:/app/storage
     networks:
@@ -151,7 +153,7 @@ services:
     environment:
       VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000/api/v1}
     ports:
-      - "5173:5173"
+      - "127.0.0.1:5173:5173"
     networks:
       - urban_network
     depends_on:

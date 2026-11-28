@@ -19,6 +19,7 @@ import { BuildingsPanel } from './BuildingsPanel'
 import { DemographyPanel } from './DemographyPanel'
 import { InfrastructurePanel } from './InfrastructurePanel'
 import { LayerTree } from './LayerTree'
+import { LocalDemoPanel } from './LocalDemoPanel'
 import { MetricsDashboard } from './MetricsDashboard'
 import { RoadsPanel } from './RoadsPanel'
 import { ProjectPanel } from './ProjectPanel'
@@ -443,6 +444,16 @@ function App() {
     commitWorkspace(next, 'data')
   }
 
+  function openDemo(nextProjectId: string, versionIds: string[]): void {
+    const next = selectDatasetVersion(selectProject(selection, nextProjectId), versionIds[0])
+    setProjectId(next.projectId ?? '')
+    setDatasetVersionId(next.datasetVersionId ?? '')
+    setContextError(null)
+    setSelected(null)
+    setView('generation')
+    commitWorkspace(next, 'generation')
+  }
+
   function chooseVersion(versionId: string): void {
     const next = selectDatasetVersion(selection, versionId)
     setDatasetVersionId(next.datasetVersionId ?? '')
@@ -529,6 +540,7 @@ function App() {
         />
 
         <div className="workspace-section" hidden={view !== 'data'} aria-label="Данные и проекты">
+        <LocalDemoPanel apiBase={API_BASE} onOpen={openDemo} />
         <section className="panel" aria-label="Как начать">
           <h2>1. Подготовьте территорию</h2>
           <p className="helper-text">Создайте или выберите проект, сохраните границу территории и импортируйте исходные слои. Для Рязани рабочая система координат — EPSG:32637.</p>
