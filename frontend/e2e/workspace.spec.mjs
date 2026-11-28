@@ -23,7 +23,7 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
 
   // Actual project creation through browser and API.
   await page.goto('/')
-  await expect(page.getByText('API: online')).toBeVisible()
+  await expect(page.locator('.workspace-brand .status-online')).toBeVisible()
   const projectName = 'E2E Browser Acceptance ' + Date.now()
   const projectForm = page.locator('.workspace-create-project')
   await projectForm.getByText('Название').locator('..').locator('input').fill(projectName)
@@ -62,6 +62,12 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
   expect(roads.features.some((item) => item.properties.name === 'E2E Avenue')).toBe(true)
   await expect(page.locator('section.map-shell')).toBeVisible()
   await expect(page.locator('.layer-tree-panel')).toContainText('Слои карты')
+  await expect(page.locator('.layer-tree-panel')).toContainText('Существующие здания')
+  await expect(page.locator('[data-map-panel="buildings"]')).not.toHaveAttribute('open', '')
+  await page.locator('[data-map-panel="buildings"] > summary').click()
+  await expect(page.locator('.buildings-panel')).toBeVisible()
+  await page.locator('[data-map-panel="buildings"] > summary').click()
+  await expect(page.locator('.buildings-panel')).toBeHidden()
 
   // Real MapLibre feature selection with a fully offline base style.
   await page.waitForTimeout(650) // the source boundary fitBounds animation is 450ms
@@ -78,9 +84,13 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
   const runForm = page.locator('.run-form')
   await runForm.getByText('Технические настройки и JSON', { exact: true }).click()
   await planning.getByLabel('Жилая зона, %').fill('50')
+  await expect(planning.locator('.form-error')).toContainText('Сумма зон: 90%')
+  await expect(planning.locator('.planning-zone-bar')).toHaveCount(0)
   await runForm.getByRole('button', { name: 'Сформировать конфигурацию' }).click()
   await expect(page.getByText('Сумма долей зон должна равняться 100%.')).toBeVisible()
   await planning.getByLabel('Смешанная зона, %').fill('30')
+  await expect(planning.locator('.planning-total')).toContainText('100%')
+  await expect(planning.locator('.planning-zone-bar span')).toHaveCount(4)
   await planning.getByLabel('Этажность', { exact: true }).fill('6')
   const buildingProfile = planning.getByRole('combobox', { name: 'Типы зданий', exact: true })
   const infrastructureProfile = planning.getByRole('combobox', { name: 'Инфраструктура', exact: true })

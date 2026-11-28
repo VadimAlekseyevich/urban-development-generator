@@ -17,7 +17,7 @@ test('real upload → persisted Job/Outbox → worker → ready DatasetVersion',
     })
   })
   await page.goto('/')
-  await expect(page.getByText('API: online')).toBeVisible()
+  await expect(page.locator('.workspace-brand .status-online')).toBeVisible()
 
   const projectName = 'E2E True Ingest ' + Date.now()
   const projectForm = page.locator('.workspace-create-project')

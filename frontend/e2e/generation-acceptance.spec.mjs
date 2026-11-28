@@ -94,7 +94,7 @@ test('real uploads → ingest worker → ' + scenario + ' → all stages → GIS
       ] }),
     }))
     await page.goto('/?project_id=' + project.id)
-    await expect(page.getByText('API: online')).toBeVisible()
+    await expect(page.locator('.workspace-brand .status-online')).toBeVisible()
     await page.getByRole('button', { name: 'Генерация' }).click()
     const planning = page.locator('.planning-config')
     await planning.getByText('Дополнительные параметры алгоритмов', { exact: true }).click()

@@ -122,7 +122,7 @@ export function PlanningConfigPanel({ values, source, disabled, onChange, onSour
         </p>
       </section>
       <section className="planning-group">
-        <h3>Инфраструктура</h3>
+        <h3>Социальные объекты</h3>
       <label>Инфраструктура
         <select aria-label="Инфраструктура" value={values.infrastructure_profile ?? 'clinic'} onChange={(event) =>
           onChange({ ...values, infrastructure_profile: event.target.value })}>
