@@ -1,4 +1,5 @@
 import uuid
+from dataclasses import replace
 
 import numpy as np
 from shapely.geometry import LineString, box
@@ -394,3 +395,24 @@ def test_vector_refinement_removes_only_geometrically_identical_same_grade_dupli
     assert {edge.road_id for edge in result.graph.edges} == {"fixed", "parallel"}
     assert result.graph.nodes == graph.nodes
     assert result.graph.diagnostics.component_count == 1
+
+
+def test_vector_refinement_respects_excluded_raster_cells() -> None:
+    context = _context(RunMode.FROM_SCRATCH)
+    _, suitability, _ = _upstream(_snapshot(context.mode), context)
+    # Original route goes below and to the right of the excluded cell;
+    # a shortcut intersects its closed square at a corner.
+    step = LineString(((0.5, 0.5), (1.5, 0.5), (1.5, 1.5), (2.5, 1.5), (2.5, 2.5)))
+    graph, semantics = _refinement_graph(("step", step, False))
+    excluded = suitability.hard_excluded_mask.copy()
+    excluded[4, 0] = True
+    valid = suitability.valid_mask & ~excluded
+    constrained = replace(
+        suitability, hard_excluded_mask=excluded, valid_mask=valid,
+        scores=np.where(valid, suitability.scores, 0.0),
+    )
+    result = refine_road_geometry(
+        graph, suitability=constrained, forbidden=(), semantics=semantics, cell_fraction=0.75,
+    )
+    assert result.rejected_constraints == 1
+    assert result.graph.edges == graph.edges

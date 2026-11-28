@@ -340,9 +340,7 @@ class RoadStage:
         # Refine the actual final graph, not its visual representation. All downstream
         # stages (blocks, buildings, accessibility, metrics) consume this same geometry.
         road_semantics = {road.road_id: road for road in all_roads}
-        if context.mode is RunMode.EXPANSION and config.fixed_attachment_policy is not None:
-            if proposed_links:
-                road_semantics.update({road.road_id: road for road in repairs})
+        road_semantics.update({road.road_id: road for road in repairs})
         before_length = graph.diagnostics.total_length_m
         refinement = refine_road_geometry(
             graph, suitability=routing_suitability, forbidden=value.forbidden_geometries,

@@ -151,6 +151,7 @@ test('real uploads → ingest worker → ' + scenario + ' → all stages → GIS
     config = await built.json()
     expect(config.schema_version).toBe('canonical-stage-configs-v5')
     expect(config.stages.roads.config.anchor_policy.spatially_balanced).toBe(true)
+    expect(config.stages.roads.config.geometry_simplification_cell_fraction).toBe(0.75)
     expect(built.request().postDataJSON().target_population).toBe(300)
     expect(built.request().postDataJSON().cell_size_m).toBe(40)
     const sent = response.request().postDataJSON()

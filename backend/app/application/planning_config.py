@@ -269,7 +269,9 @@ def build_planning_config(p: PlanningParameters) -> dict[str, Any]:
                 max_component_count=1, max_dead_end_ratio=1,
             ),
             fixed_attachment_policy=FixedNetworkAttachmentPolicy(max_distance_m=500),
-            geometry_simplification_cell_fraction=(0.75 if p.road_geometry_profile == "refined" else 0),
+            geometry_simplification_cell_fraction=(
+                0.75 if p.road_geometry_profile == "refined" else 0.0
+            ),
         )),
         ("blocks_and_parcels", BlocksAndParcelsStageConfig(
             frontage_policy=BlockFrontagePolicy(

@@ -104,6 +104,9 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
   await infrastructureProfile.selectOption('clinic_school')
   await expect(buildingProfile).toHaveValue('mixed')
   await expect(infrastructureProfile).toHaveValue('clinic_school')
+  const roadGeometry = planning.getByRole('combobox', { name: 'Геометрия дорог', exact: true })
+  await expect(roadGeometry).toHaveValue('refined')
+  await roadGeometry.selectOption('grid')
   const previewResponse = page.waitForResponse((response) =>
     response.url().endsWith('/generation/planning-config') && response.request().method() === 'POST',
   )
@@ -111,6 +114,8 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
   const preview = await previewResponse
   expect(preview.status()).toBe(200)
   const profile = await preview.json()
+  expect(profile.stages.roads.config.geometry_simplification_cell_fraction).toBe(0)
+
   expect(profile.stages.buildings.config.attributes.rules[0].min_floors).toBe(6)
   expect(profile.stages.buildings.config.building.archetypes.map(item => item.archetype))
     .toEqual(['point', 'bar'])
