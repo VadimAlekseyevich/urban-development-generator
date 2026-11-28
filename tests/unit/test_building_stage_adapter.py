@@ -479,3 +479,31 @@ def test_coherent_grid_stage_retains_coverage_and_deterministic_selection() -> N
     assert result.fingerprint == stage.execute(
         snapshot=snapshot, context=context, stage_input=stage_input, config=config,
     ).fingerprint
+
+
+def test_adaptive_bar_layout_combines_sizes_to_meet_exact_density_target() -> None:
+    snapshot, context = _snapshot(), _context()
+    stage_input = BuildingStageInput(blocks=_blocks_output(snapshot, context))
+    config = replace(
+        _adaptive_config(4, alternatives=(BarFootprintSpec(length_m=3, depth_m=2),)),
+        zone_targets=(BuildingZoneTarget(
+            zone_class=ZoneClass.RESIDENTIAL, target_coverage_ratio=0.14,
+            target_far=0.28, coverage_tolerance=0, far_tolerance=0,
+        ),),
+    )
+    stage = BuildingStage()
+    result = stage.execute(
+        snapshot=snapshot, context=context, stage_input=stage_input, config=config,
+    )
+    assert result.output.sources[0].archetype is BuildingArchetype.BAR
+    placement = result.output.sources[0].placement
+    assert placement is not None and placement.diagnostics.targets_met
+    assert sorted(item.footprint_area_m2 for item in placement.accepted) == [6, 8]
+    assert placement.accepted[0].geometry.intersection(placement.accepted[1].geometry).area == 0
+    assert len({item.proposal_id for item in placement.accepted}) == 2
+    diagnostic = next(item for item in result.diagnostics
+                      if item.code == "buildings.mixed_bar_sizes")
+    assert diagnostic.message.endswith(": 1")
+    assert result.fingerprint == stage.execute(
+        snapshot=snapshot, context=context, stage_input=stage_input, config=config,
+    ).fingerprint

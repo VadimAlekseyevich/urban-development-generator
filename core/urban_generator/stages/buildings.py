@@ -564,6 +564,11 @@ class BuildingStage:
                         replace(spec, footprint_spec=alternative, alternative_footprint_specs=())
                         for alternative in spec.alternative_footprint_specs
                     )
+                # Store feasible proposals separately for each orientation grid.
+                # A mixed-size trial can reuse them without generating geometry twice.
+                size_groups: dict[
+                    bool, list[tuple[tuple[BuildingPlacementProposal, ...], int]]
+                ] = {}
                 for stage_spec in variants:
                     _validate_strategy_spec(
                         strategy=candidate_profile.footprint_strategy,
@@ -598,6 +603,14 @@ class BuildingStage:
                                     item.geometry, predicate="intersects",
                                 ))
                             )
+                        if (
+                            len(variants) > 1
+                            and candidate_profile.footprint_strategy is BuildingFootprintStrategy.BAR
+                            and proposals
+                        ):
+                            size_groups.setdefault(layout_axis is not None, []).append(
+                                (proposals, candidate_count)
+                            )
                         placement = converger.converge(
                             proposals,
                             targets=target_policy.targets(site_area_m2=resolved.site_area_m2),
@@ -613,6 +626,44 @@ class BuildingStage:
                         ))
                     # Compare the same type/size, never mix two orientation grids.
                     trials.append(_prefer_coherent_trial(variant_trials))
+                # A large bar and a shorter bar may jointly meet the target
+                # when neither uniform-size layout can. Keep all prior trials.
+                mixed_trials: list[_ArchetypeTrial] = []
+                for coherent, groups_for_grid in sorted(size_groups.items()):
+                    if len(groups_for_grid) < 2:
+                        continue
+                    count = sum(len(items) for items, _ in groups_for_grid)
+                    if (
+                        count > converger.max_proposals
+                        or len(occupied) + min(count, converger.max_iterations)
+                        > converger.max_spacing_footprints
+                    ):
+                        continue
+                    combined = tuple(
+                        replace(
+                            item,
+                            proposal_id=f"{item.proposal_id}:size:{size_index}",
+                            priority=item.footprint_area_m2,
+                        )
+                        for size_index, (items, _) in enumerate(groups_for_grid)
+                        for item in items
+                    )
+                    placement = converger.converge(
+                        combined,
+                        targets=target_policy.targets(site_area_m2=resolved.site_area_m2),
+                        baseline=baseline.placement,
+                        existing_footprints=occupied,
+                    )
+                    attempted_types[candidate_profile.archetype.value] += 1
+                    if placement.accepted:
+                        feasible_types[candidate_profile.archetype.value] += 1
+                    mixed_trials.append(_ArchetypeTrial(
+                        candidate_profile,
+                        sum(candidate_count for _, candidate_count in groups_for_grid),
+                        len(combined), placement, coherent_grid=coherent,
+                    ))
+                if mixed_trials:
+                    trials.append(_prefer_coherent_trial(mixed_trials))
             chosen = _choose_archetype_trial(trials)
             profile = chosen.profile
             candidate_count = chosen.candidate_count
@@ -792,6 +843,14 @@ class BuildingStage:
                     level=StageDiagnosticLevel.INFO,
                 ),
                 StageDiagnostic(
+                    code="buildings.mixed_bar_sizes",
+                    message=(
+                        "Sources with multiple bar footprint sizes: "
+                        f"{sum(_has_mixed_bar_sizes(item) for item in source_results)}"
+                    ),
+                    level=StageDiagnosticLevel.INFO,
+                ),
+                StageDiagnostic(
                     code="buildings.coherent_grid",
                     message=("Shared block orientation and lattice: "
                              f"{sum(item.coherent_grid for item in source_results)} "
@@ -892,6 +951,14 @@ def _choose_archetype_trial(trials: list[_ArchetypeTrial]) -> _ArchetypeTrial:
     return max(
         (item for item in pool if item.floor_area >= 0.95 * best_area),
         key=lambda item: (item.mean_footprint, item.floor_area),
+    )
+
+
+def _has_mixed_bar_sizes(result: BuildingSourceStageResult) -> bool:
+    return (
+        result.archetype is BuildingArchetype.BAR
+        and result.placement is not None
+        and len({round(item.footprint_area_m2, 6) for item in result.placement.accepted}) > 1
     )
 
 
