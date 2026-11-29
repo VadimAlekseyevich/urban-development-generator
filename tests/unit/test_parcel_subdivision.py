@@ -411,3 +411,46 @@ def test_policy_validation_rejects_invalid_values() -> None:
             minimum_parcel_area_m2=100.0,
             minimum_frontage_linearity_ratio=1.1,
         )
+
+
+def test_contiguous_edges_of_one_road_form_a_single_frontage() -> None:
+    block = box(0, 0, 40, 20)
+    zoned = _zoned(block)
+    control = _subdivide(zoned, _road_graph(("front", ((0, 0), (40, 0)))))
+    parts = tuple(
+        LineString(((x + 5, 0), (x, 0))) for x in range(0, 40, 5)
+    )
+    for ordered in (parts, tuple(reversed(parts))):
+        graph = RoadGraphBuilder(working_srid=WORKING_SRID).build((
+            RoadGraphInput(
+                road=NodedRoad(road_id="front", parts=ordered),
+                state=WorldStateContract.fixed_source(),
+            ),
+        ))
+        result = _subdivide(zoned, graph)
+        assert result.decisions == control.decisions
+        assert len(result.parcels) == 4
+        assert result.diagnostics.frontage_overlap_pair_count == 8
+        for actual, expected in zip(result.parcels, control.parcels, strict=True):
+            assert actual.parcel_id == expected.parcel_id
+            assert actual.geometry.equals(expected.geometry)
+            assert actual.frontage_length_m == pytest.approx(10)
+            assert actual.frontage_road_ids == ("front",)
+        assert unary_union(tuple(parcel.geometry for parcel in result.parcels)).equals(block)
+
+
+def test_disconnected_edges_of_one_road_do_not_invent_frontage() -> None:
+    block = box(0, 0, 40, 20)
+    graph = RoadGraphBuilder(working_srid=WORKING_SRID).build((
+        RoadGraphInput(
+            road=NodedRoad(
+                road_id="front",
+                parts=(LineString(((0, 0), (5, 0))), LineString(((10, 0), (15, 0)))),
+            ),
+            state=WorldStateContract.fixed_source(),
+        ),
+    ))
+    result = _subdivide(_zoned(block), graph)
+    assert not result.parcels
+    assert result.decisions[0].skip_reason is ParcelSubdivisionSkipReason.INSUFFICIENT_FRONTAGE
+    assert result.decisions[0].selected_frontage_length_m == pytest.approx(5)

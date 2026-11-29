@@ -247,7 +247,9 @@ class SimplifiedParcelSubdivider:
     """Create simple frontage lots only for suitable associated residential blocks.
 
     One STRtree indexes road edges. For each eligible block the longest unique road-backed boundary
-    segment selects a frontage axis. Nearly straight frontages can be divided into equal frontage
+    run selects a frontage axis. Contiguous pieces of the same road are merged after
+    deduplication; graph segmentation alone must not shorten a frontage.
+    Nearly straight frontages can be divided into equal frontage
     intervals; perpendicular cuts then split the complete block. The entire block is skipped when
     the split cannot produce a complete set of positive-area, minimum-area, minimum-frontage lots.
     Partial parcel sets are never returned.
@@ -621,7 +623,7 @@ def _unique_frontage_pieces(
     block: Polygon,
     candidate_edges: tuple[RoadGraphEdge, ...],
 ) -> tuple[tuple[_FrontagePiece, ...], int]:
-    accepted: list[_FrontagePiece] = []
+    by_road: dict[str, list[LineString]] = {}
     covered: BaseGeometry | None = None
     positive_pair_count = 0
     for edge in sorted(candidate_edges, key=lambda item: (item.road_id, item.edge_id)):
@@ -633,8 +635,20 @@ def _unique_frontage_pieces(
         for part in _merged_linear_parts(unique):
             if part.length <= _LENGTH_ABS_TOLERANCE_M:
                 continue
-            accepted.append(_FrontagePiece(road_id=edge.road_id, geometry=part))
+            by_road.setdefault(edge.road_id, []).append(part)
             covered = part if covered is None else unary_union((covered, part))
+
+    accepted: list[_FrontagePiece] = []
+    for road_id, parts in sorted(by_road.items()):
+        # Join only connected, already deduplicated boundary pieces of the
+        # same road. Gaps and bends are retained for the linearity check.
+        for part in _merged_linear_parts(unary_union(parts)):
+            coords = tuple(part.coords)
+            # Canonical direction keeps cuts and parcel IDs independent of
+            # the direction of individual road graph edges.
+            if coords[-1] < coords[0]:
+                part = LineString(coords[::-1])
+            accepted.append(_FrontagePiece(road_id=road_id, geometry=part))
     return tuple(sorted(accepted, key=lambda piece: piece.sort_key)), positive_pair_count
 
 
