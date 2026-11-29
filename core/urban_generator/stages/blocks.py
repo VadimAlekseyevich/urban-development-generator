@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 
 from core.urban_generator.blocks import (
@@ -208,6 +209,20 @@ class BlocksAndParcelsStage:
             association.diagnostics.block_count
             - association.diagnostics.associated_block_count
         )
+        zone_counts = association.diagnostics
+        unassociated_area = sum(
+            item.cleaned_block.geometry.area
+            for item in association.blocks
+            if item.association.zone_id is None
+        )
+        skip_counts = Counter(
+            decision.skip_reason.value
+            for decision in subdivision.decisions
+            if decision.skip_reason is not None
+        )
+        skip_summary = ", ".join(
+            f"{reason}={count}" for reason, count in sorted(skip_counts.items())
+        ) or "none"
         level = (
             StageDiagnosticLevel.WARNING
             if (unassociated or polygonization.diagnostics.repaired_candidate_count
@@ -229,7 +244,13 @@ class BlocksAndParcelsStage:
                         f"blocks/parcels completed: "
                         f"{association.diagnostics.block_count} blocks, "
                         f"{subdivision.diagnostics.parcel_count} parcels, "
-                        f"{unassociated} unassociated blocks; "
+                        f"{unassociated} unassociated blocks "
+                        f"({unassociated_area:.2f} m²; "
+                        f"NO_OVERLAP={zone_counts.no_overlap_block_count}, "
+                        f"PARTIAL_OVERLAP={zone_counts.partial_overlap_block_count}, "
+                        f"AMBIGUOUS_FULL_COVERAGE={zone_counts.ambiguous_block_count}); "
+                        f"{polygonization.diagnostics.candidate_block_count} raw road faces; "
+                        f"parcel skips: {skip_summary}; "
                         f"{polygonization.diagnostics.repaired_candidate_count} invalid faces "
                         f"repaired into {polygonization.diagnostics.repaired_part_count} parts; "
                         f"{polygonization.diagnostics.area_changed_candidate_count} "

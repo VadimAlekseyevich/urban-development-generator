@@ -1,4 +1,5 @@
 import uuid
+from dataclasses import replace
 
 from shapely.geometry import LineString, box
 
@@ -153,3 +154,31 @@ def test_blocks_stage_composes_existing_s07_capabilities_deterministically() -> 
         config=_config(),
     )
     assert repeated.fingerprint == result.fingerprint
+    assert "NO_OVERLAP=0, PARTIAL_OVERLAP=0" in result.diagnostics[0].message
+    assert "parcel skips: none" in result.diagnostics[0].message
+
+
+def test_blocks_stage_explains_partial_zone_and_parcel_skip() -> None:
+    zone = replace(_zone_ref(), geometry=box(0, 0, 5, 10), area_m2=50.0)
+    result = BlocksAndParcelsStage().execute(
+        snapshot=_snapshot(),
+        context=_context(),
+        stage_input=BlocksAndParcelsStageInput(
+            road_graph=_square_graph(),
+            developable_area=BlockDevelopableArea(
+                project_boundary=box(0, 0, 10, 10),
+                developable_mask=box(0, 0, 10, 10),
+                working_srid=WORKING_SRID,
+            ),
+            generated_zone_refs=(zone,),
+        ),
+        config=_config(),
+    )
+
+    assert result.output.association.diagnostics.partial_overlap_block_count == 1
+    assert not result.output.subdivision.parcels
+    message = result.diagnostics[0].message
+    assert "1 unassociated blocks (100.00 m²" in message
+    assert "NO_OVERLAP=0, PARTIAL_OVERLAP=1, AMBIGUOUS_FULL_COVERAGE=0" in message
+    assert "1 raw road faces" in message
+    assert "parcel skips: UNASSOCIATED_ZONE=1" in message
