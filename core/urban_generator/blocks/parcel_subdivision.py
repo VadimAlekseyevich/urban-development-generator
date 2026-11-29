@@ -358,6 +358,7 @@ class SimplifiedParcelSubdivider:
             frontage_pieces, positive_pair_count = _unique_frontage_pieces(
                 geometry,
                 candidate_edges,
+                minimum_linearity_ratio=self.policy.minimum_frontage_linearity_ratio,
             )
             frontage_overlap_pair_count += positive_pair_count
             if not frontage_pieces:
@@ -622,6 +623,8 @@ class SimplifiedParcelSubdivider:
 def _unique_frontage_pieces(
     block: Polygon,
     candidate_edges: tuple[RoadGraphEdge, ...],
+    *,
+    minimum_linearity_ratio: float,
 ) -> tuple[tuple[_FrontagePiece, ...], int]:
     by_road: dict[str, list[LineString]] = {}
     covered: BaseGeometry | None = None
@@ -640,12 +643,20 @@ def _unique_frontage_pieces(
 
     accepted: list[_FrontagePiece] = []
     for road_id, parts in sorted(by_road.items()):
-        # Join only connected, already deduplicated boundary pieces of the
-        # same road. Gaps and bends are retained for the linearity check.
+        # Keep the original candidate sides: a road can wrap around a
+        # corner or the entire block. A merged nonlinear ring must never
+        # replace its individually usable sides.
+        accepted.extend(_FrontagePiece(road_id=road_id, geometry=part) for part in parts)
+        if len(parts) < 2:
+            continue
         for part in _merged_linear_parts(unary_union(parts)):
+            if _linearity_ratio(part) < minimum_linearity_ratio:
+                continue
+            # Add only genuinely longer continuous runs. Keep legacy
+            # ordering for individual sides and do not bridge gaps.
+            if any(part.equals(piece) for piece in parts):
+                continue
             coords = tuple(part.coords)
-            # Canonical direction keeps cuts and parcel IDs independent of
-            # the direction of individual road graph edges.
             if coords[-1] < coords[0]:
                 part = LineString(coords[::-1])
             accepted.append(_FrontagePiece(road_id=road_id, geometry=part))

@@ -454,3 +454,25 @@ def test_disconnected_edges_of_one_road_do_not_invent_frontage() -> None:
     assert not result.parcels
     assert result.decisions[0].skip_reason is ParcelSubdivisionSkipReason.INSUFFICIENT_FRONTAGE
     assert result.decisions[0].selected_frontage_length_m == pytest.approx(5)
+
+
+def test_closed_road_around_block_retains_individual_frontage_sides() -> None:
+    block = box(0, 0, 40, 20)
+    parts = (
+        LineString(((0, 0), (40, 0))),
+        LineString(((40, 0), (40, 20))),
+        LineString(((40, 20), (0, 20))),
+        LineString(((0, 20), (0, 0))),
+    )
+    graph = RoadGraphBuilder(working_srid=WORKING_SRID).build((
+        RoadGraphInput(
+            road=NodedRoad(road_id="ring", parts=parts),
+            state=WorldStateContract.fixed_source(),
+        ),
+    ))
+    result = _subdivide(_zoned(block), graph)
+    assert result.decisions[0].skip_reason is None
+    assert result.decisions[0].selected_frontage_length_m == pytest.approx(40)
+    assert len(result.parcels) == 4
+    assert all(parcel.area_m2 == pytest.approx(200) for parcel in result.parcels)
+    assert unary_union(tuple(parcel.geometry for parcel in result.parcels)).equals(block)
