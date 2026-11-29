@@ -261,3 +261,38 @@ def test_policy_and_constructor_bounds_require_positive_finite_values() -> None:
             policy=OversizedBlockSplitPolicy(max_area_m2=100.0),
             max_split_depth=0,
         )
+
+
+def test_compact_split_wins_when_both_children_keep_road_frontage() -> None:
+    source = box(0, 0, 120, 40)
+    graph = _road_graph(
+        ("left", ((0, 0), (0, 40))),
+        ("right", ((120, 40), (120, 0))),
+    )
+    result = _split(source, max_area_m2=2400, road_graph=graph)
+    assert len(result.blocks) == 2
+    assert result.diagnostics.principal_axis_split_count == 1
+    assert result.diagnostics.road_informed_split_count == 0
+    assert all(block.geometry.area == pytest.approx(2400) for block in result.blocks)
+    assert all(
+        block.geometry.bounds[2] - block.geometry.bounds[0] == pytest.approx(60)
+        and block.geometry.bounds[3] - block.geometry.bounds[1] == pytest.approx(40)
+        for block in result.blocks
+    )
+    for block in result.blocks:
+        assert sum(block.geometry.boundary.intersection(edge.geometry).length
+                   for edge in graph.edges) == pytest.approx(40)
+    assert math.fsum(block.geometry.area for block in result.blocks) == pytest.approx(source.area)
+    assert result.blocks == _split(source, max_area_m2=2400, road_graph=graph).blocks
+
+
+def test_compact_split_is_rejected_if_it_loses_road_access() -> None:
+    source = box(0, 0, 120, 40)
+    graph = _road_graph(("left", ((0, 0), (0, 40))))
+    result = _split(source, max_area_m2=2400, road_graph=graph)
+    assert len(result.blocks) == 2
+    assert result.diagnostics.road_informed_split_count == 1
+    assert all(block.geometry.bounds[2] - block.geometry.bounds[0] == pytest.approx(120)
+               for block in result.blocks)
+    assert all(block.geometry.boundary.intersection(graph.edges[0].geometry).length
+               == pytest.approx(20) for block in result.blocks)

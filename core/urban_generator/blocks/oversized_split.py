@@ -8,7 +8,7 @@ from shapely import normalize
 from shapely.affinity import translate
 from shapely.geometry import LineString, Polygon
 from shapely.geometry.base import BaseGeometry
-from shapely.ops import split
+from shapely.ops import split, unary_union
 from shapely.strtree import STRtree
 
 from core.urban_generator.blocks.frontage import (
@@ -179,7 +179,10 @@ class OversizedBlockSplitter:
     A block is oversized only when its area exceeds ``policy.max_area_m2``. If the current
     fragment has positive-length road frontage, the longest frontage edge supplies the reference
     direction and the cut is perpendicular to it. Otherwise the long axis of the minimum rotated
-    rectangle supplies the reference direction. Splits pass through an interior reference point.
+    rectangle supplies the reference direction. When frontage and principal axes differ,
+    compare the two cuts: prefer the principal-axis cut only when it improves the worst
+    child compactness without increasing fragmentation, largest child area, or reducing
+    the minimum actual road frontage. Splits pass through an interior reference point.
 
     The algorithm preserves every positive-area polygon returned by a successful split. It does
     not merge/drop slivers or enforce a minimum output area; those policies belong to S07-T06.
@@ -310,7 +313,7 @@ class OversizedBlockSplitter:
                         f"{split_attempt_count} > {self.max_split_operations}"
                     )
 
-                direction, strategy, candidate_count = self._reference_direction(
+                direction, strategy, candidate_count, road_frontage = self._reference_direction(
                     current.geometry,
                     road_tree=road_tree,
                     road_edges=ordered_edges,
@@ -318,6 +321,14 @@ class OversizedBlockSplitter:
                 )
                 road_candidate_pair_count += candidate_count
                 children = _split_polygon(current.geometry, direction)
+                if strategy is BlockSplitStrategy.ROAD_FRONTAGE:
+                    principal = _principal_axis_direction(current.geometry)
+                    if not all(math.isclose(x, y, abs_tol=_DIRECTION_TOLERANCE)
+                               for x, y in zip(direction, principal, strict=True)):
+                        alternative = _split_polygon(current.geometry, principal)
+                        if _prefer_compact_split(children, alternative, road_frontage):
+                            children = alternative
+                            strategy = BlockSplitStrategy.PRINCIPAL_AXIS
                 if len(children) < 2:
                     unsplittable_fragment_count += 1
                     drafts.append(
@@ -392,7 +403,7 @@ class OversizedBlockSplitter:
         road_tree: STRtree | None,
         road_edges: tuple[RoadGraphEdge, ...],
         road_geometries: tuple[LineString, ...],
-    ) -> tuple[tuple[float, float], BlockSplitStrategy, int]:
+    ) -> tuple[tuple[float, float], BlockSplitStrategy, int, BaseGeometry | None]:
         if road_tree is not None:
             boundary = geometry.boundary
             candidate_indexes = tuple(
@@ -404,13 +415,16 @@ class OversizedBlockSplitter:
                     f"{len(candidate_indexes)} > {self.max_road_candidates_per_fragment}"
                 )
             frontage_candidates: list[tuple[float, str, int]] = []
+            overlaps: list[BaseGeometry] = []
             for index in candidate_indexes:
-                overlap_length = float(boundary.intersection(road_geometries[index]).length)
+                overlap = boundary.intersection(road_geometries[index])
+                overlap_length = float(overlap.length)
                 if not math.isfinite(overlap_length) or overlap_length < 0.0:
                     raise OversizedBlockSplitError(
                         "road frontage overlap length must be finite and non-negative"
                     )
                 if overlap_length > 0.0:
+                    overlaps.append(overlap)
                     frontage_candidates.append(
                         (-overlap_length, road_edges[index].edge_id, index)
                     )
@@ -420,6 +434,7 @@ class OversizedBlockSplitter:
                     _line_direction(road_geometries[edge_index]),
                     BlockSplitStrategy.ROAD_FRONTAGE,
                     len(candidate_indexes),
+                    unary_union(overlaps),
                 )
             candidate_count = len(candidate_indexes)
         else:
@@ -429,7 +444,41 @@ class OversizedBlockSplitter:
             _principal_axis_direction(geometry),
             BlockSplitStrategy.PRINCIPAL_AXIS,
             candidate_count,
+            None,
         )
+
+
+def _prefer_compact_split(
+    control: tuple[Polygon, ...],
+    alternative: tuple[Polygon, ...],
+    frontage: BaseGeometry | None,
+) -> bool:
+    """Improve shape without trading away real road access or area balance."""
+    if frontage is None or len(alternative) < 2:
+        return False
+    alternative_min_frontage = min(
+        float(child.boundary.intersection(frontage).length) for child in alternative
+    )
+    if alternative_min_frontage <= 1e-6:
+        return False
+    if not control:
+        return True
+    if len(alternative) > len(control):
+        return False
+    if max(child.area for child in alternative) > max(
+        child.area for child in control
+    ) + _AREA_ABS_TOLERANCE_M2:
+        return False
+    control_min_frontage = min(
+        float(child.boundary.intersection(frontage).length) for child in control
+    )
+    if alternative_min_frontage + 1e-6 < control_min_frontage:
+        return False
+
+    def worst_compactness(children: tuple[Polygon, ...]) -> float:
+        return min(4.0 * math.pi * child.area / child.length**2 for child in children)
+
+    return worst_compactness(alternative) > worst_compactness(control) + 1e-9
 
 
 def _split_polygon(
