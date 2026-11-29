@@ -582,6 +582,12 @@ class BuildingStage:
                     coherent_grid=coherent_grid, cross_grid=cross_grid, wing_form=wing_form,
                 )
 
+            # The candidate lattice and its orientations depend on the source
+            # and layout axis, not on footprint type or dimensions.
+            oriented_cache: dict[
+                BuildingOrientationAxis | None,
+                tuple[tuple[BuildingPlacementCandidate, BuildingOrientationResult], ...],
+            ] = {}
             trials: list[_ArchetypeTrial] = []
             for candidate_profile in profiles:
                 spec = spec_by_archetype[candidate_profile.archetype]
@@ -625,6 +631,7 @@ class BuildingStage:
                             stage_spec=stage_spec,
                             candidate_generator=candidate_generator,
                             orientation_strategy=orientation_strategy,
+                            oriented_cache=oriented_cache,
                             working_srid=context.working_srid,
                             layout_axis=layout_axis,
                             grid_origin=(
@@ -1429,6 +1436,10 @@ def _proposals_for_source(
     stage_spec: BuildingArchetypeStageSpec,
     candidate_generator: BuildingPlacementCandidateGenerator,
     orientation_strategy: BuildingOrientationStrategy,
+    oriented_cache: dict[
+        BuildingOrientationAxis | None,
+        tuple[tuple[BuildingPlacementCandidate, BuildingOrientationResult], ...],
+    ],
     working_srid: int,
     layout_axis: BuildingOrientationAxis | None = None,
     grid_origin: tuple[float, float] | None = None,
@@ -1462,33 +1473,36 @@ def _proposals_for_source(
             0,
         )
 
-    buildable = envelope.buildable_geometry
-    if buildable is None:
-        raise ValueError("READY envelope must carry buildable geometry")
-    candidates = candidate_generator.generate(
-        envelope,
-        frontages=frontages_on_envelope(buildable, resolved.frontages),
-        grid_angle_degrees=layout_axis.angle_degrees if layout_axis is not None else 0.0,
-        grid_origin=grid_origin,
-    )
-    frontage_axes = tuple(
-        BuildingOrientationAxis(
-            source=BuildingOrientationSource.FRONTAGE,
-            source_ref=item.road_id,
-            geometry=item.geometry,
-            working_srid=working_srid,
+    if layout_axis not in oriented_cache:
+        buildable = envelope.buildable_geometry
+        if buildable is None:
+            raise ValueError("READY envelope must carry buildable geometry")
+        candidates = candidate_generator.generate(
+            envelope,
+            frontages=frontages_on_envelope(buildable, resolved.frontages),
+            grid_angle_degrees=layout_axis.angle_degrees if layout_axis is not None else 0.0,
+            grid_origin=grid_origin,
         )
-        for item in resolved.frontages
-        if isinstance(item.geometry, LineString)
-    )
+        frontage_axes = tuple(
+            BuildingOrientationAxis(
+                source=BuildingOrientationSource.FRONTAGE,
+                source_ref=item.road_id,
+                geometry=item.geometry,
+                working_srid=working_srid,
+            )
+            for item in resolved.frontages
+            if isinstance(item.geometry, LineString)
+        )
+        oriented_cache[layout_axis] = tuple(
+            (candidate, orientation_strategy.orient(
+                candidate, envelope=envelope, frontage_axes=frontage_axes,
+                layout_axis=layout_axis,
+            ))
+            for candidate in candidates.candidates
+        )
+    oriented = oriented_cache[layout_axis]
     proposals: list[BuildingPlacementProposal] = []
-    for index, candidate in enumerate(candidates.candidates):
-        orientation = orientation_strategy.orient(
-            candidate,
-            envelope=envelope,
-            frontage_axes=frontage_axes,
-            layout_axis=layout_axis,
-        )
+    for index, (candidate, orientation) in enumerate(oriented):
         geometry = _candidate_footprint(
             candidate=candidate,
             envelope=envelope,
@@ -1509,7 +1523,7 @@ def _proposals_for_source(
                 stage_spec=stage_spec,
             )
         )
-    return tuple(proposals), len(candidates.candidates)
+    return tuple(proposals), len(oriented)
 
 
 def _candidate_footprint(

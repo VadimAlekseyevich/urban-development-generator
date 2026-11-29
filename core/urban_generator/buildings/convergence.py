@@ -284,7 +284,7 @@ class _IncrementalBuildingSpacingIndex:
     def __init__(
         self,
         *,
-        existing_footprints: tuple[PlacedBuildingFootprint, ...],
+        base: BuildingSpacingIndex | None,
         working_srid: int,
         policy: BuildingSpacingPolicy,
         max_footprints: int,
@@ -294,19 +294,9 @@ class _IncrementalBuildingSpacingIndex:
         self.policy = policy
         self.max_footprints = max_footprints
         self.max_candidates = max_candidates
-        self._existing_count = len(existing_footprints)
+        self._existing_count = base.footprint_count if base is not None else 0
         self._accepted_count = 0
-        self._base = (
-            BuildingSpacingIndex(
-                footprints=existing_footprints,
-                working_srid=working_srid,
-                policy=policy,
-                max_footprints=max_footprints,
-                max_candidates=max_candidates,
-            )
-            if existing_footprints
-            else None
-        )
+        self._base = base
         self._chunks: list[tuple[PlacedBuildingFootprint, ...]] = []
         self._indexes: list[BuildingSpacingIndex] = []
 
@@ -406,6 +396,9 @@ class BuildingPlacementConverger:
         self.max_iterations = max_iterations
         self.max_spacing_footprints = max_spacing_footprints
         self.max_spacing_candidates = max_spacing_candidates
+        self._base_footprints: tuple[PlacedBuildingFootprint, ...] | None = None
+        self._base_index: BuildingSpacingIndex | None = None
+        self._base_settings: tuple | None = None
 
     def converge(
         self,
@@ -461,8 +454,9 @@ class BuildingPlacementConverger:
                 final_far=initial_far,
             )
 
-        spacing_index = self._incremental_spacing_index(
-            existing_footprints=existing_footprints,
+        spacing_index = (
+            self._incremental_spacing_index(existing_footprints=existing_footprints)
+            if ordered else None
         )
         status = BuildingPlacementConvergenceStatus.CANDIDATES_EXHAUSTED
 
@@ -472,6 +466,7 @@ class BuildingPlacementConverger:
                 break
             iteration_count += 1
 
+            assert spacing_index is not None
             spacing_hit = spacing_index.check(
                 BuildingSpacingSubject(
                     geometry=proposal.geometry,
@@ -616,8 +611,22 @@ class BuildingPlacementConverger:
         *,
         existing_footprints: tuple[PlacedBuildingFootprint, ...],
     ) -> _IncrementalBuildingSpacingIndex:
+        settings = (self.working_crs.srid, self.spacing_policy,
+                    self.max_spacing_footprints, self.max_spacing_candidates)
+        if self._base_footprints is not existing_footprints or self._base_settings != settings:
+            self._base_index = BuildingSpacingIndex(
+                footprints=existing_footprints,
+                working_srid=self.working_crs.srid,
+                policy=self.spacing_policy,
+                max_footprints=self.max_spacing_footprints,
+                max_candidates=self.max_spacing_candidates,
+            ) if existing_footprints else None
+            self._base_footprints = existing_footprints
+            self._base_settings = settings
+        # Each trial gets its own accepted-building chunks; only the immutable
+        # index of the already occupied land is reused.
         return _IncrementalBuildingSpacingIndex(
-            existing_footprints=existing_footprints,
+            base=self._base_index,
             working_srid=self.working_crs.srid,
             policy=self.spacing_policy,
             max_footprints=self.max_spacing_footprints,

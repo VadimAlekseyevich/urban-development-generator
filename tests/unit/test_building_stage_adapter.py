@@ -21,6 +21,7 @@ from core.urban_generator.buildings import (
     BuildingFootprintStrategy,
     BuildingOrientationAxis,
     BuildingOrientationSource,
+    BuildingPlacementCandidateGenerator,
     BuildingPlacementCandidatePolicy,
     BuildingPlacementProposal,
     BuildingPlacementScope,
@@ -671,3 +672,24 @@ def test_open_l_building_replaces_small_parcel_houses_at_same_block_density() ->
         snapshot=snapshot, context=context,
         stage_input=BuildingStageInput(blocks=blocks), config=config,
     ).fingerprint
+
+
+def test_adaptive_sizes_reuse_the_same_candidate_lattice(monkeypatch) -> None:
+    original = BuildingPlacementCandidateGenerator.generate
+    calls = []
+
+    def track(self, envelope, **kwargs):
+        calls.append(envelope.source_id)
+        return original(self, envelope, **kwargs)
+
+    monkeypatch.setattr(BuildingPlacementCandidateGenerator, "generate", track)
+    snapshot, context = _snapshot(), _context()
+    result = BuildingStage().execute(
+        snapshot=snapshot, context=context,
+        stage_input=BuildingStageInput(blocks=_blocks_output(snapshot, context)),
+        config=_adaptive_config(20, alternatives=(BarFootprintSpec(length_m=4, depth_m=2),)),
+    )
+    assert len(calls) == len(set(calls))
+    assert calls
+    assert len(result.output.accepted_proposals) == 2
+    assert result.output.sources[0].archetype is BuildingArchetype.BAR

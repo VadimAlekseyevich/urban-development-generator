@@ -463,3 +463,34 @@ def test_proposal_ids_cannot_collide_with_existing_building_ids() -> None:
                 _existing("building:same", box(0, 0, 10, 10)),
             ),
         )
+
+
+def test_repeated_trials_reuse_fixed_index_without_leaking_accepted_buildings(monkeypatch) -> None:
+    original = convergence_module.BuildingSpacingIndex
+    existing = (_existing("building:fixed", box(0, 0, 10, 10)),)
+    builds = []
+
+    class TrackingIndex(original):
+        def __init__(self, **kwargs):
+            if kwargs["footprints"] is existing:
+                builds.append(1)
+            super().__init__(**kwargs)
+
+    monkeypatch.setattr(convergence_module, "BuildingSpacingIndex", TrackingIndex)
+    converger = BuildingPlacementConverger(working_srid=WORKING_SRID)
+    proposals = (
+        _proposal("proposal:blocked", box(0, 0, 10, 10)),
+        _proposal("proposal:free", box(20, 0, 30, 10)),
+    )
+    targets = BuildingPlacementTargets(
+        site_area_m2=1000, target_coverage_ratio=0.1, target_far=0.1,
+        coverage_tolerance=0, far_tolerance=0,
+    )
+    first = converger.converge(proposals, targets=targets, existing_footprints=existing)
+    second = converger.converge(proposals, targets=targets, existing_footprints=existing)
+    assert first == second
+    assert builds == [1]
+    assert tuple(item.proposal_id for item in second.accepted) == ("proposal:free",)
+    changed = (_existing("building:other", box(20, 0, 30, 10)),)
+    third = converger.converge(proposals, targets=targets, existing_footprints=changed)
+    assert tuple(item.proposal_id for item in third.accepted) == ("proposal:blocked",)

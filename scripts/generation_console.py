@@ -158,6 +158,11 @@ def read_report(run_id: uuid.UUID) -> dict[str, Any] | None:
                 {
                     "name": stage.stage_name,
                     "status": stage.status,
+                    "elapsed_seconds": (
+                        (stage.finished_at - stage.started_at).total_seconds()
+                        if stage.finished_at is not None and stage.started_at is not None
+                        else None
+                    ),
                     "diagnostics": stage.diagnostics_json,
                 }
                 for stage in stages
