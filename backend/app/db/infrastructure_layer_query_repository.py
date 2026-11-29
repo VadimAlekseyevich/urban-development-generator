@@ -20,6 +20,7 @@ from backend.app.application.infrastructure_layers import (
 )
 from backend.app.application.source_layers import GEOJSON_SRID, SourceLayerBbox
 from backend.app.db.geojson import json_object_or_empty, parse_geojson_geometry
+from backend.app.db.layer_queries import project_exists, run_context_row
 from backend.app.models.generated_entity import (
     GeneratedBlock,
     GeneratedInfrastructure,
@@ -28,7 +29,6 @@ from backend.app.models.generation_run import (
     GenerationRun,
     generation_run_dataset_versions,
 )
-from backend.app.models.project import Project
 from backend.app.models.source_layer import SourceFacility
 
 
@@ -81,9 +81,7 @@ class SqlAlchemyInfrastructureLayerQueryRepository:
         self._session = session
 
     def project_exists(self, *, project_id: uuid.UUID) -> bool:
-        return self._session.scalar(
-            select(Project.id).where(Project.id == project_id)
-        ) is not None
+        return project_exists(self._session, project_id)
 
     def list_runs(
         self,
@@ -148,17 +146,7 @@ class SqlAlchemyInfrastructureLayerQueryRepository:
         project_id: uuid.UUID,
         run_id: uuid.UUID,
     ) -> InfrastructureRunContext | None:
-        row = self._session.execute(
-            select(
-                GenerationRun.project_id,
-                GenerationRun.id,
-                GenerationRun.working_srid,
-                GenerationRun.status,
-            ).where(
-                GenerationRun.id == run_id,
-                GenerationRun.project_id == project_id,
-            )
-        ).mappings().one_or_none()
+        row = run_context_row(self._session, project_id=project_id, run_id=run_id)
         if row is None:
             return None
         return InfrastructureRunContext(

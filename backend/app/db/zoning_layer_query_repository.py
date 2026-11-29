@@ -13,9 +13,9 @@ from backend.app.application.zoning_layers import (
     ZoningRunSummary,
 )
 from backend.app.db.geojson import parse_geojson_geometry
+from backend.app.db.layer_queries import project_exists, run_context_row
 from backend.app.models.generated_entity import GeneratedZone
 from backend.app.models.generation_run import GenerationRun
-from backend.app.models.project import Project
 
 
 class SqlAlchemyZoningLayerQueryRepository:
@@ -25,8 +25,7 @@ class SqlAlchemyZoningLayerQueryRepository:
         self._session = session
 
     def project_exists(self, *, project_id: uuid.UUID) -> bool:
-        statement = select(Project.id).where(Project.id == project_id)
-        return self._session.scalar(statement) is not None
+        return project_exists(self._session, project_id)
 
     def list_runs(self, *, project_id: uuid.UUID) -> list[ZoningRunSummary]:
         zone_count = (
@@ -73,16 +72,7 @@ class SqlAlchemyZoningLayerQueryRepository:
         project_id: uuid.UUID,
         run_id: uuid.UUID,
     ) -> ZoningRunContext | None:
-        statement = select(
-            GenerationRun.project_id,
-            GenerationRun.id,
-            GenerationRun.working_srid,
-            GenerationRun.status,
-        ).where(
-            GenerationRun.id == run_id,
-            GenerationRun.project_id == project_id,
-        )
-        row = self._session.execute(statement).mappings().one_or_none()
+        row = run_context_row(self._session, project_id=project_id, run_id=run_id)
         if row is None:
             return None
         return ZoningRunContext(

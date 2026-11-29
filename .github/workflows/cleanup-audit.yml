@@ -1,0 +1,29 @@
+name: Final cleanup audit
+on:
+  push:
+    paths:
+      - '.github/workflows/cleanup-audit.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: References and tracked source totals
+        shell: bash
+        run: |
+          git grep -nE 'ROAD_ANCHORS\.md|MST_BASELINE_CONNECTOR\.md|LEAST_COST_CONNECTOR\.md|RULE_BASED_ROAD_GROWTH\.md|ROAD_CLASSIFICATION\.md|ROAD_ENDPOINT_SNAPPING\.md|ROAD_FIXED_NETWORK_ATTACHMENT\.md|ROAD_ROUTING\.md|ROAD_METRICS\.md|ROAD_VALIDATION\.md|ROAD_RAW_METRICS\.md|INFRASTRUCTURE_(ACCESSIBILITY|CANDIDATE_GEOMETRY|CANDIDATE_SITES|FEASIBILITY|GREEDY_PLACEMENT|METRICS|NETWORK_SNAP|RAW_METRICS|STAGE|TYPE_SCHEMA|UNMET_DEMAND)\.md|ZONING_(ASSIGNMENT|CONFIG|CONSTRAINT_EVALUATION|PARTITION|REFINEMENT|SEEDS)\.md' -- . ':!.github/workflows/cleanup-audit.yml' || test "$?" = 1
+          python - <<'PY'
+          from pathlib import Path
+          from collections import Counter
+          import subprocess
+          files = [Path(p) for p in subprocess.check_output(['git','ls-files'],text=True).splitlines()]
+          counts = Counter()
+          for p in files:
+              if p.suffix in ('.py','.ts','.tsx','.md'):
+                  counts[p.parts[0]] += len(p.read_text(encoding='utf-8-sig').splitlines())
+          print(dict(counts))
+          print('Tracked files', len(files))
+          PY

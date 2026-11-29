@@ -14,9 +14,9 @@ from backend.app.application.road_layers import (
 )
 from backend.app.application.source_layers import GEOJSON_SRID, SourceLayerBbox
 from backend.app.db.geojson import json_object_or_empty, parse_geojson_geometry
+from backend.app.db.layer_queries import project_exists, run_context_row
 from backend.app.models.generated_entity import GeneratedRoad
 from backend.app.models.generation_run import GenerationRun
-from backend.app.models.project import Project
 
 
 def _text_attribute(attributes: dict[str, object], key: str, default: str = "unknown") -> str:
@@ -43,8 +43,7 @@ class SqlAlchemyRoadLayerQueryRepository:
         self._session = session
 
     def project_exists(self, *, project_id: uuid.UUID) -> bool:
-        statement = select(Project.id).where(Project.id == project_id)
-        return self._session.scalar(statement) is not None
+        return project_exists(self._session, project_id)
 
     def list_runs(self, *, project_id: uuid.UUID) -> list[RoadRunSummary]:
         road_count = (
@@ -91,16 +90,7 @@ class SqlAlchemyRoadLayerQueryRepository:
         project_id: uuid.UUID,
         run_id: uuid.UUID,
     ) -> RoadRunContext | None:
-        statement = select(
-            GenerationRun.project_id,
-            GenerationRun.id,
-            GenerationRun.working_srid,
-            GenerationRun.status,
-        ).where(
-            GenerationRun.id == run_id,
-            GenerationRun.project_id == project_id,
-        )
-        row = self._session.execute(statement).mappings().one_or_none()
+        row = run_context_row(self._session, project_id=project_id, run_id=run_id)
         if row is None:
             return None
         return RoadRunContext(

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import math
 import uuid
 from typing import cast
@@ -17,9 +16,9 @@ from backend.app.application.demography_layers import (
 )
 from backend.app.application.source_layers import GEOJSON_SRID, SourceLayerBbox
 from backend.app.db.geojson import json_object_or_empty, parse_geojson_geometry
+from backend.app.db.layer_queries import project_exists
 from backend.app.models.generated_entity import GeneratedBlock
 from backend.app.models.generation_run import GenerationRun
-from backend.app.models.project import Project
 
 
 def _string(data: dict[str, object], key: str) -> str:
@@ -85,8 +84,7 @@ class SqlAlchemyDemographyLayerQueryRepository:
         self._session = session
 
     def project_exists(self, *, project_id: uuid.UUID) -> bool:
-        statement = select(Project.id).where(Project.id == project_id)
-        return self._session.scalar(statement) is not None
+        return project_exists(self._session, project_id)
 
     def list_runs(self, *, project_id: uuid.UUID) -> list[DemographyRunSummary]:
         statement = (
