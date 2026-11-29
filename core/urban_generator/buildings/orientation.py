@@ -7,6 +7,7 @@ from enum import StrEnum
 
 from shapely.geometry import LineString, MultiLineString, Point, Polygon
 from shapely.geometry.base import BaseGeometry
+from shapely.ops import linemerge, unary_union
 
 from core.urban_generator.buildings.envelope import (
     BuildingEnvelopeResult,
@@ -304,29 +305,46 @@ def block_layout_axis(
 ) -> BuildingOrientationAxis:
     """Use the longest straight road-backed frontage, not its curved chord.
 
-    All sources in the block share this direction. Without a road-backed
-    frontage use the block's principal axis, never an invented road.
+    Merge connected pieces of the same road and remove redundant collinear
+    vertices before comparing straight runs. The result must not depend on
+    the number of vertices used to digitize a straight street.
+    Without frontage use the block's principal axis, never an invented road.
     """
     best: tuple[float, str, float, str] | None = None
     selected: BuildingOrientationAxis | None = None
+    by_road: dict[str, list[LineString]] = {}
     for frontage in frontages:
         parts = (
             (frontage.geometry,) if isinstance(frontage.geometry, LineString)
             else tuple(frontage.geometry.geoms)
             if isinstance(frontage.geometry, MultiLineString) else ()
         )
-        for part in parts:
-            coords = tuple(part.coords)
+        by_road.setdefault(frontage.road_id, []).extend(parts)
+    for road_id, lines in sorted(by_road.items()):
+        if not lines:
+            continue
+        merged = unary_union(sorted(lines, key=lambda line: line.wkb_hex))
+        if isinstance(merged, MultiLineString):
+            merged = linemerge(merged)
+        runs = (
+            (merged,) if isinstance(merged, LineString)
+            else tuple(merged.geoms) if isinstance(merged, MultiLineString) else ()
+        )
+        for part in runs:
+            # Micrometre tolerance absorbs projected-coordinate roundoff,
+            # not actual bends or gaps in street geometry.
+            straightened = part.simplify(1e-6, preserve_topology=False)
+            coords = tuple(straightened.coords)
             for first, second in zip(coords, coords[1:], strict=False):
                 line = LineString(sorted((first, second)))
                 if line.length <= 1e-6:
                     continue
-                key = (-round(line.length, 6), frontage.road_id,
+                key = (-round(line.length, 6), road_id,
                        round(_axis_angle_degrees(line), 9), line.wkb_hex)
                 if best is None or key < best:
                     best = key
                     selected = BuildingOrientationAxis(
-                        BuildingOrientationSource.ROAD, frontage.road_id, line, working_srid,
+                        BuildingOrientationSource.ROAD, road_id, line, working_srid,
                     )
     if selected is not None:
         return selected

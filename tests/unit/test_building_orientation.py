@@ -342,3 +342,48 @@ def test_rectangular_fit_uses_final_rotated_geometry_not_intermediate_box() -> N
         strategy=BuildingFootprintStrategy.RECTANGULAR_POINT, working_srid=WORKING_SRID,
         spec=RectangularPointFootprintSpec.rectangle(width_m=30, depth_m=8),
     ) is None
+
+
+def test_shared_block_axis_is_invariant_to_straight_frontage_segmentation() -> None:
+    geometry = box(500000, 6000000, 500060, 6000020)
+    main = "road:main"
+    side = BuildingPlacementFrontage(
+        "road:side", LineString(((500000, 6000000), (500000, 6000020))),
+    )
+    continuous = BuildingPlacementFrontage(
+        main, LineString(((500000, 6000000), (500060, 6000000))),
+    )
+    split = (
+        BuildingPlacementFrontage(
+            main, LineString(((500030, 6000000), (500020, 6000000),
+                              (500010, 6000000), (500000, 6000000))),
+        ),
+        BuildingPlacementFrontage(
+            main, LineString(((500030, 6000000), (500040, 6000000),
+                              (500050, 6000000), (500060, 6000000))),
+        ),
+    )
+    kwargs = dict(block_id="block:test", working_srid=WORKING_SRID)
+    expected = block_layout_axis(geometry, frontages=(side, continuous), **kwargs)
+    assert expected.source_ref == main
+    assert expected.geometry.length == pytest.approx(60)
+    assert expected.angle_degrees == pytest.approx(0)
+    assert block_layout_axis(geometry, frontages=(*split, side), **kwargs) == expected
+    assert block_layout_axis(geometry, frontages=(side, *reversed(split)), **kwargs) == expected
+
+
+def test_shared_block_axis_does_not_join_gaps_or_turns_into_straight_chords() -> None:
+    frontages = (
+        BuildingPlacementFrontage(
+            "road:bent", LineString(((0, 0), (15, 0), (15, 15))),
+        ),
+        BuildingPlacementFrontage("road:gap", LineString(((0, 20), (10, 20)))),
+        BuildingPlacementFrontage("road:gap", LineString(((20, 20), (30, 20)))),
+        BuildingPlacementFrontage("road:straight", LineString(((0, 30), (20, 30)))),
+    )
+    axis = block_layout_axis(
+        box(0, 0, 40, 40), block_id="block:test",
+        working_srid=WORKING_SRID, frontages=frontages,
+    )
+    assert axis.source_ref == "road:straight"
+    assert axis.geometry.length == pytest.approx(20)
