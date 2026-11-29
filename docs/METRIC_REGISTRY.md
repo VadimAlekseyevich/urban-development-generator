@@ -58,8 +58,8 @@ redefine IDs, units, directions, scopes, sources or versions locally.
 S11-T05 implements `LAND_BUILDING`, S11-T06 implements `ROADS`, S11-T07 implements
 `DEMOGRAPHY`, S11-T08 implements `INFRASTRUCTURE`, and S11-T09 implements `CONSTRAINTS`.
 Their exact source/empty-data policies are documented in `LAND_BUILDING_METRICS.md`,
-`ROAD_RAW_METRICS.md`, [демографическая модель](DEMOGRAPHY.md#метрики-хранение-и-интерфейс),
-`INFRASTRUCTURE_RAW_METRICS.md`, and `CONSTRAINT_RAW_METRICS.md`.
+[дорожная модель](ROADS.md#проверки-и-показатели), [демографическая модель](DEMOGRAPHY.md#метрики-хранение-и-интерфейс),
+[инфраструктурная модель](INFRASTRUCTURE.md#показатели), and `CONSTRAINT_RAW_METRICS.md`.
 
 ## Non-goals
 
