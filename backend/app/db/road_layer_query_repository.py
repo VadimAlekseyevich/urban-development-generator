@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import uuid
 from typing import cast
 
@@ -14,24 +13,10 @@ from backend.app.application.road_layers import (
     RoadRunSummary,
 )
 from backend.app.application.source_layers import GEOJSON_SRID, SourceLayerBbox
+from backend.app.db.geojson import json_object_or_empty, parse_geojson_geometry
 from backend.app.models.generated_entity import GeneratedRoad
 from backend.app.models.generation_run import GenerationRun
 from backend.app.models.project import Project
-
-
-def _parse_geojson_geometry(raw_geometry: object) -> dict[str, object]:
-    if not isinstance(raw_geometry, str):
-        raise ValueError("PostGIS returned a non-text GeoJSON geometry")
-    parsed: object = json.loads(raw_geometry)
-    if not isinstance(parsed, dict):
-        raise ValueError("PostGIS returned an invalid GeoJSON geometry")
-    return {str(key): value for key, value in parsed.items()}
-
-
-def _attributes(value: object) -> dict[str, object]:
-    if not isinstance(value, dict):
-        return {}
-    return {str(key): item for key, item in value.items()}
 
 
 def _text_attribute(attributes: dict[str, object], key: str, default: str = "unknown") -> str:
@@ -160,8 +145,8 @@ class SqlAlchemyRoadLayerQueryRepository:
         return [
             GeneratedRoadFeature(
                 id=row["id"],
-                geometry=_parse_geojson_geometry(row["geometry_geojson"]),
-                properties=_attributes(row["attributes_json"]),
+                geometry=parse_geojson_geometry(row["geometry_geojson"]),
+                properties=json_object_or_empty(row["attributes_json"]),
             )
             for row in rows
         ]
@@ -175,7 +160,7 @@ class SqlAlchemyRoadLayerQueryRepository:
         attributes_rows = self._session.scalars(statement).all()
         edges: list[RoadDiagnosticEdge] = []
         for raw_attributes in attributes_rows:
-            attributes = _attributes(raw_attributes)
+            attributes = json_object_or_empty(raw_attributes)
             edges.append(
                 RoadDiagnosticEdge(
                     road_id=_text_attribute(attributes, "road_id", ""),

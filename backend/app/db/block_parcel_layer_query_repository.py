@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import uuid
 from typing import cast
 
@@ -13,24 +12,10 @@ from backend.app.application.block_parcel_layers import (
     BlockParcelRunSummary,
 )
 from backend.app.application.source_layers import GEOJSON_SRID, SourceLayerBbox
+from backend.app.db.geojson import json_object_or_empty, parse_geojson_geometry
 from backend.app.models.generated_entity import GeneratedBlock, GeneratedParcel
 from backend.app.models.generation_run import GenerationRun
 from backend.app.models.project import Project
-
-
-def _parse_geojson_geometry(raw_geometry: object) -> dict[str, object]:
-    if not isinstance(raw_geometry, str):
-        raise ValueError("PostGIS returned a non-text GeoJSON geometry")
-    parsed: object = json.loads(raw_geometry)
-    if not isinstance(parsed, dict):
-        raise ValueError("PostGIS returned an invalid GeoJSON geometry")
-    return {str(key): value for key, value in parsed.items()}
-
-
-def _attributes(value: object) -> dict[str, object]:
-    if not isinstance(value, dict):
-        return {}
-    return {str(key): item for key, item in value.items()}
 
 
 class SqlAlchemyBlockParcelLayerQueryRepository:
@@ -204,7 +189,7 @@ class SqlAlchemyBlockParcelLayerQueryRepository:
 
         features: list[BlockParcelFeature] = []
         for row in rows:
-            properties = _attributes(row["attributes_json"])
+            properties = json_object_or_empty(row["attributes_json"])
             for name in property_names:
                 value = row[name]
                 properties[name] = (
@@ -213,7 +198,7 @@ class SqlAlchemyBlockParcelLayerQueryRepository:
             features.append(
                 BlockParcelFeature(
                     id=row["id"],
-                    geometry=_parse_geojson_geometry(row["geometry_geojson"]),
+                    geometry=parse_geojson_geometry(row["geometry_geojson"]),
                     properties=properties,
                 )
             )

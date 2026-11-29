@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import uuid
 from dataclasses import dataclass
 from typing import cast
@@ -18,6 +17,7 @@ from backend.app.application.source_layers import (
     SourceLayerFeature,
     SourceLayerName,
 )
+from backend.app.db.geojson import parse_geojson_geometry
 from backend.app.models.dataset import Dataset, DatasetVersion
 from backend.app.models.project import Project
 from backend.app.models.source_layer import (
@@ -74,15 +74,6 @@ _LAYER_SPECS: dict[SourceLayerName, _LayerSpec] = {
 }
 
 
-def _parse_geojson_geometry(raw_geometry: object) -> dict[str, object]:
-    if not isinstance(raw_geometry, str):
-        raise ValueError("PostGIS returned a non-text GeoJSON geometry")
-    parsed_geometry: object = json.loads(raw_geometry)
-    if not isinstance(parsed_geometry, dict):
-        raise ValueError("PostGIS returned an invalid GeoJSON geometry")
-    return {str(key): value for key, value in parsed_geometry.items()}
-
-
 class SqlAlchemySourceLayerQueryRepository:
     """PostGIS adapter for bounded source-layer and project-boundary map reads."""
 
@@ -133,7 +124,7 @@ class SqlAlchemySourceLayerQueryRepository:
             return None
 
         raw_geometry = row["geometry_geojson"]
-        geometry = None if raw_geometry is None else _parse_geojson_geometry(raw_geometry)
+        geometry = None if raw_geometry is None else parse_geojson_geometry(raw_geometry)
         return ProjectBoundaryFeature(
             id=row["id"],
             geometry=geometry,
@@ -188,7 +179,7 @@ class SqlAlchemySourceLayerQueryRepository:
         rows = self._session.execute(statement).mappings().all()
         features: list[SourceLayerFeature] = []
         for row in rows:
-            geometry = _parse_geojson_geometry(row["geometry_geojson"])
+            geometry = parse_geojson_geometry(row["geometry_geojson"])
             properties: dict[str, object] = {
                 name: row[name] for name in spec.property_columns
             }

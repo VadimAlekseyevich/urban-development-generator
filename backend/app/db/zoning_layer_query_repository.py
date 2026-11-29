@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import uuid
 from typing import cast
 
@@ -13,18 +12,10 @@ from backend.app.application.zoning_layers import (
     ZoningRunContext,
     ZoningRunSummary,
 )
+from backend.app.db.geojson import parse_geojson_geometry
 from backend.app.models.generated_entity import GeneratedZone
 from backend.app.models.generation_run import GenerationRun
 from backend.app.models.project import Project
-
-
-def _parse_geojson_geometry(raw_geometry: object) -> dict[str, object]:
-    if not isinstance(raw_geometry, str):
-        raise ValueError("PostGIS returned a non-text GeoJSON geometry")
-    parsed: object = json.loads(raw_geometry)
-    if not isinstance(parsed, dict):
-        raise ValueError("PostGIS returned an invalid GeoJSON geometry")
-    return {str(key): value for key, value in parsed.items()}
 
 
 class SqlAlchemyZoningLayerQueryRepository:
@@ -147,7 +138,7 @@ class SqlAlchemyZoningLayerQueryRepository:
             features.append(
                 GeneratedZoneFeature(
                     id=row["id"],
-                    geometry=_parse_geojson_geometry(row["geometry_geojson"]),
+                    geometry=parse_geojson_geometry(row["geometry_geojson"]),
                     properties={
                         "zone_class": row["zone_class"],
                         "area_m2": float(row["area_m2"]),

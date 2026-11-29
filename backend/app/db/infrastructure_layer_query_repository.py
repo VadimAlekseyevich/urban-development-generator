@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import uuid
 from typing import Any, cast
 
@@ -20,6 +19,7 @@ from backend.app.application.infrastructure_layers import (
     InfrastructureRunSummary,
 )
 from backend.app.application.source_layers import GEOJSON_SRID, SourceLayerBbox
+from backend.app.db.geojson import json_object_or_empty, parse_geojson_geometry
 from backend.app.models.generated_entity import (
     GeneratedBlock,
     GeneratedInfrastructure,
@@ -30,21 +30,6 @@ from backend.app.models.generation_run import (
 )
 from backend.app.models.project import Project
 from backend.app.models.source_layer import SourceFacility
-
-
-def _parse_geojson_geometry(raw_geometry: object) -> dict[str, object]:
-    if not isinstance(raw_geometry, str):
-        raise ValueError("PostGIS returned a non-text GeoJSON geometry")
-    parsed: object = json.loads(raw_geometry)
-    if not isinstance(parsed, dict):
-        raise ValueError("PostGIS returned an invalid GeoJSON geometry")
-    return {str(key): value for key, value in parsed.items()}
-
-
-def _attributes(value: object) -> dict[str, object]:
-    if not isinstance(value, dict):
-        return {}
-    return {str(key): item for key, item in value.items()}
 
 
 def _mapping(value: object, *, field_name: str) -> dict[str, object]:
@@ -294,7 +279,7 @@ class SqlAlchemyInfrastructureLayerQueryRepository:
         rows = self._session.execute(statement).mappings().all()
         features: list[InfrastructureDemandFeature] = []
         for row in rows:
-            attributes = _attributes(row["attributes_json"])
+            attributes = json_object_or_empty(row["attributes_json"])
             payload = attributes.get("infrastructure")
             if not isinstance(payload, dict):
                 continue
@@ -307,7 +292,7 @@ class SqlAlchemyInfrastructureLayerQueryRepository:
             features.append(
                 InfrastructureDemandFeature(
                     id=row["id"],
-                    geometry=_parse_geojson_geometry(row["geometry_geojson"]),
+                    geometry=parse_geojson_geometry(row["geometry_geojson"]),
                     properties=properties,
                 )
             )
@@ -351,7 +336,7 @@ class SqlAlchemyInfrastructureLayerQueryRepository:
         rows = self._session.execute(statement).mappings().all()
         features: list[InfrastructureFeature] = []
         for row in rows:
-            properties = _attributes(row["attributes_json"])
+            properties = json_object_or_empty(row["attributes_json"])
             properties.update(
                 {
                     "origin": "existing",
@@ -366,7 +351,7 @@ class SqlAlchemyInfrastructureLayerQueryRepository:
                 InfrastructureFeature(
                     id=row["id"],
                     origin="existing",
-                    geometry=_parse_geojson_geometry(row["geometry_geojson"]),
+                    geometry=parse_geojson_geometry(row["geometry_geojson"]),
                     properties=properties,
                 )
             )
@@ -424,7 +409,7 @@ class SqlAlchemyInfrastructureLayerQueryRepository:
             "network_snap_distance_m",
         )
         for row in rows:
-            properties = _attributes(row["attributes_json"])
+            properties = json_object_or_empty(row["attributes_json"])
             properties["origin"] = "generated"
             for name in typed_names:
                 value = row[name]
@@ -435,7 +420,7 @@ class SqlAlchemyInfrastructureLayerQueryRepository:
                 InfrastructureFeature(
                     id=row["id"],
                     origin="generated",
-                    geometry=_parse_geojson_geometry(row["geometry_geojson"]),
+                    geometry=parse_geojson_geometry(row["geometry_geojson"]),
                     properties=properties,
                 )
             )

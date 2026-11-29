@@ -16,24 +16,10 @@ from backend.app.application.demography_layers import (
     DemographyRunSummary,
 )
 from backend.app.application.source_layers import GEOJSON_SRID, SourceLayerBbox
+from backend.app.db.geojson import json_object_or_empty, parse_geojson_geometry
 from backend.app.models.generated_entity import GeneratedBlock
 from backend.app.models.generation_run import GenerationRun
 from backend.app.models.project import Project
-
-
-def _parse_geojson_geometry(raw_geometry: object) -> dict[str, object]:
-    if not isinstance(raw_geometry, str):
-        raise ValueError("PostGIS returned a non-text GeoJSON geometry")
-    parsed: object = json.loads(raw_geometry)
-    if not isinstance(parsed, dict):
-        raise ValueError("PostGIS returned an invalid GeoJSON geometry")
-    return {str(key): value for key, value in parsed.items()}
-
-
-def _object(value: object) -> dict[str, object]:
-    if not isinstance(value, dict):
-        return {}
-    return {str(key): item for key, item in value.items()}
 
 
 def _string(data: dict[str, object], key: str) -> str:
@@ -66,7 +52,7 @@ def _age_groups(data: dict[str, object]) -> tuple[DemographyAgeGroupMetric, ...]
         raise ValueError("demography age_groups must be an array")
     groups: list[DemographyAgeGroupMetric] = []
     for item in raw:
-        group = _object(item)
+        group = json_object_or_empty(item)
         max_age_value = group.get("max_age")
         if max_age_value is not None and (
             isinstance(max_age_value, bool) or not isinstance(max_age_value, int)
@@ -85,7 +71,7 @@ def _age_groups(data: dict[str, object]) -> tuple[DemographyAgeGroupMetric, ...]
 
 
 def _demography_payload(value: object) -> dict[str, object] | None:
-    root = _object(value)
+    root = json_object_or_empty(value)
     payload = root.get("demography")
     if not isinstance(payload, dict):
         return None
@@ -237,7 +223,7 @@ class SqlAlchemyDemographyLayerQueryRepository:
         rows = self._session.execute(statement).mappings().all()
         result: list[DemographyFeature] = []
         for row in rows:
-            attributes = _object(row["attributes_json"])
+            attributes = json_object_or_empty(row["attributes_json"])
             payload = attributes.get("demography")
             if not isinstance(payload, dict):
                 continue
@@ -271,7 +257,7 @@ class SqlAlchemyDemographyLayerQueryRepository:
             result.append(
                 DemographyFeature(
                     id=row["id"],
-                    geometry=_parse_geojson_geometry(row["geometry_geojson"]),
+                    geometry=parse_geojson_geometry(row["geometry_geojson"]),
                     properties=properties,
                 )
             )

@@ -326,4 +326,3 @@ class InfrastructureLayerQueryService:
         if context is None:
             raise InfrastructureLayerRunNotFoundError(project_id, run_id)
         return context
-
