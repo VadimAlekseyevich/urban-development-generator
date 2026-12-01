@@ -21,7 +21,6 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     worker_ingest_max_jobs: int = Field(default=2, ge=1, le=32)
     worker_generation_max_jobs: int = Field(default=1, ge=1, le=32)
-    worker_analysis_max_jobs: int = Field(default=1, ge=1, le=32)
     worker_export_max_jobs: int = Field(default=1, ge=1, le=32)
     max_active_jobs_per_project: int = Field(default=16, ge=1, le=128)
     max_active_generation_jobs_per_project: int = Field(default=10, ge=1, le=128)

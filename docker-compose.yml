@@ -111,16 +111,13 @@ services:
     <<: *worker-defaults
     command: ["uv", "run", "--no-dev", "arq", "worker.settings.GenerationWorkerSettings"]
 
-  worker-analysis:
-    <<: *worker-defaults
-    command: ["uv", "run", "--no-dev", "arq", "worker.settings.AnalysisWorkerSettings"]
-
   worker-export:
     <<: *worker-defaults
     command: ["uv", "run", "--no-dev", "arq", "worker.settings.ExportWorkerSettings"]
 
   worker-legacy:
     <<: *worker-defaults
+    profiles: ["legacy-recovery"]
     command: ["uv", "run", "--no-dev", "arq", "worker.settings.LegacyWorkerSettings"]
 
   dispatcher:

@@ -443,7 +443,7 @@ jobs:
         if: failure()
         run: |
           docker compose ps || true
-          docker compose logs --tail=120 api dispatcher worker-ingest worker-generation worker-analysis worker-export worker-legacy || true
+          docker compose logs --tail=120 api dispatcher worker-ingest worker-generation worker-export || true
       - name: Stop isolated stack
         if: always()
         run: docker compose down -v
@@ -469,8 +469,10 @@ jobs:
         run: |
           sleep 12
           docker compose ps
-          docker compose logs --tail=35 worker-ingest worker-generation worker-analysis worker-export worker-legacy dispatcher
-          for service in worker-ingest worker-generation worker-analysis worker-export worker-legacy dispatcher; do
+          test -z "$(docker compose --profile legacy-recovery ps -a -q worker-legacy)"
+          test "$(docker compose ps -a --services | wc -l)" -eq 9
+          docker compose logs --tail=35 worker-ingest worker-generation worker-export dispatcher
+          for service in worker-ingest worker-generation worker-export dispatcher; do
             cid=$(docker compose ps -q "$service")
             test -n "$cid"
             state=$(docker inspect -f '{{.State.Status}}' "$cid")
@@ -485,8 +487,8 @@ jobs:
         if: failure()
         run: |
           docker compose ps -a
-          docker compose logs --tail 60 worker-ingest worker-generation worker-analysis worker-export worker-legacy dispatcher api migrate
-          for cid in $(docker compose ps -aq worker-ingest worker-generation worker-analysis worker-export worker-legacy); do
+          docker compose logs --tail 60 worker-ingest worker-generation worker-export dispatcher api migrate
+          for cid in $(docker compose ps -aq worker-ingest worker-generation worker-export); do
             docker inspect -f '{{json .State.Health}}' "$cid"
           done
       - name: Inspect stack

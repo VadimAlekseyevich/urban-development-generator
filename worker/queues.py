@@ -11,14 +11,12 @@ from typing import Final
 
 INGEST_QUEUE: Final = "ingest"
 GENERATION_QUEUE: Final = "generation"
-ANALYSIS_QUEUE: Final = "analysis"
 EXPORT_QUEUE: Final = "export"
 LEGACY_QUEUE: Final = "arq:queue"
 
 REDIS_QUEUES: Final[dict[str, str]] = {
     INGEST_QUEUE: "arq:queue:ingest",
     GENERATION_QUEUE: "arq:queue:generation",
-    ANALYSIS_QUEUE: "arq:queue:analysis",
     EXPORT_QUEUE: "arq:queue:export",
 }
 
@@ -28,10 +26,6 @@ TASK_QUEUES: Final[dict[str, str]] = {
     "run_geojson_export": EXPORT_QUEUE,
     "run_geopackage_export": EXPORT_QUEUE,
 }
-
-# No analysis task exists yet; the analysis worker owns the hourly GC cron.
-# Do not introduce a pretend analysis job just to populate a Redis queue.
-
 
 def queue_for_task(*, task: str, logical_queue: str) -> str:
     """Fail closed on task/queue drift; support legacy default outbox rows."""

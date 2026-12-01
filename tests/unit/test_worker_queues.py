@@ -8,7 +8,6 @@ from pydantic import ValidationError
 from backend.app.core.config import Settings, settings
 from worker.queues import LEGACY_QUEUE, REDIS_QUEUES, TASK_QUEUES, queue_for_task
 from worker.settings import (
-    AnalysisWorkerSettings,
     ExportWorkerSettings,
     GenerationWorkerSettings,
     IngestWorkerSettings,
@@ -17,8 +16,8 @@ from worker.settings import (
 
 
 def test_queues_are_distinct_and_match_authoritative_tasks() -> None:
-    assert set(REDIS_QUEUES) == {"ingest", "generation", "analysis", "export"}
-    assert len(set(REDIS_QUEUES.values())) == 4
+    assert set(REDIS_QUEUES) == {"ingest", "generation", "export"}
+    assert len(set(REDIS_QUEUES.values())) == 3
     assert LEGACY_QUEUE not in REDIS_QUEUES.values()
     assert TASK_QUEUES == {
         "run_ingest": "ingest",
@@ -57,7 +56,7 @@ def test_worker_roles_register_only_owned_tasks_and_have_independent_limits() ->
         ),
         "export": (
             ExportWorkerSettings,
-            {"run_geojson_export", "run_geopackage_export"},
+            {"run_geojson_export", "run_geopackage_export", "gc_orphan_artifacts"},
             settings.worker_export_max_jobs,
         ),
     }
@@ -66,17 +65,12 @@ def test_worker_roles_register_only_owned_tasks_and_have_independent_limits() ->
         assert {fn.__name__ for fn in cls.functions} == expected
         assert cls.max_jobs == limit
         assert 1 <= cls.max_jobs <= 32
-    assert AnalysisWorkerSettings.queue_name == REDIS_QUEUES["analysis"]
-    assert AnalysisWorkerSettings.max_jobs == settings.worker_analysis_max_jobs
-    assert [fn.__name__ for fn in AnalysisWorkerSettings.functions] == [
-        "gc_orphan_artifacts"
-    ]
-    assert len(AnalysisWorkerSettings.cron_jobs) == 1
-    assert AnalysisWorkerSettings.cron_jobs[0].name == "cron:gc_orphan_artifacts"
+    assert len(ExportWorkerSettings.cron_jobs) == 1
+    assert ExportWorkerSettings.cron_jobs[0].name == "cron:gc_orphan_artifacts"
     # ARQ's settings loader reads concrete class attributes. An inherited
     # Redis DSN silently fell back to localhost in Docker before this gate.
     for role_class in (
-        IngestWorkerSettings, GenerationWorkerSettings, AnalysisWorkerSettings,
+        IngestWorkerSettings, GenerationWorkerSettings,
         ExportWorkerSettings, LegacyWorkerSettings,
     ):
         assert "redis_settings" in vars(role_class)

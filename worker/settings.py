@@ -50,18 +50,9 @@ class GenerationWorkerSettings:
     max_jobs = settings.worker_generation_max_jobs
 
 
-class AnalysisWorkerSettings:
-    # Analysis outbox tasks are not implemented; GC is the one owned cron.
-    functions = [gc_orphan_artifacts]
-    cron_jobs = [cron(gc_orphan_artifacts, minute={0}, second={0})]
-    redis_settings = _REDIS_SETTINGS
-    queue_name = REDIS_QUEUES["analysis"]
-    job_timeout = _JOB_TIMEOUT
-    max_jobs = settings.worker_analysis_max_jobs
-
-
 class ExportWorkerSettings:
-    functions = [run_geojson_export, run_geopackage_export]
+    functions = [run_geojson_export, run_geopackage_export, gc_orphan_artifacts]
+    cron_jobs = [cron(gc_orphan_artifacts, minute={0}, second={0})]
     redis_settings = _REDIS_SETTINGS
     queue_name = REDIS_QUEUES["export"]
     job_timeout = _JOB_TIMEOUT
