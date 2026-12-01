@@ -210,7 +210,12 @@ test('real uploads → ingest worker → ' + scenario + ' → all stages → GIS
     // persisted multi-input snapshot when a historical run is pinned.
     const historicalUrl = new URL(page.url())
     historicalUrl.searchParams.set('dataset_version_id', ids[1])
+    // A real network failure must not block local GIS initialization.
+    await page.unroute('https://demotiles.maplibre.org/style.json')
+    await page.route('https://demotiles.maplibre.org/style.json', route => route.abort('failed'))
     await page.goto(historicalUrl.toString())
+    await expect(page.getByRole('button', { name: 'Подложка недоступна' })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'К территории' })).toBeEnabled()
     await expect(page.locator('.layer-tree-row').filter({ hasText: 'Землепользование' }))
       .toContainText('версия ' + ids[0].slice(0, 8))
     await expect(page.locator('.layer-tree-row').filter({ hasText: 'Существующие здания' }))

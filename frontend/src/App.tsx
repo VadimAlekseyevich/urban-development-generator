@@ -79,6 +79,7 @@ import { showDevelopmentLayers, showMapMode, useLayerVisibilitySnapshot } from '
 import { MAP_MODES, activeMapMode } from './mapModes'
 import { LAYER_LABELS } from './layerTree'
 import { MapLegend, MapObjectCard, objectTitle } from './MapPresentation'
+import { recordDiagnostic } from './diagnostics'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000/api/v1'
 const VIEWPORT_LIMIT = 1500
@@ -253,7 +254,8 @@ function App() {
   const [apiStatus, setApiStatus] = useState<ApiStatus>('checking')
   const [mapReady, setMapReady] = useState(false)
   const [baseMapOverride, setBaseMapOverride] = useState<boolean | null>(null)
-  const showBaseMap = baseMapOverride ?? !mapRunId
+  const [baseMapAvailable, setBaseMapAvailable] = useState(true)
+  const showBaseMap = baseMapAvailable && (baseMapOverride ?? !mapRunId)
   const [demoBounds, setDemoBounds] = useState<Bounds>(DEFAULT_RYAZAN_AREA)
   const [drawing, setDrawing] = useState(false)
   const [showDemoArea, setShowDemoArea] = useState(false)
@@ -296,7 +298,29 @@ function App() {
     map.addControl(new maplibregl.NavigationControl(), 'top-right')
     map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-right')
 
-    map.on('load', () => {
+    // The local GIS layers must not depend on the public overview style.
+    // Bound startup even when the network hangs, and preserve the ordinary
+    // external overview when it is available.
+    let initialized = false
+    let fallback = false
+    const useLocalStyle = (reason: unknown) => {
+      if (initialized || fallback) return
+      fallback = true
+      setBaseMapAvailable(false)
+      recordDiagnostic('map.basemap', 'Обзорная подложка недоступна; используется локальный план.', reason, 'info')
+      map.setStyle({ version: 8, sources: {}, layers: [] }, { diff: false })
+    }
+    const startupTimeout = window.setTimeout(() => useLocalStyle('Таймаут загрузки подложки'), 4000)
+    map.on('error', event => {
+      if (!initialized && !fallback) useLocalStyle(event.error)
+      else if (fallback || !baseLayersRef.current.length) {
+        recordDiagnostic('map.runtime', 'Ошибка карты', event.error)
+      }
+    })
+
+    map.once('load', () => {
+      initialized = true
+      window.clearTimeout(startupTimeout)
       baseLayersRef.current = (map.getStyle().layers ?? []).map(layer => ({
         id: layer.id,
         visibility: map.getLayoutProperty(layer.id, 'visibility') === 'none' ? 'none' : 'visible',
@@ -351,6 +375,7 @@ function App() {
     })
 
     return () => {
+      window.clearTimeout(startupTimeout)
       viewportAbortRef.current?.abort()
       boundaryAbortRef.current?.abort()
       map.remove()
@@ -1048,7 +1073,9 @@ function App() {
                   if (map && bounds) fitMap(map, bounds)
                 }}>К территории</button>
               <button type="button" className="button" aria-pressed={showBaseMap}
-                onClick={() => setBaseMapOverride(!showBaseMap)}>Подложка {showBaseMap ? 'вкл.' : 'выкл.'}</button>
+                disabled={!baseMapAvailable}
+                title={!baseMapAvailable ? 'Внешняя подложка недоступна. Локальные геоданные работают.' : undefined}
+                onClick={() => setBaseMapOverride(!showBaseMap)}>Подложка {baseMapAvailable ? (showBaseMap ? 'вкл.' : 'выкл.') : 'недоступна'}</button>
               <button type="button" className="button" onClick={() => changeView('map')}>Слои</button>
             </div>
           </div>
@@ -1056,7 +1083,7 @@ function App() {
         </div>
         {selected && <MapObjectCard title={selected.title} layer={selected.layer}
           feature={selected.feature} onClose={() => setSelected(null)} />}
-        <div className="map-footer-note">{showBaseMap ? 'Обзорная подложка' : 'План · исходные и расчётные геоданные'}{anyTruncated ? ' · часть объектов вне лимита' : ''}</div>
+        <div className="map-footer-note">{showBaseMap ? 'Обзорная подложка' : 'План · исходные и расчётные геоданные'}{!baseMapAvailable ? ' · без внешней подложки' : ''}{anyTruncated ? ' · часть объектов вне лимита' : ''}</div>
         <div ref={mapContainer} className="map" />
       </section>
     </main>
