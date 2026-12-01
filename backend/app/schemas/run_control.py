@@ -71,6 +71,8 @@ class RunStateRead(BaseModel):
     seed: int
     job: RunJobRead | None
     stages: list[RunStageRead]
+    # Only the detail read resolves source owners; keep polling lightweight.
+    source_versions: dict[str, list[uuid.UUID]] | None = None
     error_message: str | None
     created_at: datetime
     started_at: datetime | None

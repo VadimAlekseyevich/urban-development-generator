@@ -27,6 +27,7 @@ import { RoadsPanel } from './RoadsPanel'
 import { ProjectPanel } from './ProjectPanel'
 import { ProjectBoundaryPanel } from './ProjectBoundaryPanel'
 import { RunsPanel } from './RunsPanel'
+import { fetchRunDetail } from './runApi'
 import { SuitabilityPanel } from './SuitabilityPanel'
 import { UploadPanel } from './UploadPanel'
 import type { DatasetVersionInfo } from './uploadApi'
@@ -196,7 +197,36 @@ function App() {
   const handleInputsChange = useCallback((owner: string, versions: DatasetVersionInfo[]) => {
     setPreviewInputs({ projectId: owner, versions })
   }, [])
+  const [runInputs, setRunInputs] = useState<{
+    projectId: string; runId: string; versions: Partial<Record<LayerId, string[]>>; error?: string
+  } | null>(null)
+  useEffect(() => {
+    const { projectId, runId } = selection
+    if (!projectId || !runId) return
+    const controller = new AbortController()
+    void fetchRunDetail(API_BASE, projectId, runId, controller.signal).then(result => {
+      if (controller.signal.aborted) return
+      if (result.project_id !== projectId || result.id !== runId || !result.source_versions) {
+        throw new Error('Не удалось получить исходные данные сохранённого запуска.')
+      }
+      const versions: Partial<Record<LayerId, string[]>> = {}
+      for (const layer of SOURCE_LAYER_API_NAMES) {
+        const ids = result.source_versions[layer]
+        if (ids?.length) versions[SOURCE_LAYER_IDS[layer]] = ids
+      }
+      setRunInputs({ projectId, runId, versions })
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) setRunInputs({
+        projectId, runId, versions: {},
+        error: error instanceof Error ? error.message : String(error),
+      })
+    })
+    return () => controller.abort()
+  }, [selection.projectId, selection.runId])
+  const pinnedInputs = runInputs?.projectId === selection.projectId &&
+    runInputs?.runId === selection.runId ? runInputs : null
   const sourceVersions = useMemo(() => {
+    if (selection.runId) return pinnedInputs?.versions ?? {}
     if ((!showInputs && view !== 'generation') || previewInputs?.projectId !== selection.projectId ||
         !previewInputs?.versions.length) return undefined
     const grouped: Partial<Record<LayerId, string[]>> = {}
@@ -205,7 +235,7 @@ function App() {
       if (layer) (grouped[SOURCE_LAYER_IDS[layer]] ??= []).push(version.id)
     }
     return grouped
-  }, [showInputs, view, previewInputs, selection.projectId])
+  }, [showInputs, view, previewInputs, selection.projectId, selection.runId, pinnedInputs])
   const context = useMemo<SourceContext | null>(() =>
     selection.projectId && (selection.datasetVersionId || sourceVersions)
       ? { projectId: selection.projectId, datasetVersionId: selection.datasetVersionId, sourceVersions }
@@ -813,8 +843,9 @@ function App() {
             suitabilityArtifactId,
           }}
           counts={layerCounts}
-          sourceStatus={loadStatus}
-          sourceMessage={loadMessage}
+          sourceStatus={pinnedInputs?.error ? 'error' : selection.runId && !pinnedInputs ? 'loading' : loadStatus}
+          sourceMessage={pinnedInputs?.error ?? (selection.runId && !pinnedInputs
+            ? 'Загружаю исходные данные сохранённого запуска…' : loadMessage)}
           sourceTruncated={anyTruncated}
           sourceLimit={VIEWPORT_LIMIT}
           onFitSource={fitVisibleData}

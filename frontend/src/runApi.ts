@@ -32,6 +32,7 @@ export type RunState = {
   seed: number
   job: RunJob | null
   stages: RunStage[]
+  source_versions?: Record<string, string[]> | null
   error_message: string | null
   created_at: string
   started_at: string | null
@@ -76,6 +77,17 @@ export function fetchRunList(
   signal: AbortSignal,
 ): Promise<RunList> {
   return jsonRequest<RunList>(`${runsUrl(apiBase, projectId)}?limit=50`, { signal })
+}
+
+export function fetchRunDetail(
+  apiBase: string,
+  projectId: string,
+  runId: string,
+  signal: AbortSignal,
+): Promise<RunState> {
+  return jsonRequest<RunState>(
+    `${runsUrl(apiBase, projectId)}/${encodeURIComponent(runId)}`, { signal },
+  )
 }
 
 export function createRun(

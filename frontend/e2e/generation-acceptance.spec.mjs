@@ -180,6 +180,12 @@ test('real uploads → ingest worker → ' + scenario + ' → all stages → GIS
   expect(result.job.status).toBe('succeeded')
   expect(result.stages.map((stage) => stage.stage_name).sort()).toEqual([...stages].sort())
   expect(result.stages.every((stage) => stage.status === 'succeeded')).toBe(true)
+  expect(result.source_versions.landuse).toEqual([ids[mode === 'EXPANSION' ? 1 : 0]])
+  expect(result.source_versions.dem).toBeUndefined()
+  if (mode === 'EXPANSION') {
+    expect(result.source_versions.roads).toEqual([ids[0]])
+    expect(result.source_versions.facilities).toEqual([ids[2]])
+  }
 
   if (scenario === 'PLANNING_PROFILE') {
     await expect(page.locator('.workspace-context-summary')).toContainText(run.id.slice(0, 8))
@@ -200,7 +206,15 @@ test('real uploads → ingest worker → ' + scenario + ' → all stages → GIS
     await expect(buildingPanel.locator('.load-state')).toContainText(/В viewport: [1-9]/)
     // Opening a persisted result directly must restore its development mode
     // and reload the building geometry without a second generation.
-    await page.reload()
+    // A single dataset selected in the URL (here DEM) must not replace the
+    // persisted multi-input snapshot when a historical run is pinned.
+    const historicalUrl = new URL(page.url())
+    historicalUrl.searchParams.set('dataset_version_id', ids[1])
+    await page.goto(historicalUrl.toString())
+    await expect(page.locator('.layer-tree-row').filter({ hasText: 'Землепользование' }))
+      .toContainText('версия ' + ids[0].slice(0, 8))
+    await expect(page.locator('.layer-tree-row').filter({ hasText: 'Существующие здания' }))
+      .toContainText('Нет выбранных данных')
     await expect(page.getByRole('group', { name: 'Режим карты' })
       .getByRole('button', { name: 'Застройка', exact: true })).toHaveAttribute('aria-pressed', 'true')
     await page.locator('[data-map-panel="buildings"] > summary').click()

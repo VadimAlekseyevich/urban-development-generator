@@ -463,7 +463,19 @@ class SqlAlchemyRunControlService:
             )
             if run is None:
                 raise RunControlNotFound("run not found in project")
-            return self._project_runs(session, project_id=project_id, runs=[run])[0]
+            snapshot = self._project_runs(session, project_id=project_id, runs=[run])[0]
+            # Use only the persisted input snapshot, never the latest version
+            # in the project or the version selected in the UI.
+            families = ("roads", "buildings", "water", "landuse", "facilities", "constraints")
+            sources: dict[str, list[uuid.UUID]] = {}
+            for version in run.dataset_versions:
+                kind = version.dataset.kind
+                # One OSM import can own several source tables. Empty families
+                # return empty GeoJSON; they never fall back to another version.
+                for family in families if kind == "osm" else (kind,):
+                    if family in families:
+                        sources.setdefault(family, []).append(version.id)
+            return snapshot.model_copy(update={"source_versions": sources})
 
     def list(self, *, project_id: uuid.UUID, limit: int = 50) -> RunListRead:
         if not 1 <= limit <= 100:
