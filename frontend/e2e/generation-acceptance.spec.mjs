@@ -198,6 +198,14 @@ test('real uploads → ingest worker → ' + scenario + ' → all stages → GIS
     await expect(buildingPanel.locator('select')).toHaveValue(run.id)
     await expect(buildingPanel.locator('select')).toBeDisabled()
     await expect(buildingPanel.locator('.load-state')).toContainText(/В viewport: [1-9]/)
+    // Opening a persisted result directly must restore its development mode
+    // and reload the building geometry without a second generation.
+    await page.reload()
+    await expect(page.getByRole('group', { name: 'Режим карты' })
+      .getByRole('button', { name: 'Застройка', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await page.locator('[data-map-panel="buildings"] > summary').click()
+    await expect(buildingPanel.locator('select')).toHaveValue(run.id)
+    await expect(buildingPanel.locator('.load-state')).toContainText(/В viewport: [1-9]/)
   }
 
   if (scenario === 'DENSE_PROFILE') {

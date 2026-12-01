@@ -74,7 +74,7 @@ import {
 } from './layerRegistry'
 import { SOURCE_MAP_LEGEND } from './layerStyles'
 import { installCatalogGeoJson, layerStyleIds } from './mapLayerAdapter'
-import { getLayerVisibilitySnapshot, showDevelopmentLayers, showMapMode, useLayerVisibilitySnapshot } from './layerVisibility'
+import { showDevelopmentLayers, showMapMode, useLayerVisibilitySnapshot } from './layerVisibility'
 import { MAP_MODES, activeMapMode } from './mapModes'
 import { LAYER_LABELS } from './layerTree'
 import { MapLegend, MapObjectCard, objectTitle } from './MapPresentation'
@@ -214,7 +214,10 @@ function App() {
   )
   const mapRunId = selection.runId
   // Do not implicitly mix historical runs when opening an unpinned project.
-  useEffect(() => { if (!mapRunId) showMapMode('source') }, [selection.projectId, mapRunId])
+  useEffect(() => {
+    if (!mapRunId) showMapMode('source')
+    else showDevelopmentLayers()
+  }, [selection.projectId, mapRunId])
   const [demoInputs, setDemoInputs] = useState<{ projectId: string; ids: string[] } | null>(null)
   const [contextError, setContextError] = useState<string | null>(null)
   const [apiStatus, setApiStatus] = useState<ApiStatus>('checking')
@@ -639,7 +642,6 @@ function App() {
   }
 
   function handleMapRunChange(runId: string | null): void {
-    if (runId && activeMapMode(getLayerVisibilitySnapshot()) === 'source') showDevelopmentLayers()
     commitWorkspace(selectMapRun(selection, runId))
   }
 

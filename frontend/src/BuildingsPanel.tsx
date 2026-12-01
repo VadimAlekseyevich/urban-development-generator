@@ -219,8 +219,9 @@ export function BuildingsPanel({
       return
     }
 
+    // Catalog and viewport requests have independent lifetimes. A moveend
+    // must not abort the catalog refresh for a newly pinned run.
     const controller = new AbortController()
-    abortRef.current = controller
     setLoadStatus('loading')
     setLoadMessage('Загружаю building runs…')
 
@@ -257,12 +258,12 @@ export function BuildingsPanel({
   }, [apiBase, map, projectId, pinnedRunId])
 
   const loadViewport = useCallback(async () => {
+    abortRef.current?.abort()
     if (!map || !projectId || !selectedRunId || !visible) {
-      if (map && !visible) setSourceData(map, BUILDING_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
+      if (map) setSourceData(map, BUILDING_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
       return
     }
 
-    abortRef.current?.abort()
     const controller = new AbortController()
     abortRef.current = controller
     const bounds = map.getBounds()
@@ -309,12 +310,13 @@ export function BuildingsPanel({
   }, [apiBase, map, projectId, selectedRunId, visible])
 
   useEffect(() => {
-    if (!map || !selectedRunId) return
+    if (!map) return
     const handleMoveEnd = () => void loadViewport()
     map.on('moveend', handleMoveEnd)
     void loadViewport()
     return () => {
       map.off('moveend', handleMoveEnd)
+      abortRef.current?.abort()
     }
   }, [loadViewport, map, selectedRunId])
 
