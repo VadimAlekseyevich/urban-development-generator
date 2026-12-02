@@ -51,7 +51,7 @@ jobs:
           import subprocess
 
           patterns = ("*.py", "*.ts", "*.tsx", "*.js", "*.mjs", "*.sql", "*.css", "*.bat", "*.ps1")
-          files = subprocess.check_output(["git", "ls-files", "-z", "--", *patterns]).decode().split("\\0")
+          files = subprocess.check_output(["git", "ls-files", "-z", "--", *patterns]).decode().split(chr(0))
           counts = {"application": 0, "support": 0, "tests": 0}
           for name in filter(None, files):
               path = Path(name)
