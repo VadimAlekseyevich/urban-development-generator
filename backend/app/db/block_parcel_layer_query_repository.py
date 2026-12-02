@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import cast
-
-from sqlalchemy import Table, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.app.application.block_parcel_layers import (
@@ -12,14 +10,12 @@ from backend.app.application.block_parcel_layers import (
     BlockParcelRunSummary,
 )
 from backend.app.application.source_layers import SourceLayerBbox
-from backend.app.db.geojson import json_object_or_empty, parse_geojson_geometry
 from backend.app.db.layer_queries import (
     project_exists,
     run_context_row,
     run_summary_rows,
-    viewport_envelope,
-    viewport_geojson,
 )
+from backend.app.db.vector_layer_query_repository import SqlAlchemyVectorLayerRepository
 from backend.app.models.generated_entity import GeneratedBlock, GeneratedParcel
 from backend.app.models.generation_run import GenerationRun
 
@@ -93,19 +89,13 @@ class SqlAlchemyBlockParcelLayerQueryRepository:
         bbox: SourceLayerBbox,
         limit: int,
     ) -> list[BlockParcelFeature]:
-        return self._list_features(
-            table=cast(Table, GeneratedBlock.__table__),
-            run_id=run_id,
-            working_srid=working_srid,
-            bbox=bbox,
-            limit=limit,
-            property_names=(
-                "block_key",
-                "zone_id",
-                "area_m2",
-                "association_status",
-            ),
-        )
+        return [
+            BlockParcelFeature(id=row.id, geometry=row.geometry, properties=row.properties)
+            for row in SqlAlchemyVectorLayerRepository(self._session).list_owned_features(
+                layer_id="generated.blocks", owner_id=run_id, working_srid=working_srid,
+                bbox=bbox, limit=limit,
+            )
+        ]
 
     def list_parcels(
         self,
@@ -115,65 +105,10 @@ class SqlAlchemyBlockParcelLayerQueryRepository:
         bbox: SourceLayerBbox,
         limit: int,
     ) -> list[BlockParcelFeature]:
-        return self._list_features(
-            table=cast(Table, GeneratedParcel.__table__),
-            run_id=run_id,
-            working_srid=working_srid,
-            bbox=bbox,
-            limit=limit,
-            property_names=(
-                "parcel_key",
-                "block_id",
-                "zone_id",
-                "area_m2",
-                "buildable_area_m2",
-                "frontage_m",
-            ),
-        )
-
-    def _list_features(
-        self,
-        *,
-        table: Table,
-        run_id: uuid.UUID,
-        working_srid: int,
-        bbox: SourceLayerBbox,
-        limit: int,
-        property_names: tuple[str, ...],
-    ) -> list[BlockParcelFeature]:
-        working_envelope = viewport_envelope(bbox, working_srid)
-        geometry_geojson = viewport_geojson(table)
-        columns = [
-            table.c.id,
-            table.c.attributes_json,
-            geometry_geojson,
-            *(table.c[name] for name in property_names),
+        return [
+            BlockParcelFeature(id=row.id, geometry=row.geometry, properties=row.properties)
+            for row in SqlAlchemyVectorLayerRepository(self._session).list_owned_features(
+                layer_id="generated.parcels", owner_id=run_id, working_srid=working_srid,
+                bbox=bbox, limit=limit,
+            )
         ]
-        statement = (
-            select(*columns)
-            .where(
-                table.c.run_id == run_id,
-                table.c.geometry.op("&&")(working_envelope),
-                func.ST_Intersects(table.c.geometry, working_envelope),
-            )
-            .order_by(table.c.id)
-            .limit(limit)
-        )
-        rows = self._session.execute(statement).mappings().all()
-
-        features: list[BlockParcelFeature] = []
-        for row in rows:
-            properties = json_object_or_empty(row["attributes_json"])
-            for name in property_names:
-                value = row[name]
-                properties[name] = (
-                    str(value) if isinstance(value, uuid.UUID) else value
-                )
-            features.append(
-                BlockParcelFeature(
-                    id=row["id"],
-                    geometry=parse_geojson_geometry(row["geometry_geojson"]),
-                    properties=properties,
-                )
-            )
-        return features

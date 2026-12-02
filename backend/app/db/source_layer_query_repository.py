@@ -1,10 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
-from typing import cast
-
-from sqlalchemy import Table, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.app.application.source_layers import (
@@ -18,61 +15,9 @@ from backend.app.application.source_layers import (
     SourceLayerName,
 )
 from backend.app.db.geojson import parse_geojson_geometry
-from backend.app.db.layer_queries import viewport_envelope, viewport_geojson
+from backend.app.db.vector_layer_query_repository import SqlAlchemyVectorLayerRepository
 from backend.app.models.dataset import Dataset, DatasetVersion
 from backend.app.models.project import Project
-from backend.app.models.source_layer import (
-    SourceBuilding,
-    SourceConstraint,
-    SourceFacility,
-    SourceLanduse,
-    SourceRoad,
-    SourceWater,
-)
-
-
-@dataclass(frozen=True, slots=True)
-class _LayerSpec:
-    table: Table
-    property_columns: tuple[str, ...]
-
-
-_LAYER_SPECS: dict[SourceLayerName, _LayerSpec] = {
-    SourceLayerName.ROADS: _LayerSpec(
-        table=cast(Table, SourceRoad.__table__),
-        property_columns=(
-            "road_class",
-            "name",
-            "lanes",
-            "max_speed_kph",
-            "one_way",
-            "one_way_direction",
-            "bridge",
-            "tunnel",
-            "layer",
-        ),
-    ),
-    SourceLayerName.BUILDINGS: _LayerSpec(
-        table=cast(Table, SourceBuilding.__table__),
-        property_columns=("building_class", "name", "levels", "height_m"),
-    ),
-    SourceLayerName.LANDUSE: _LayerSpec(
-        table=cast(Table, SourceLanduse.__table__),
-        property_columns=("landuse_class",),
-    ),
-    SourceLayerName.WATER: _LayerSpec(
-        table=cast(Table, SourceWater.__table__),
-        property_columns=("water_class",),
-    ),
-    SourceLayerName.FACILITIES: _LayerSpec(
-        table=cast(Table, SourceFacility.__table__),
-        property_columns=("facility_class", "name", "capacity"),
-    ),
-    SourceLayerName.CONSTRAINTS: _LayerSpec(
-        table=cast(Table, SourceConstraint.__table__),
-        property_columns=("constraint_code", "severity", "scope"),
-    ),
-}
 
 
 class SqlAlchemySourceLayerQueryRepository:
@@ -145,45 +90,10 @@ class SqlAlchemySourceLayerQueryRepository:
         bbox: SourceLayerBbox,
         limit: int,
     ) -> list[SourceLayerFeature]:
-        spec = _LAYER_SPECS[layer]
-        table = spec.table
-        working_envelope = viewport_envelope(bbox, working_srid)
-        geometry_geojson = viewport_geojson(table)
-        columns = [
-            table.c.id,
-            table.c.source_feature_id,
-            table.c.attributes_json,
-            *(table.c[name] for name in spec.property_columns),
-            geometry_geojson,
+        return [
+            SourceLayerFeature(id=row.id, geometry=row.geometry, properties=row.properties)
+            for row in SqlAlchemyVectorLayerRepository(self._session).list_owned_features(
+                layer_id=f"source.{layer.value}", owner_id=dataset_version_id,
+                working_srid=working_srid, bbox=bbox, limit=limit,
+            )
         ]
-        statement = (
-            select(*columns)
-            .where(
-                table.c.dataset_version_id == dataset_version_id,
-                table.c.geometry.op("&&")(working_envelope),
-                func.ST_Intersects(table.c.geometry, working_envelope),
-            )
-            .order_by(table.c.id)
-            .limit(limit)
-        )
-
-        rows = self._session.execute(statement).mappings().all()
-        features: list[SourceLayerFeature] = []
-        for row in rows:
-            geometry = parse_geojson_geometry(row["geometry_geojson"])
-            properties: dict[str, object] = {
-                name: row[name] for name in spec.property_columns
-            }
-            properties["source_feature_id"] = row["source_feature_id"]
-            attributes = row["attributes_json"]
-            properties["attributes"] = (
-                dict(attributes) if isinstance(attributes, dict) else {}
-            )
-            features.append(
-                SourceLayerFeature(
-                    id=row["id"],
-                    geometry=geometry,
-                    properties=properties,
-                )
-            )
-        return features

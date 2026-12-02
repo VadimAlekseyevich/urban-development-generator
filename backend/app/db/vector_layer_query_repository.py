@@ -132,7 +132,7 @@ def _property_value(value: object) -> object:
 
 
 def _feature_properties(
-    entry: LayerCatalogEntry,
+    layer_id: str,
     spec: _VectorTableSpec,
     row: dict[str, object],
 ) -> dict[str, object]:
@@ -143,7 +143,7 @@ def _feature_properties(
         }
         props["source_feature_id"] = row["source_feature_id"]
         props["attributes"] = attributes
-        if entry.definition.layer_id == "run.existing_facilities":
+        if layer_id == "run.existing_facilities":
             props["origin"] = "existing"
             props["dataset_version_id"] = str(row["dataset_version_id"])
         return props
@@ -158,7 +158,7 @@ def _feature_properties(
             props["zone_class"] = attributes.get("zone_class")
         return props
 
-    if entry.definition.layer_id == "generated.zones":
+    if layer_id == "generated.zones":
         props = {name: _property_value(row[name]) for name in spec.columns}
         props["attributes"] = attributes
         props["diagnostics"] = _object(props.pop("diagnostics_json"))
@@ -166,7 +166,7 @@ def _feature_properties(
 
     props = dict(attributes)
     props.update({name: _property_value(row[name]) for name in spec.columns})
-    if entry.definition.layer_id == "generated.facilities":
+    if layer_id == "generated.facilities":
         props["origin"] = "generated"
     return props
 
@@ -228,9 +228,33 @@ class SqlAlchemyVectorLayerRepository:
         limit: int,
         simplify_m: float,
     ) -> list[VectorFeature]:
-        spec = _VECTOR_TABLES[entry.definition.layer_id]
-        table = spec.table
         owner = entry.owner
+        owner_id = (
+            owner.dataset_version_id if owner.scope is LayerOwnerScope.DATASET_VERSION
+            else owner.run_id
+        )
+        if owner_id is None:
+            raise ValueError("Vector layer has no dataset/run owner")
+        return self.list_owned_features(
+            layer_id=entry.definition.layer_id, owner_id=owner_id,
+            working_srid=working_srid, bbox=bbox, after=after,
+            limit=limit, simplify_m=simplify_m,
+        )
+
+    def list_owned_features(
+        self,
+        *,
+        layer_id: str,
+        owner_id: uuid.UUID,
+        working_srid: int,
+        bbox: SourceLayerBbox,
+        limit: int,
+        after: uuid.UUID | None = None,
+        simplify_m: float = 0.0,
+    ) -> list[VectorFeature]:
+        """Internal read after the calling service has validated project ownership."""
+        spec = _VECTOR_TABLES[layer_id]
+        table = spec.table
         working_bbox = func.ST_Transform(
             func.ST_MakeEnvelope(
                 bbox.west, bbox.south, bbox.east, bbox.north, GEOJSON_SRID,
@@ -254,23 +278,21 @@ class SqlAlchemyVectorLayerRepository:
         ]
         if spec.source:
             columns.append(table.c.source_feature_id)
-        if entry.definition.layer_id == "run.existing_facilities":
+        if layer_id == "run.existing_facilities":
             columns.append(table.c.dataset_version_id)
         columns.append(geojson)
 
         statement = select(*columns)
-        if owner.scope is LayerOwnerScope.DATASET_VERSION:
-            statement = statement.where(
-                table.c.dataset_version_id == owner.dataset_version_id,
-            )
-        elif entry.definition.layer_id == "run.existing_facilities":
+        if spec.source and layer_id != "run.existing_facilities":
+            statement = statement.where(table.c.dataset_version_id == owner_id)
+        elif layer_id == "run.existing_facilities":
             statement = statement.join(
                 generation_run_dataset_versions,
                 generation_run_dataset_versions.c.dataset_version_id
                 == table.c.dataset_version_id,
-            ).where(generation_run_dataset_versions.c.run_id == owner.run_id)
+            ).where(generation_run_dataset_versions.c.run_id == owner_id)
         else:
-            statement = statement.where(table.c.run_id == owner.run_id)
+            statement = statement.where(table.c.run_id == owner_id)
         statement = statement.where(
             original.op("&&")(working_bbox),
             func.ST_Intersects(original, working_bbox),
@@ -297,7 +319,7 @@ class SqlAlchemyVectorLayerRepository:
                 VectorFeature(
                     id=row["id"],
                     geometry={str(key): value for key, value in geometry.items()},
-                    properties=_feature_properties(entry, spec, dict(row)),
+                    properties=_feature_properties(layer_id, spec, dict(row)),
                 )
             )
         return result
