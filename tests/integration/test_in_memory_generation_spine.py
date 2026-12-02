@@ -1038,7 +1038,7 @@ def test_actual_postgis_inputs_execute_and_publish_spatial_chain(
 
         async def invoke():
             ctx = {}
-            await worker_settings.GenerationWorkerSettings.on_startup(ctx)
+            await worker_settings.configure_generation(ctx)
             return await run_generation(ctx, str(run_id))
 
         if reject_hard:

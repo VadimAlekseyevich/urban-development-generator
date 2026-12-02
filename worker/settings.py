@@ -19,16 +19,20 @@ from worker.tasks import (
 
 
 async def configure_generation(ctx: dict[str, Any]) -> None:
-    # Old worker containers must be stopped before switching deployment versions.
-    await consolidate_queues(ctx["redis"])
     ctx.setdefault(
         "generation_job_service",
         build_complete_generation_service(artifact_store=get_runtime_artifact_store()),
     )
 
 
+async def startup(ctx: dict[str, Any]) -> None:
+    # Old worker containers must be stopped before switching deployment versions.
+    await consolidate_queues(ctx["redis"])
+    await configure_generation(ctx)
+
+
 class WorkerSettings:
-    on_startup = configure_generation
+    on_startup = startup
     functions = [run_ingest, run_generation, run_geojson_export, run_geopackage_export,
                  gc_orphan_artifacts]
     cron_jobs = [cron(gc_orphan_artifacts, minute={0}, second={0})]

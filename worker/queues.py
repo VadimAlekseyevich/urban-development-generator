@@ -33,10 +33,14 @@ async def consolidate_queues(redis: ArqRedis) -> None:
     in-progress keys, result keys and DB outbox identities are not rewritten.
     Repeating the operation is safe, including after a worker restart.
     """
-    await redis.eval(
+    await redis.execute_command(
+        "EVAL",
         """
-        local count = redis.call('ZUNIONSTORE', KEYS[1], #KEYS,
-                                 unpack(KEYS), 'AGGREGATE', 'MIN')
+        local args = {'ZUNIONSTORE', KEYS[1], #KEYS}
+        for _, key in ipairs(KEYS) do table.insert(args, key) end
+        table.insert(args, 'AGGREGATE')
+        table.insert(args, 'MIN')
+        local count = redis.call(unpack(args))
         redis.call('DEL', unpack(KEYS, 2))
         return count
         """,
