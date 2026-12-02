@@ -1,6 +1,6 @@
 import { resolveMapRunId } from './compareSelection'
 import { useLayerVisibility } from './layerVisibility'
-import { setSourceData } from './mapLayerAdapter'
+import { installCatalogGeoJson, setSourceData } from './mapLayerAdapter'
 import {
   useCallback,
   useEffect,
@@ -10,7 +10,6 @@ import {
   type ChangeEvent,
 } from 'react'
 import type {
-  ExpressionSpecification,
   Map as MapLibreMap,
   MapGeoJSONFeature,
   MapMouseEvent,
@@ -152,34 +151,6 @@ type InfrastructurePanelProps = {
   pinnedRunId: string | null
 }
 
-const GENERATED_CATEGORY_COLOR: ExpressionSpecification = [
-  'match',
-  ['get', 'category'],
-  'education',
-  '#15803d',
-  'healthcare',
-  '#dc2626',
-  'retail',
-  '#ca8a04',
-  'recreation',
-  '#16a34a',
-  '#7c3aed',
-]
-
-const DEMAND_FILL_COLOR: ExpressionSpecification = [
-  'interpolate',
-  ['linear'],
-  ['coalesce', ['to-number', ['get', 'final_unmet_demand']], 0],
-  0,
-  '#f8fafc',
-  1,
-  '#fde68a',
-  10,
-  '#fb923c',
-  50,
-  '#dc2626',
-]
-
 const VIEWPORT_LABELS: Record<ViewportLayerKey, string> = {
   existing: 'fixed facilities',
   generated: 'generated facilities',
@@ -194,138 +165,10 @@ function emptyViewportLayerStates(): ViewportLayerStates {
   }
 }
 
-function originFilter(origin: Origin): ExpressionSpecification {
-  return ['==', ['get', 'origin'], origin] as ExpressionSpecification
-}
-
-function geometryFilter(
-  origin: Origin,
-  geometryType: 'Point' | 'LineString' | 'Polygon',
-): ExpressionSpecification {
-  return [
-    'all',
-    originFilter(origin),
-    ['==', ['geometry-type'], geometryType],
-  ] as ExpressionSpecification
-}
-
 function ensureLayers(map: MapLibreMap): void {
-  if (!map.getSource(DEMAND_SOURCE_ID)) {
-    map.addSource(DEMAND_SOURCE_ID, {
-      type: 'geojson',
-      data: EMPTY_FEATURE_COLLECTION,
-    })
-  }
-  if (!map.getSource(FACILITY_SOURCE_ID)) {
-    map.addSource(FACILITY_SOURCE_ID, {
-      type: 'geojson',
-      data: EMPTY_FEATURE_COLLECTION,
-    })
-  }
-
-  if (!map.getLayer(DEMAND_FILL_ID)) {
-    map.addLayer({
-      id: DEMAND_FILL_ID,
-      type: 'fill',
-      source: DEMAND_SOURCE_ID,
-      paint: {
-        'fill-color': DEMAND_FILL_COLOR,
-        'fill-opacity': 0.42,
-      },
-    })
-  }
-  if (!map.getLayer(DEMAND_LINE_ID)) {
-    map.addLayer({
-      id: DEMAND_LINE_ID,
-      type: 'line',
-      source: DEMAND_SOURCE_ID,
-      paint: {
-        'line-color': '#9a3412',
-        'line-width': 1.1,
-        'line-opacity': 0.72,
-      },
-    })
-  }
-
-  if (!map.getLayer(EXISTING_FILL_ID)) {
-    map.addLayer({
-      id: EXISTING_FILL_ID,
-      type: 'fill',
-      source: FACILITY_SOURCE_ID,
-      filter: geometryFilter('existing', 'Polygon'),
-      paint: {
-        'fill-color': '#64748b',
-        'fill-opacity': 0.28,
-      },
-    })
-  }
-  if (!map.getLayer(EXISTING_LINE_ID)) {
-    map.addLayer({
-      id: EXISTING_LINE_ID,
-      type: 'line',
-      source: FACILITY_SOURCE_ID,
-      filter: originFilter('existing'),
-      paint: {
-        'line-color': '#475569',
-        'line-width': 2,
-        'line-opacity': 0.9,
-      },
-    })
-  }
-  if (!map.getLayer(EXISTING_POINT_ID)) {
-    map.addLayer({
-      id: EXISTING_POINT_ID,
-      type: 'circle',
-      source: FACILITY_SOURCE_ID,
-      filter: geometryFilter('existing', 'Point'),
-      paint: {
-        'circle-color': '#475569',
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 4, 15, 7],
-        'circle-stroke-color': '#f8fafc',
-        'circle-stroke-width': 1.5,
-      },
-    })
-  }
-
-  if (!map.getLayer(GENERATED_FILL_ID)) {
-    map.addLayer({
-      id: GENERATED_FILL_ID,
-      type: 'fill',
-      source: FACILITY_SOURCE_ID,
-      filter: geometryFilter('generated', 'Polygon'),
-      paint: {
-        'fill-color': ['case', ['==', ['get', 'campus_part'], 'building'], '#166534', GENERATED_CATEGORY_COLOR],
-        'fill-opacity': ['case', ['==', ['get', 'campus_part'], 'building'], 0.95, 0.28],
-      },
-    })
-  }
-  if (!map.getLayer(GENERATED_LINE_ID)) {
-    map.addLayer({
-      id: GENERATED_LINE_ID,
-      type: 'line',
-      source: FACILITY_SOURCE_ID,
-      filter: originFilter('generated'),
-      paint: {
-        'line-color': ['case', ['==', ['get', 'campus_part'], 'building'], '#14532d', GENERATED_CATEGORY_COLOR],
-        'line-width': 2.2,
-        'line-opacity': 0.95,
-      },
-    })
-  }
-  if (!map.getLayer(GENERATED_POINT_ID)) {
-    map.addLayer({
-      id: GENERATED_POINT_ID,
-      type: 'circle',
-      source: FACILITY_SOURCE_ID,
-      filter: geometryFilter('generated', 'Point'),
-      paint: {
-        'circle-color': GENERATED_CATEGORY_COLOR,
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 5, 15, 8],
-        'circle-stroke-color': '#ffffff',
-        'circle-stroke-width': 2,
-      },
-    })
-  }
+  installCatalogGeoJson(map, 'generated.infrastructure_demand')
+  installCatalogGeoJson(map, 'run.existing_facilities')
+  installCatalogGeoJson(map, 'generated.facilities')
 }
 
 function schoolBuildingFeatures(features: GeoJsonFeature[]): GeoJsonFeature[] {

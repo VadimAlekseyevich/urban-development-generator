@@ -1,6 +1,6 @@
 import { resolveMapRunId } from './compareSelection'
 import { useLayerVisibility } from './layerVisibility'
-import { setSourceData } from './mapLayerAdapter'
+import { installCatalogGeoJson, setSourceData } from './mapLayerAdapter'
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 
@@ -66,41 +66,7 @@ type RoadsPanelProps = {
 }
 
 function ensureRoadLayers(map: MapLibreMap): void {
-  if (!map.getSource(GENERATED_SOURCE_ID)) {
-    map.addSource(GENERATED_SOURCE_ID, { type: 'geojson', data: EMPTY_FEATURE_COLLECTION })
-  }
-  if (!map.getLayer(GENERATED_LAYER_ID)) {
-    map.addLayer({
-      id: GENERATED_LAYER_ID,
-      type: 'line',
-      source: GENERATED_SOURCE_ID,
-      paint: {
-        'line-color': [
-          'match',
-          ['get', 'road_class'],
-          'arterial',
-          '#34495e',
-          'collector',
-          '#607d8b',
-          'local',
-          '#94a6b2',
-          '#758596',
-        ],
-        'line-width': [
-          'match',
-          ['get', 'road_class'],
-          'arterial',
-          3.4,
-          'collector',
-          2.5,
-          'local',
-          1.4,
-          1.8,
-        ],
-        'line-opacity': 0.92,
-      },
-    })
-  }
+  installCatalogGeoJson(map, 'generated.roads')
 }
 
 function formatRun(run: RoadRunSummary): string {

@@ -1,6 +1,6 @@
 import { resolveMapRunId } from './compareSelection'
 import { useLayerVisibility } from './layerVisibility'
-import { setSourceData } from './mapLayerAdapter'
+import { installCatalogGeoJson, setSourceData } from './mapLayerAdapter'
 import {
   useCallback,
   useEffect,
@@ -64,64 +64,7 @@ type BuildingsPanelProps = {
 }
 
 function ensureLayers(map: MapLibreMap): void {
-  if (!map.getSource(BUILDING_SOURCE_ID)) {
-    map.addSource(BUILDING_SOURCE_ID, {
-      type: 'geojson',
-      data: EMPTY_FEATURE_COLLECTION,
-    })
-  }
-
-  if (!map.getLayer(BUILDING_FILL_ID)) {
-    map.addLayer({
-      id: BUILDING_FILL_ID,
-      type: 'fill',
-      source: BUILDING_SOURCE_ID,
-      paint: {
-        'fill-color': [
-          'match',
-          ['get', 'archetype'],
-          'detached',
-          '#f59e0b',
-          'point',
-          '#f97316',
-          'bar',
-          '#2563eb',
-          'perimeter',
-          '#7c3aed',
-          'courtyard',
-          '#0d9488',
-          'public',
-          '#dc2626',
-          'commercial',
-          '#ca8a04',
-          '#64748b',
-        ],
-        'fill-opacity': 0.92,
-      },
-    })
-  }
-
-  if (!map.getLayer(BUILDING_LINE_ID)) {
-    map.addLayer({
-      id: BUILDING_LINE_ID,
-      type: 'line',
-      source: BUILDING_SOURCE_ID,
-      paint: {
-        'line-color': '#334155',
-        'line-width': [
-          'interpolate',
-          ['linear'],
-          ['zoom'],
-          10,
-          0.45,
-          15,
-          0.8,
-          18,
-          1.4,
-        ],
-      },
-    })
-  }
+  installCatalogGeoJson(map, 'generated.buildings')
 }
 
 function formatRun(run: BuildingRunSummary): string {

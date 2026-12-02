@@ -1,6 +1,6 @@
 import { resolveMapRunId } from './compareSelection'
 import { useLayerVisibility } from './layerVisibility'
-import { setSourceData } from './mapLayerAdapter'
+import { installCatalogGeoJson, setSourceData } from './mapLayerAdapter'
 import {
   useCallback,
   useEffect,
@@ -57,97 +57,7 @@ type ViolationsPanelProps = {
 }
 
 function ensureViolationLayers(map: MapLibreMap): void {
-  if (!map.getSource(SOURCE_ID)) {
-    map.addSource(SOURCE_ID, {
-      type: 'geojson',
-      data: EMPTY_FEATURE_COLLECTION,
-    })
-  }
-
-  if (!map.getLayer(FILL_LAYER_ID)) {
-    map.addLayer({
-      id: FILL_LAYER_ID,
-      type: 'fill',
-      source: SOURCE_ID,
-      filter: ['==', ['geometry-type'], 'Polygon'],
-      paint: {
-        'fill-color': [
-          'match',
-          ['get', 'severity'],
-          'HARD',
-          '#dc2626',
-          'SOFT',
-          '#f59e0b',
-          '#64748b',
-        ],
-        'fill-opacity': 0.24,
-      },
-    })
-  }
-  if (!map.getLayer(OUTLINE_LAYER_ID)) {
-    map.addLayer({
-      id: OUTLINE_LAYER_ID,
-      type: 'line',
-      source: SOURCE_ID,
-      filter: ['==', ['geometry-type'], 'Polygon'],
-      paint: {
-        'line-color': [
-          'match',
-          ['get', 'severity'],
-          'HARD',
-          '#dc2626',
-          'SOFT',
-          '#f59e0b',
-          '#64748b',
-        ],
-        'line-width': 3,
-        'line-opacity': 0.95,
-      },
-    })
-  }
-  if (!map.getLayer(LINE_LAYER_ID)) {
-    map.addLayer({
-      id: LINE_LAYER_ID,
-      type: 'line',
-      source: SOURCE_ID,
-      filter: ['==', ['geometry-type'], 'LineString'],
-      paint: {
-        'line-color': [
-          'match',
-          ['get', 'severity'],
-          'HARD',
-          '#dc2626',
-          'SOFT',
-          '#f59e0b',
-          '#64748b',
-        ],
-        'line-width': 4,
-        'line-opacity': 0.95,
-      },
-    })
-  }
-  if (!map.getLayer(POINT_LAYER_ID)) {
-    map.addLayer({
-      id: POINT_LAYER_ID,
-      type: 'circle',
-      source: SOURCE_ID,
-      filter: ['==', ['geometry-type'], 'Point'],
-      paint: {
-        'circle-color': [
-          'match',
-          ['get', 'severity'],
-          'HARD',
-          '#dc2626',
-          'SOFT',
-          '#f59e0b',
-          '#64748b',
-        ],
-        'circle-radius': 7,
-        'circle-stroke-color': '#ffffff',
-        'circle-stroke-width': 1.5,
-      },
-    })
-  }
+  installCatalogGeoJson(map, 'validation.violations')
 }
 
 function selectionFromDetail(detail: ViolationDetail): ViolationSelection {

@@ -1,6 +1,6 @@
 import { resolveMapRunId } from './compareSelection'
 import { useLayerVisibility } from './layerVisibility'
-import { setSourceData } from './mapLayerAdapter'
+import { installCatalogGeoJson, setSourceData } from './mapLayerAdapter'
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 
@@ -55,40 +55,7 @@ type ZoningPanelProps = {
 }
 
 function ensureZoningLayers(map: MapLibreMap): void {
-  if (!map.getSource(GENERATED_SOURCE_ID)) {
-    map.addSource(GENERATED_SOURCE_ID, { type: 'geojson', data: EMPTY_FEATURE_COLLECTION })
-  }
-  if (!map.getLayer(GENERATED_FILL_ID)) {
-    map.addLayer({
-      id: GENERATED_FILL_ID,
-      type: 'fill',
-      source: GENERATED_SOURCE_ID,
-      paint: {
-        'fill-color': [
-          'match',
-          ['get', 'zone_class'],
-          'residential',
-          '#ea580c',
-          'mixed',
-          '#7c3aed',
-          'public',
-          '#2563eb',
-          'recreation',
-          '#16a34a',
-          '#64748b',
-        ],
-        'fill-opacity': 0.48,
-      },
-    })
-  }
-  if (!map.getLayer(GENERATED_LINE_ID)) {
-    map.addLayer({
-      id: GENERATED_LINE_ID,
-      type: 'line',
-      source: GENERATED_SOURCE_ID,
-      paint: { 'line-color': '#0f172a', 'line-width': 1.4 },
-    })
-  }
+  installCatalogGeoJson(map, 'generated.zones')
 }
 
 function formatRun(run: ZoningRunSummary): string {

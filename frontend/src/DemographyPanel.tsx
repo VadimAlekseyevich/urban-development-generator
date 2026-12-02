@@ -1,6 +1,6 @@
 import { resolveMapRunId } from './compareSelection'
 import { useLayerVisibility } from './layerVisibility'
-import { setSourceData } from './mapLayerAdapter'
+import { installCatalogGeoJson, setSourceData } from './mapLayerAdapter'
 import {
   useCallback,
   useEffect,
@@ -110,36 +110,8 @@ function fillExpression(mode: MetricMode): ExpressionSpecification {
   ] as ExpressionSpecification
 }
 
-function ensureLayers(map: MapLibreMap, mode: MetricMode): void {
-  if (!map.getSource(SOURCE_ID)) {
-    map.addSource(SOURCE_ID, {
-      type: 'geojson',
-      data: EMPTY_FEATURE_COLLECTION,
-    })
-  }
-  if (!map.getLayer(FILL_ID)) {
-    map.addLayer({
-      id: FILL_ID,
-      type: 'fill',
-      source: SOURCE_ID,
-      paint: {
-        'fill-color': fillExpression(mode),
-        'fill-opacity': 0.68,
-      },
-    })
-  }
-  if (!map.getLayer(LINE_ID)) {
-    map.addLayer({
-      id: LINE_ID,
-      type: 'line',
-      source: SOURCE_ID,
-      paint: {
-        'line-color': '#0f172a',
-        'line-width': 1,
-        'line-opacity': 0.65,
-      },
-    })
-  }
+function ensureLayers(map: MapLibreMap): void {
+  installCatalogGeoJson(map, 'generated.demography')
 }
 
 function selectedBlock(feature: MapGeoJSONFeature): SelectedBlock {
@@ -218,7 +190,7 @@ export function DemographyPanel({
 
   useEffect(() => {
     if (!map) return
-    ensureLayers(map, metricMode)
+    ensureLayers(map)
     return () => setSourceData(map, SOURCE_ID, EMPTY_FEATURE_COLLECTION)
   }, [map, metricMode])
 

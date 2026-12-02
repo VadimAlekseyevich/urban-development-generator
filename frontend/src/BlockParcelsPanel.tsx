@@ -1,6 +1,6 @@
 import { resolveMapRunId } from './compareSelection'
 import { useLayerVisibility } from './layerVisibility'
-import { setSourceData } from './mapLayerAdapter'
+import { installCatalogGeoJson, setSourceData } from './mapLayerAdapter'
 import {
   useCallback,
   useEffect,
@@ -74,97 +74,8 @@ type BlockParcelsPanelProps = {
 }
 
 function ensureLayers(map: MapLibreMap): void {
-  if (!map.getSource(BLOCK_SOURCE_ID)) {
-    map.addSource(BLOCK_SOURCE_ID, {
-      type: 'geojson',
-      data: EMPTY_FEATURE_COLLECTION,
-    })
-  }
-  if (!map.getSource(PARCEL_SOURCE_ID)) {
-    map.addSource(PARCEL_SOURCE_ID, {
-      type: 'geojson',
-      data: EMPTY_FEATURE_COLLECTION,
-    })
-  }
-
-  if (!map.getLayer(BLOCK_FILL_ID)) {
-    map.addLayer({
-      id: BLOCK_FILL_ID,
-      type: 'fill',
-      source: BLOCK_SOURCE_ID,
-      paint: {
-        'fill-color': [
-          'match',
-          ['get', 'association_status'],
-          'ASSOCIATED',
-          '#2563eb',
-          'PARTIAL_OVERLAP',
-          '#f59e0b',
-          'AMBIGUOUS_FULL_COVERAGE',
-          '#7c3aed',
-          'NO_OVERLAP',
-          '#dc2626',
-          '#64748b',
-        ],
-        'fill-opacity': 0.18,
-      },
-    })
-  }
-  if (!map.getLayer(BLOCK_LINE_ID)) {
-    map.addLayer({
-      id: BLOCK_LINE_ID,
-      type: 'line',
-      source: BLOCK_SOURCE_ID,
-      paint: {
-        'line-color': [
-          'match',
-          ['get', 'association_status'],
-          'ASSOCIATED',
-          '#1d4ed8',
-          'PARTIAL_OVERLAP',
-          '#d97706',
-          'AMBIGUOUS_FULL_COVERAGE',
-          '#6d28d9',
-          'NO_OVERLAP',
-          '#b91c1c',
-          '#475569',
-        ],
-        'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.8, 14, 1.6, 17, 2.2],
-      },
-    })
-  }
-  if (!map.getLayer(PARCEL_FILL_ID)) {
-    map.addLayer({
-      id: PARCEL_FILL_ID,
-      type: 'fill',
-      source: PARCEL_SOURCE_ID,
-      paint: {
-        'fill-color': [
-          'case',
-          ['==', ['get', 'has_frontage'], false],
-          '#ef4444',
-          '#22c55e',
-        ],
-        'fill-opacity': 0.09,
-      },
-    })
-  }
-  if (!map.getLayer(PARCEL_LINE_ID)) {
-    map.addLayer({
-      id: PARCEL_LINE_ID,
-      type: 'line',
-      source: PARCEL_SOURCE_ID,
-      paint: {
-        'line-color': [
-          'case',
-          ['==', ['get', 'has_frontage'], false],
-          '#dc2626',
-          '#15803d',
-        ],
-        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.6, 15, 1.2, 18, 1.8],
-      },
-    })
-  }
+  installCatalogGeoJson(map, 'generated.blocks')
+  installCatalogGeoJson(map, 'generated.parcels')
 }
 
 function formatRun(run: BlockParcelRunSummary): string {

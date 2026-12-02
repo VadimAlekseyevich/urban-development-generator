@@ -100,7 +100,7 @@ export const MAP_LAYER_STYLES: Readonly<Record<LayerId, readonly LayerStylePart[
     { id: 'infrastructure-generated-point', type: 'circle', paint: { 'circle-color': facilityColors, 'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 5, 15, 8], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 }, filter: and(generated, points) },
   ],
   'generated.infrastructure_demand': [
-    { id: 'infrastructure-demand-fill', type: 'fill', paint: { 'fill-color': '#f97316', 'fill-opacity': 0.42 } },
+    { id: 'infrastructure-demand-fill', type: 'fill', paint: { 'fill-color': ['interpolate', ['linear'], ['coalesce', ['to-number', ['get', 'final_unmet_demand']], 0], 0, '#f8fafc', 1, '#fde68a', 10, '#fb923c', 50, '#dc2626'], 'fill-opacity': 0.42 } },
     { id: 'infrastructure-demand-line', type: 'line', paint: { 'line-color': '#9a3412', 'line-width': 1.1, 'line-opacity': 0.72 } },
   ],
   'validation.violations': [

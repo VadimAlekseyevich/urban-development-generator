@@ -52,7 +52,9 @@ function addStyles(
         },
       }
       if (part.filter) spec.filter = part.filter
-      map.addLayer(spec as unknown as LayerSpecification, nextLayerId(map, id))
+      // Run panels retain their existing mount order (notably demand under facilities).
+      const before = definition.ownerScope === 'run' ? undefined : nextLayerId(map, id)
+      map.addLayer(spec as unknown as LayerSpecification, before)
     }
     layerIds.push(layerId)
   }
