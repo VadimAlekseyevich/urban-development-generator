@@ -1,13 +1,14 @@
 from __future__ import annotations
 
-import hashlib
-import json
-import math
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
-from backend.app.application.export_jobs import ExportArtifactSnapshot
+from backend.app.application.export_jobs import (
+    ExportArtifactSnapshot,
+    export_idempotency_key,
+    normalize_export_bbox,
+)
 from backend.app.application.layer_catalog import (
     CANONICAL_LAYER_DEFINITIONS,
     LayerDeliveryKind,
@@ -116,25 +117,11 @@ class GeoPackageExportSpec:
                 f"max_total_features must be 1–{MAX_GEOPACKAGE_TOTAL_FEATURES}"
             )
 
-        if not isinstance(self.bbox, tuple) or len(self.bbox) != 4:
-            raise GeoPackageExportError("bbox must contain west,south,east,north")
-        if any(
-            isinstance(value, bool)
-            or not isinstance(value, (int, float))
-            or not math.isfinite(value)
-            for value in self.bbox
-        ):
-            raise GeoPackageExportError("bbox coordinates must be finite numbers")
-        west, south, east, north = (float(value) for value in self.bbox)
-        if not -180 <= west < east <= 180 or not -90 <= south < north <= 90:
-            raise GeoPackageExportError(
-                "bbox must be a valid non-wrapping EPSG:4326 extent"
-            )
-        object.__setattr__(self, "bbox", (west, south, east, north))
+        object.__setattr__(self, "bbox", normalize_export_bbox(self.bbox, GeoPackageExportError))
 
     @property
     def idempotency_key(self) -> str:
-        payload = {
+        payload: dict[str, object] = {
             "schema": GEOPACKAGE_EXPORT_SCHEMA_VERSION,
             "layer_ids": list(self.layer_ids),
             "dataset_version_id": (
@@ -145,13 +132,7 @@ class GeoPackageExportSpec:
             "max_features_per_layer": self.max_features_per_layer,
             "max_total_features": self.max_total_features,
         }
-        encoded = json.dumps(
-            payload,
-            sort_keys=True,
-            separators=(",", ":"),
-            ensure_ascii=True,
-        ).encode("ascii")
-        return "geopackage:" + hashlib.sha256(encoded).hexdigest()
+        return export_idempotency_key("geopackage", payload)
 
 
 @dataclass(frozen=True, slots=True)

@@ -102,6 +102,10 @@ def test_export_spec_is_owner_exact_bounded_and_idempotent() -> None:
     first = _spec()
     second = _spec()
     assert first.idempotency_key == second.idempotency_key
+    # Existing immutable export requests must retain exactly the same key.
+    assert first.idempotency_key == (
+        "geojson:d2af0446a450cb125a40a0a89e0a870231bfbce90206bbfb4a44323bf44b6145"
+    )
     assert first.owner_id == DATASET
     assert _spec(max_features=9).idempotency_key != first.idempotency_key
 
@@ -119,6 +123,8 @@ def test_export_spec_is_owner_exact_bounded_and_idempotent() -> None:
         {"layer_id": "validation.violations", "dataset_version_id": None, "run_id": RUN},
         {"layer_id": "project.boundary", "dataset_version_id": None},
         {"bbox": (-181.0, 0.0, 1.0, 1.0)},
+        {"bbox": (False, 0, 1, 1)},
+        {"bbox": (0, 0, float("nan"), 1)},
         {"bbox": (0.0, 0.0, 0.0, 1.0)},
         {"max_features": 100001},
     ):

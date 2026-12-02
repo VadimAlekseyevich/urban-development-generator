@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, simplify/coursework]
+    branches: [main]
   pull_request:
 
 permissions:
@@ -44,6 +44,22 @@ jobs:
           version: '0.12.13'
           python-version: '3.12'
           enable-cache: true
+      - name: Report tracked source lines (excluding tests)
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import subprocess
+
+          patterns = ("*.py", "*.ts", "*.tsx", "*.js", "*.mjs", "*.sql", "*.css", "*.bat", "*.ps1")
+          files = subprocess.check_output(["git", "ls-files", "-z", "--", *patterns]).decode().split("\\0")
+          counts = {"application": 0, "support": 0, "tests": 0}
+          for name in filter(None, files):
+              path = Path(name)
+              test = bool({"tests", "test", "e2e"}.intersection(path.parts)) or path.name.startswith("test_") or ".test." in path.name or ".spec." in path.name
+              key = "tests" if test else "application" if path.parts[0] in {"backend", "core", "frontend", "worker"} else "support"
+              counts[key] += len(path.read_bytes().splitlines())
+          print(f"Application: {counts['application']:,}; non-test total: {counts['application'] + counts['support']:,}; tests: {counts['tests']:,}")
+          PY
       - run: uv sync --frozen --dev
       - run: uv run ruff check .
       - run: uv run mypy backend core worker

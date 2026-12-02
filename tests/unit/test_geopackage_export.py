@@ -133,6 +133,9 @@ def test_spec_canonicalizes_multi_owner_selection_and_bounds() -> None:
     )
     assert first.layer_ids == ("source.roads", "generated.roads")
     assert first.idempotency_key == reordered.idempotency_key
+    assert _spec().idempotency_key == (
+        "geopackage:57ab9020cfd23b9a3d9110cc99f58466cb120991bf46bde85c147905718ba224"
+    )
 
     invalid_requests = (
         {"layer_ids": ()},
@@ -143,6 +146,8 @@ def test_spec_canonicalizes_multi_owner_selection_and_bounds() -> None:
         {"dataset_version_id": None},
         {"run_id": RUN},
         {"bbox": (-181.0, 0.0, 1.0, 1.0)},
+        {"bbox": (False, 0, 1, 1)},
+        {"bbox": (0, 0, float("nan"), 1)},
         {"max_features_per_layer": 100001},
         {"max_total_features": 500001},
     )
