@@ -10,7 +10,6 @@ membership in the result set.
 
 from __future__ import annotations
 
-import json
 import uuid
 from dataclasses import dataclass
 from typing import Any, cast
@@ -22,6 +21,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from backend.app.application.layer_catalog import LayerCatalogEntry, LayerOwnerScope
 from backend.app.application.source_layers import GEOJSON_SRID, SourceLayerBbox
 from backend.app.application.vector_layers import VectorFeature, VectorLayerContext
+from backend.app.db.geojson import json_object_or_empty, parse_geojson_geometry
 from backend.app.models.dataset import Dataset, DatasetVersion
 from backend.app.models.generated_entity import (
     GeneratedBlock,
@@ -121,12 +121,6 @@ _VECTOR_TABLES: dict[str, _VectorTableSpec] = {
 }
 
 
-def _object(value: object) -> dict[str, object]:
-    if not isinstance(value, dict):
-        return {}
-    return {str(key): item for key, item in value.items()}
-
-
 def _property_value(value: object) -> object:
     return str(value) if isinstance(value, uuid.UUID) else value
 
@@ -136,7 +130,7 @@ def _feature_properties(
     spec: _VectorTableSpec,
     row: dict[str, object],
 ) -> dict[str, object]:
-    attributes = _object(row["attributes_json"])
+    attributes = json_object_or_empty(row["attributes_json"])
     if spec.source:
         props: dict[str, object] = {
             name: _property_value(row[name]) for name in spec.columns
@@ -149,7 +143,7 @@ def _feature_properties(
         return props
 
     if spec.derived_json_key is not None:
-        payload = _object(attributes.get(spec.derived_json_key))
+        payload = json_object_or_empty(attributes.get(spec.derived_json_key))
         props = dict(payload)
         # Same feature identity and block metadata as the existing derived
         # viewport, with no recalculation of canonical demographic/demand data.
@@ -161,7 +155,7 @@ def _feature_properties(
     if layer_id == "generated.zones":
         props = {name: _property_value(row[name]) for name in spec.columns}
         props["attributes"] = attributes
-        props["diagnostics"] = _object(props.pop("diagnostics_json"))
+        props["diagnostics"] = json_object_or_empty(props.pop("diagnostics_json"))
         return props
 
     props = dict(attributes)
@@ -202,7 +196,7 @@ class SqlAlchemyVectorLayerRepository:
         ).mappings().one_or_none()
         if row is None:
             return None
-        metrics = _object(row["metrics_json"])
+        metrics = json_object_or_empty(row["metrics_json"])
         layer_id = entry.definition.layer_id
         ready = True
         if layer_id == "generated.demography":
@@ -309,16 +303,10 @@ class SqlAlchemyVectorLayerRepository:
         rows = self._session.execute(statement).mappings().all()
         result: list[VectorFeature] = []
         for row in rows:
-            raw_geometry = row["geometry_geojson"]
-            if not isinstance(raw_geometry, str):
-                raise ValueError("PostGIS returned non-text GeoJSON geometry")
-            geometry: object = json.loads(raw_geometry)
-            if not isinstance(geometry, dict):
-                raise ValueError("PostGIS returned invalid GeoJSON geometry")
             result.append(
                 VectorFeature(
                     id=row["id"],
-                    geometry={str(key): value for key, value in geometry.items()},
+                    geometry=parse_geojson_geometry(row["geometry_geojson"]),
                     properties=_feature_properties(layer_id, spec, dict(row)),
                 )
             )

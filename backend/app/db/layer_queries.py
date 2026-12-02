@@ -3,12 +3,11 @@
 import uuid
 from typing import Any
 
-from sqlalchemy import Select, Table, func, select
+from sqlalchemy import Select, select
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement, SQLColumnExpression
 
-from backend.app.application.source_layers import GEOJSON_SRID, SourceLayerBbox
 from backend.app.models.generation_run import GenerationRun
 from backend.app.models.project import Project
 
@@ -58,15 +57,3 @@ def run_summary_rows(
     statement = run_summary_statement(project_id, *counts)
     return list(session.execute(statement).mappings().all())
 
-
-def viewport_envelope(bbox: SourceLayerBbox, working_srid: int) -> ColumnElement[Any]:
-    return func.ST_Transform(
-        func.ST_MakeEnvelope(bbox.west, bbox.south, bbox.east, bbox.north, GEOJSON_SRID),
-        working_srid,
-    )
-
-
-def viewport_geojson(table: Table) -> ColumnElement[Any]:
-    return func.ST_AsGeoJSON(
-        func.ST_Transform(table.c.geometry, GEOJSON_SRID), 9,
-    ).label("geometry_geojson")
