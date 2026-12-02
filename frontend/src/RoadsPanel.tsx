@@ -45,6 +45,7 @@ type RoadsPanelProps = {
   map: MapLibreMap | null
   projectId: string | null
   pinnedRunId: string | null
+  onMapRunChange: (runId: string | null) => void
 }
 
 function ensureRoadLayers(map: MapLibreMap): void {
@@ -65,12 +66,12 @@ export function RoadsPanel({
   map,
   projectId,
   pinnedRunId,
+  onMapRunChange,
 }: RoadsPanelProps) {
   const abortRef = useRef<AbortController | null>(null)
   const diagnosticsAbortRef = useRef<AbortController | null>(null)
   const [runs, setRuns] = useState<RoadRunSummary[]>([])
-  const [localRunId, setSelectedRunId] = useState('')
-  const selectedRunId = resolveMapRunId(runs, localRunId, pinnedRunId)
+  const selectedRunId = resolveMapRunId(runs, pinnedRunId)
   const [generatedVisible, setGeneratedVisible] = useLayerVisibility('generated.roads')
   const [generatedCount, setGeneratedCount] = useState(0)
   const [generatedTruncated, setGeneratedTruncated] = useState(false)
@@ -108,7 +109,6 @@ export function RoadsPanel({
   useEffect(() => {
     if (!projectId) {
       setRuns([])
-      setSelectedRunId('')
       setDiagnostics(null)
       return
     }
@@ -126,19 +126,10 @@ export function RoadsPanel({
       .then((nextRuns) => {
         if (controller.signal.aborted) return
         setRuns(nextRuns)
-        const requested = new URLSearchParams(window.location.search).get('road_run_id') ?? ''
-        setSelectedRunId((current) => {
-          if (nextRuns.some((run) => run.id === requested)) return requested
-          if (nextRuns.some((run) => run.id === current)) return current
-          return (
-            nextRuns.find((run) => run.generated_road_count > 0)?.id ?? nextRuns[0]?.id ?? ''
-          )
-        })
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
         setRuns([])
-        setSelectedRunId('')
         setDiagnostics(null)
         setLoadStatus('error')
         setLoadMessage(error instanceof Error ? error.message : String(error))
@@ -249,12 +240,7 @@ export function RoadsPanel({
   }, [loadViewport, map])
 
   function changeRun(event: ChangeEvent<HTMLSelectElement>): void {
-    const runId = event.target.value
-    setSelectedRunId(runId)
-    const url = new URL(window.location.href)
-    if (runId) url.searchParams.set('road_run_id', runId)
-    else url.searchParams.delete('road_run_id')
-    window.history.replaceState({}, '', url)
+    onMapRunChange(event.target.value || null)
   }
 
   return (
@@ -269,9 +255,8 @@ export function RoadsPanel({
 
       <label className="roads-select">
         <span>Generated run</span>
-        <select value={selectedRunId} onChange={changeRun} disabled={pinnedRunId !== null || !projectId || runs.length === 0}>
-          {pinnedRunId !== null && !selectedRunId && <option value="">Нет road результатов для выбранного run</option>}
-          {runs.length === 0 && <option value="">Нет persisted road runs</option>}
+        <select value={selectedRunId} onChange={changeRun} disabled={!projectId || runs.length === 0}>
+          {!selectedRunId && <option value="">{pinnedRunId ? 'Нет результатов для выбранного запуска' : runs.length ? 'Выберите запуск для всей карты' : 'Нет запусков'}</option>}
           {runs.map((run) => (
             <option value={run.id} key={run.id}>
               {formatRun(run)}

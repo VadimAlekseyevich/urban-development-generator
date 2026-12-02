@@ -43,6 +43,7 @@ type BuildingsPanelProps = {
   map: MapLibreMap | null
   projectId: string | null
   pinnedRunId: string | null
+  onMapRunChange: (runId: string | null) => void
 }
 
 function ensureLayers(map: MapLibreMap): void {
@@ -66,11 +67,11 @@ export function BuildingsPanel({
   map,
   projectId,
   pinnedRunId,
+  onMapRunChange,
 }: BuildingsPanelProps) {
   const abortRef = useRef<AbortController | null>(null)
   const [runs, setRuns] = useState<BuildingRunSummary[]>([])
-  const [localRunId, setSelectedRunId] = useState('')
-  const selectedRunId = resolveMapRunId(runs, localRunId, pinnedRunId)
+  const selectedRunId = resolveMapRunId(runs, pinnedRunId)
   const [visible, setVisible] = useLayerVisibility('generated.buildings')
   const [count, setCount] = useState(0)
   const [truncated, setTruncated] = useState(false)
@@ -121,7 +122,6 @@ export function BuildingsPanel({
   useEffect(() => {
     abortRef.current?.abort()
     setRuns([])
-    setSelectedRunId('')
     setSelected(null)
     setCount(0)
     setTruncated(false)
@@ -152,15 +152,8 @@ export function BuildingsPanel({
       .then((nextRuns) => {
         if (controller.signal.aborted) return
         setRuns(nextRuns)
-        const preferred =
-          nextRuns.find((run) => run.generated_building_count > 0) ?? nextRuns[0]
-        setSelectedRunId(preferred?.id ?? '')
         setLoadStatus('ready')
-        setLoadMessage(
-          preferred
-            ? `Run ${preferred.id.slice(0, 8)} выбран.`
-            : 'В проекте пока нет generation runs.',
-        )
+        setLoadMessage(nextRuns.length ? 'Выберите запуск для всей карты.' : 'В проекте пока нет generation runs.')
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
@@ -227,8 +220,7 @@ export function BuildingsPanel({
   }, [loadViewport, map, selectedRunId])
 
   function changeRun(event: ChangeEvent<HTMLSelectElement>): void {
-    setSelectedRunId(event.target.value)
-    setSelected(null)
+    onMapRunChange(event.target.value || null)
   }
 
   const properties = selected?.properties ?? {}
@@ -250,9 +242,8 @@ export function BuildingsPanel({
 
       <label className="buildings-select">
         <span>Generation run</span>
-        <select value={selectedRunId} onChange={changeRun} disabled={pinnedRunId !== null || !runs.length}>
-          {pinnedRunId !== null && !selectedRunId && <option value="">Нет building результатов для выбранного run</option>}
-          {!runs.length && <option value="">Нет runs</option>}
+        <select value={selectedRunId} onChange={changeRun} disabled={!runs.length}>
+          {!selectedRunId && <option value="">{pinnedRunId ? 'Нет результатов для выбранного запуска' : runs.length ? 'Выберите запуск для всей карты' : 'Нет запусков'}</option>}
           {runs.map((run) => (
             <option value={run.id} key={run.id}>
               {formatRun(run)}
