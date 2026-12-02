@@ -257,7 +257,7 @@ SuitabilityLayerServiceDep = Annotated[
 
 
 def get_geojson_export_repository() -> SqlAlchemyGeoJsonExportRepository:
-    """Compose DB-outbox-backed GeoJSON export creation and status reads."""
+    """Compose DB-job-backed GeoJSON export creation and status reads."""
     return SqlAlchemyGeoJsonExportRepository()
 
 
@@ -267,7 +267,7 @@ GeoJsonExportRepositoryDep = Annotated[
 
 
 def get_geopackage_export_repository() -> SqlAlchemyGeoPackageExportRepository:
-    """Compose DB-outbox-backed GeoPackage export creation and status reads."""
+    """Compose DB-job-backed GeoPackage export creation and status reads."""
     return SqlAlchemyGeoPackageExportRepository()
 
 

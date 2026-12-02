@@ -110,7 +110,7 @@
 - pgRouting — возможное развитие серверной маршрутизации;
 - SQLAlchemy/GeoAlchemy2 — слой данных;
 - FastAPI — REST API;
-- Redis + worker — длительные GIS-задачи;
+- отдельный последовательный worker + очередь в PostgreSQL — длительные GIS-задачи;
 - React + TypeScript — frontend;
 - MapLibre GL JS — 2D-картография;
 - GeoJSON/GeoPackage — обмен и экспорт;

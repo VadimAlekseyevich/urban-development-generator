@@ -2,8 +2,7 @@
 
 S13-T07 adds one asynchronous, single-layer GeoJSON export path over the
 canonical 15 table-backed LayerCatalog definitions. It reuses the S13 bounded
-vector read model, the existing DB-authoritative `Job -> JobOutbox -> ARQ`
-delivery contract and the storage-neutral `ArtifactStore`. It does not add a
+vector read model, the DB-authoritative Job lifecycle and the storage-neutral `ArtifactStore`. It does not add a
 second GIS query path or perform export work inside an HTTP request.
 
 ## API
@@ -70,12 +69,7 @@ from generic job state:
 - `jobs`: authoritative queued/running/succeeded/failed state and retry count;
 - `geojson_exports`: layer, exact owner UUID, bbox, feature cap, final feature
   count and optional artifact FK;
-- `job_outbox`: one `run_geojson_export` message with stable
-  `job:<job_id>` enqueue identity.
-
-The logical queue name is `export`, but S13 still routes it to the existing
-single physical ARQ queue. Physical queue separation/concurrency remains
-S14-T01.
+The worker selects the export by `jobs.job_type = 'geojson_export'` directly in PostgreSQL.
 
 ## Worker and ArtifactStore behavior
 
@@ -125,9 +119,9 @@ This task intentionally does not implement:
 
 Unit tests cover exact owner validation, deterministic idempotency, bounded
 keyset streaming, checksum-stable ready-blob reuse, hard feature-cap failure,
-worker registration and export outbox allowlisting.
+worker registration and direct queue selection.
 
 The PostGIS integration test covers
-API create -> persisted Job/GeoJsonExport/JobOutbox -> worker execution ->
+API create -> persisted Job/GeoJsonExport -> worker execution ->
 referenced Artifact -> project-scoped status/download, duplicate request
 idempotency, immutable-owner rejection and non-tabular layer rejection.

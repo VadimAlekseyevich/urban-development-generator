@@ -1,14 +1,14 @@
 # Ingest worker lifecycle (S03-T09)
 
-S03-T09 connects the ingest primitives from S03-T03..T08 to a retry-safe ARQ worker.
+S03-T09 connects the ingest primitives from S03-T03..T08 to a retry-safe database worker.
 The database remains authoritative for both the `Job` attempt lifecycle and the immutable
 `DatasetVersion` result lifecycle.
 
 ## DatasetVersion manifest
 
 `DatasetVersion.source_metadata` is immutable and acts as the deterministic ingest manifest.
-Redis does not carry GIS configuration that can drift between retries. The worker queue payload
-only needs `job_id` and `dataset_version_id`.
+The worker derives the DatasetVersion ID from the stable job key. All GIS configuration
+comes from the persisted manifest.
 
 Vector example:
 
@@ -54,10 +54,10 @@ DatasetVersion: uploaded/failed -> processing -> ready
 ```
 
 A repeated delivery for an already `ready` DatasetVersion is a no-op success and does not increase
-`attempt_count`. A recent `running` attempt is treated as in progress. A `running` attempt older
-than the worker timeout safety window can be reclaimed after a process crash.
+`attempt_count`. A recent `running` attempt is treated as in progress by the repository. On process restart,
+the single worker recovers interrupted attempts before selecting new work.
 
-`Job.max_attempts` is authoritative. Transient failures are eligible for bounded exponential ARQ
+`Job.max_attempts` is authoritative. Transient failures are eligible for bounded exponential
 retry only while the DB attempt budget remains. Data/config/permanent failures are recorded and
 are not retried unchanged.
 

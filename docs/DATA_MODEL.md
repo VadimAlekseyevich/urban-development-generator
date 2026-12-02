@@ -67,29 +67,20 @@ Lifecycle состоит из состояний `temporary`, `ready`, `referenc
 
 Ошибки сохраняются без разбора текста исключения: `error_class` соответствует стабильной core taxonomy (`domain`, `config`, `data`, `transient`, `permanent`, `cancelled`), `error_code` хранит машинный code, а `error_json` — message/details и признаки `retryable`/`cancelled`.
 
-## JobOutbox
+## Историческая таблица JobOutbox
 
-`JobOutbox` — DB-authoritative состояние доставки `Job` из PostgreSQL в Redis/ARQ. Для каждой job существует не более одной outbox-записи (`job_id` unique). Она хранит `queue_name`, JSON payload, состояние `pending/dispatched`, число delivery attempts, время последней попытки, `next_attempt_at`, последнюю ошибку и `dispatched_at`.
+В coursework очередь реализуется непосредственно на основе jobs. Новый worker
+выбирает готовую работу с учётом статуса, бюджета попыток и задержки повтора;
+сервисы владеют атомарными переходами состояния. Одна advisory lock на БД
+защищает от запуска второго локального worker. При аварийном завершении
+незавершённая генерация получает terminal failure/cancellation, а импорт и
+экспорт могут повториться в рамках бюджета.
 
-Dispatcher выбирает только due `pending` rows ограниченными batch-ами (не более 500) и использует `FOR UPDATE SKIP LOCKED`, чтобы несколько dispatcher processes не забирали один и тот же DB row одновременно. После ошибки Redis запись остаётся `pending` и получает будущий `next_attempt_at`; после подтверждённого enqueue она становится `dispatched`.
-
-Доставка имеет семантику at-least-once. Queue identity детерминирована как `job:<job_id>`. Если Redis принял сообщение, но процесс упал до commit состояния `dispatched`, следующий проход может повторить enqueue с тем же identity. PostgreSQL остаётся source of truth; Redis не определяет lifecycle `Job`. Это сознательно устраняет окно потери работы между независимыми DB и Redis транзакциями.
-
-UG-AI-072 / S12-T07 завершает путь доставки: `SqlAlchemyOutboxDispatcher.dispatch_due()`
-атомарно блокирует due rows существующим `FOR UPDATE SKIP LOCKED` и удерживает lock
-до bounded Redis enqueue и фиксации результата в той же транзакции. Default batch — 25,
-верхний bound — 500; отдельный процесс `python -m worker.outbox_dispatcher` сканирует
-pending rows при старте и в polling loop. При ошибке попытка сохраняется как pending с
-экспоненциальным backoff 30/60/120/240/300 секунд. Redis call ограничен timeout 5 секунд.
-`ArqJobEnqueuer` допускает только `run_generation` и `run_ingest` с валидным UUID payload,
-использует стабильный `_job_id=job:<job_id>` и считает ARQ duplicate-ID (null result)
-подтверждённым enqueue. Логические `default`/`generation`/`ingest` пока направляются в
-текущую единую physical ARQ queue `arq:queue`; выделенные очереди — S14-T01.
-
-Риск между Redis acceptance и DB commit остаётся сознательно at-least-once: restart повторяет
-тот же ключ, а worker независимо проверяет authoritative Job/Run claim. ADR-0004 фиксирует
-транзакционный trade-off; эта задача не добавляет новых producer-path или unsafe restart
-частично завершённой генерации.
+Таблица job_outbox и соответствующая ORM-модель оставлены без новых записей
+для совместимости с историей миграций и резервными копиями. Worker не читает
+эту таблицу, даже если в старой базе есть pending/dispatched записи.
+Подробнее: [WORKER_QUEUES.md](WORKER_QUEUES.md).
+Историческое описание: [Git](https://github.com/VadimAlekseyevich/urban-development-generator/blob/19174a51186fa3a3dff8745433498bc8f4ab6315/docs/DATA_MODEL.md).
 
 ## Generated entities
 

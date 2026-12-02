@@ -148,7 +148,7 @@ transport and semantic contract is in `docs/RUN_COMPARE.md`.
 S12-T14 adds DB-authoritative run creation, cancellation, manual terminal retry and
 stage progress snapshots:
 
-- `POST /projects/{project_id}/runs` — create one queued run/job/outbox from
+- `POST /projects/{project_id}/runs` — create one queued run/job from
   full config, seed, mode, ready project-owned dataset versions and commit SHA;
 - `GET /projects/{project_id}/runs?limit=50` — bounded newest project runs;
 - `GET /projects/{project_id}/runs/{run_id}` — persisted job/stage progress;
@@ -157,7 +157,7 @@ stage progress snapshots:
   a failed/cancelled source, never mutating/reusing its outputs.
 
 Request, state and polling semantics are in `docs/RUN_CONTROL.md`. HTTP never
-executes GIS or directly enqueues Redis. A running cancellation remains pending
+executes GIS; the worker reads jobs from PostgreSQL. A running cancellation remains pending
 until the worker's cooperative boundary. 404 = project-scoped missing resource,
 409 = invalid persisted lifecycle/inputs, 422 = invalid request bounds.
 
@@ -220,7 +220,7 @@ Multi-layer GeoPackage:
 - `GET /projects/{project_id}/exports/geopackage/{job_id}`;
 - `GET /projects/{project_id}/exports/geopackage/{job_id}/download`.
 
-Both APIs persist a DB-authoritative job/outbox request and return HTTP 202;
+Both APIs persist a DB-authoritative job request and return HTTP 202;
 worker execution reuses the canonical 15 table-backed LayerCatalog/vector
 read models over immutable ready DatasetVersion/succeeded-run owners. GeoJSON
 exports exactly one layer with a 100,000 feature cap. GeoPackage accepts 1–15

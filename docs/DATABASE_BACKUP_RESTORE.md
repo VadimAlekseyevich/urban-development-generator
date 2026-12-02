@@ -16,7 +16,7 @@ restore the bytes at those URIs**.
   immutable input versions, generation-run bindings, stage fingerprints,
   join tables and the outbox must be restored together.
 - **Separately** back up the entire local storage root, including sidecar files.
-  Pause API writes, workers, the dispatcher and GC before both backups.
+  Pause API writes, workers and GC before both backups.
   Retain the storage backup as long as the matching database archive.
   PostgreSQL dump snapshots are **not atomic with local filesystem backups**.
 - Archive, copy and encrypt the two backups separately using private backup
@@ -28,12 +28,11 @@ restore the bytes at those URIs**.
   unmatched artifact namespace.
 - Restore the matching storage directory and preserve artifact keys, checksums
   and successful StageResult fingerprints.
-- Before enabling API/ARQ/dispatcher: verify stored artifact URIs, owners,
+- Before enabling API and worker: verify stored artifact URIs, owners,
   checksums and the backing local file bytes, check dataset/run/stage
   relationships, PostGIS geometry and schema revision, and reconcile
-  `pending` outbox records/retries. Restore Redis job queues from a
-  documented strategy or let the DB outbox/worker claim logic recover them:
-  Redis is transport, while PostgreSQL is authoritative.
+  queued/running jobs and retries. The worker recovers from PostgreSQL jobs;
+  historical outbox rows are retained but are not consumed.
 
 ## Operator example (admin host, no application stack running)
 

@@ -1,10 +1,10 @@
 # S13-T14 — Browser acceptance with Playwright (UG-AI-094)
 
-The **Browser E2E (Playwright)** GitHub Actions job runs two independent Chromium journeys. `frontend/e2e/ingest.spec.mjs` creates a project and saves its GeoJSON boundary, uploads a real GeoJSON file through the browser, submits the project-scoped ingest Job/Outbox, waits for the deployed ingest worker to publish a ready DatasetVersion, and reads normalized source roads from PostGIS **without any DB fixture**. `frontend/e2e/workspace.spec.mjs` retains the earlier synthetic evaluated-run comparison fixture.
+The **Browser E2E (Playwright)** GitHub Actions job runs two independent Chromium journeys. `frontend/e2e/ingest.spec.mjs` creates a project and saves its GeoJSON boundary, uploads a real GeoJSON file through the browser, submits the project-scoped ingest Job, waits for the deployed ingest worker to publish a ready DatasetVersion, and reads normalized source roads from PostGIS **without any DB fixture**. `frontend/e2e/workspace.spec.mjs` retains the earlier synthetic evaluated-run comparison fixture.
 
 The existing comparison journey still runs Chromium against the
 real Docker Compose frontend, API, PostgreSQL/PostGIS, artifact storage,
-worker service (including outbox delivery). The scenario follows:
+worker service using the PostgreSQL job queue. The scenario follows:
 
 1. Create a project in React with an explicit metric working SRID.
 2. Send `tests/fixtures/ingest/roads.geojson` as a **binary multipart upload**,
