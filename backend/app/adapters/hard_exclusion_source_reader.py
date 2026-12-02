@@ -23,7 +23,11 @@ from backend.app.adapters.fixed_road_source_reader import (
     FixedRoadSourceReadError,
     _source_version,
 )
-from backend.app.adapters.pipeline_context import SqlAlchemyPipelineContextAdapter
+from backend.app.adapters.pipeline_context import (
+    SqlAlchemyPipelineContextAdapter,
+    load_run_project,
+    require_source_geometry_srid,
+)
 from backend.app.db.session import SessionLocal
 from backend.app.models.dataset import Dataset, DatasetVersion
 from backend.app.models.generation_run import (
@@ -105,16 +109,10 @@ class SqlAlchemyHardExclusionSourceReader:
         if not isinstance(snapshot, TerritorySnapshot):
             raise TypeError("snapshot must be TerritorySnapshot")
         with self._session_factory() as session:
-            persisted = session.execute(
-                select(GenerationRun, Project)
-                .join(Project, Project.id == GenerationRun.project_id)
-                .where(GenerationRun.id == snapshot.snapshot_id)
-            ).one_or_none()
-            if persisted is None:
-                raise HardExclusionSourceReadError(
-                    "generation run does not exist for source snapshot"
-                )
-            run, project = persisted
+            run, project = load_run_project(
+                session, snapshot.snapshot_id, error=HardExclusionSourceReadError,
+                not_found="generation run does not exist for source snapshot",
+            )
             if (
                 run.project_id != snapshot.project.project_id
                 or project.id != snapshot.project.project_id
@@ -255,18 +253,11 @@ class SqlAlchemyHardExclusionSourceReader:
     ) -> tuple[Polygon | MultiPolygon | LineString | MultiLineString, ...]:
         # Do not silently omit invalid-SRID features. ST_Intersects on
         # mismatched SRIDs can throw inside PostGIS; fail before that query.
-        wrong_srid = session.scalar(
-            select(table.c.id)
-            .where(
-                table.c.dataset_version_id == version_id,
-                func.ST_SRID(table.c.geometry) != project.working_srid,
-            )
-            .limit(1)
+        require_source_geometry_srid(
+            session, table=table, version_id=version_id, srid=project.working_srid,
+            error=HardExclusionSourceReadError,
+            message=f"{kind.value} source contains geometry with incompatible metric SRID",
         )
-        if wrong_srid is not None:
-            raise HardExclusionSourceReadError(
-                f"{kind.value} source contains geometry with incompatible metric SRID"
-            )
 
         statement = (
             select(table.c.id, table.c.geometry)

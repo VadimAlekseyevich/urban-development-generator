@@ -48,8 +48,11 @@ clears its previous dataset/run plus metrics and suitability URL refs;
 changing DatasetVersion clears the run pin. A ready version selection is
 scoped to the current project by the backend. A manually supplied UUID is
 still subject to backend owner validation, not treated as authorization.
-A run selected in the comparison or metrics panel changes the same pin;
-an absent layer never falls back to another run.
+A run selected in any generated map panel, comparison or metrics panel changes
+the same pin. Without a pin, generated layers are empty; an absent layer never
+falls back to another run. Legacy per-layer run selectors no longer maintain
+independent state or read/write separate URL run IDs. Use `map_run_id` for a
+shareable link to the complete result.
 
 ## Limits and future work
 

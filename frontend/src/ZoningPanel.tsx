@@ -1,20 +1,13 @@
 import { resolveMapRunId } from './compareSelection'
 import { useLayerVisibility } from './layerVisibility'
-import { setSourceData } from './mapLayerAdapter'
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { useRunViewport } from './useRunViewport'
+import { useEffect, useMemo, useState, type ChangeEvent } from 'react'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 
-import {
-  EMPTY_FEATURE_COLLECTION,
-  bboxParam,
-  viewportBounds,
-  type GeoJsonFeatureCollection,
-} from './sourceLayers'
+import type { MapRunSummary } from './sourceLayers'
 
 const VIEWPORT_LIMIT = 1500
-const GENERATED_SOURCE_ID = 'zoning-generated-source'
 const GENERATED_FILL_ID = 'zoning-generated-fill'
-const GENERATED_LINE_ID = 'zoning-generated-line'
 
 const ZONE_LEGEND = [
   { value: 'residential', label: 'Residential', color: '#ea580c' },
@@ -23,75 +16,16 @@ const ZONE_LEGEND = [
   { value: 'recreation', label: 'Recreation', color: '#16a34a' },
 ] as const
 
-type LoadStatus = 'idle' | 'loading' | 'ready' | 'error'
-
-type ZoningRunSummary = {
-  id: string
-  project_id: string
-  status: string
-  mode: string
-  seed: number
-  working_srid: number
-  zone_count: number
-  created_at: string
-  finished_at: string | null
-}
-
-type GeneratedZoneResponse = GeoJsonFeatureCollection & {
-  project_id: string
-  run_id: string
-  query_bbox: [number, number, number, number]
-  geojson_crs: 'EPSG:4326'
-  working_srid: number
-  limit: number
-  truncated: boolean
-}
-
 type ZoningPanelProps = {
   apiBase: string
   map: MapLibreMap | null
   projectId: string | null
   pinnedRunId: string | null
+  runs: readonly MapRunSummary[]
+  onMapRunChange: (runId: string | null) => void
 }
 
-function ensureZoningLayers(map: MapLibreMap): void {
-  if (!map.getSource(GENERATED_SOURCE_ID)) {
-    map.addSource(GENERATED_SOURCE_ID, { type: 'geojson', data: EMPTY_FEATURE_COLLECTION })
-  }
-  if (!map.getLayer(GENERATED_FILL_ID)) {
-    map.addLayer({
-      id: GENERATED_FILL_ID,
-      type: 'fill',
-      source: GENERATED_SOURCE_ID,
-      paint: {
-        'fill-color': [
-          'match',
-          ['get', 'zone_class'],
-          'residential',
-          '#ea580c',
-          'mixed',
-          '#7c3aed',
-          'public',
-          '#2563eb',
-          'recreation',
-          '#16a34a',
-          '#64748b',
-        ],
-        'fill-opacity': 0.48,
-      },
-    })
-  }
-  if (!map.getLayer(GENERATED_LINE_ID)) {
-    map.addLayer({
-      id: GENERATED_LINE_ID,
-      type: 'line',
-      source: GENERATED_SOURCE_ID,
-      paint: { 'line-color': '#0f172a', 'line-width': 1.4 },
-    })
-  }
-}
-
-function formatRun(run: ZoningRunSummary): string {
+function formatRun(run: MapRunSummary): string {
   return `${run.id.slice(0, 8)} · ${run.status} · ${run.zone_count} zones`
 }
 
@@ -100,169 +34,32 @@ export function ZoningPanel({
   map,
   projectId,
   pinnedRunId,
+  runs,
+  onMapRunChange,
 }: ZoningPanelProps) {
-  const abortRef = useRef<AbortController | null>(null)
-  const [runs, setRuns] = useState<ZoningRunSummary[]>([])
-  const [localRunId, setSelectedRunId] = useState('')
-  const selectedRunId = resolveMapRunId(runs, localRunId, pinnedRunId)
+  const selectedRunId = resolveMapRunId(runs, pinnedRunId)
   const [generatedVisible, setGeneratedVisible] = useLayerVisibility('generated.zones')
   const [generatedOpacity, setGeneratedOpacity] = useState(48)
-  const [generatedCount, setGeneratedCount] = useState(0)
-  const [generatedTruncated, setGeneratedTruncated] = useState(false)
-  const [loadStatus, setLoadStatus] = useState<LoadStatus>('idle')
-  const [loadMessage, setLoadMessage] = useState('Выберите контекст проекта.')
 
   const selectedRun = useMemo(
     () => runs.find((run) => run.id === selectedRunId) ?? null,
     [runs, selectedRunId],
   )
 
-  useEffect(() => {
-    abortRef.current?.abort()
-    if (!map) return
-    setSourceData(map, GENERATED_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
-  }, [map, pinnedRunId])
-
-  useEffect(() => {
-    if (!map) return
-    ensureZoningLayers(map)
-  }, [map])
-
-  useEffect(() => {
-    if (!map) return
-    ensureZoningLayers(map)
-    const visibility = generatedVisible ? 'visible' : 'none'
-    map.setLayoutProperty(GENERATED_FILL_ID, 'visibility', visibility)
-    map.setLayoutProperty(GENERATED_LINE_ID, 'visibility', visibility)
-    map.setPaintProperty(GENERATED_FILL_ID, 'fill-opacity', generatedOpacity / 100)
-  }, [generatedOpacity, generatedVisible, map])
-
-  useEffect(() => {
-    if (!projectId) {
-      setRuns([])
-      setSelectedRunId('')
-      return
-    }
-
-    const controller = new AbortController()
-    void fetch(`${apiBase}/projects/${encodeURIComponent(projectId)}/zoning-runs`, {
-      signal: controller.signal,
+  const { count: generatedCount, truncated: generatedTruncated, loadStatus, loadMessage } =
+    useRunViewport({
+      apiBase, map, projectId, runId: selectedRunId, layer: 'generated.zones',
+      visible: generatedVisible, limit: VIEWPORT_LIMIT,
     })
-      .then(async (response) => {
-        if (!response.ok) {
-          throw new Error(`zoning runs: HTTP ${response.status} ${await response.text()}`)
-        }
-        return (await response.json()) as ZoningRunSummary[]
-      })
-      .then((nextRuns) => {
-        if (controller.signal.aborted) return
-        setRuns(nextRuns)
-        const requested = new URLSearchParams(window.location.search).get('run_id') ?? ''
-        setSelectedRunId((current) => {
-          if (nextRuns.some((run) => run.id === requested)) return requested
-          if (nextRuns.some((run) => run.id === current)) return current
-          return nextRuns.find((run) => run.zone_count > 0)?.id ?? nextRuns[0]?.id ?? ''
-        })
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return
-        setRuns([])
-        setSelectedRunId('')
-        setLoadStatus('error')
-        setLoadMessage(error instanceof Error ? error.message : String(error))
-      })
-
-    return () => controller.abort()
-  }, [apiBase, projectId, pinnedRunId])
-
-  const loadViewport = useCallback(async () => {
-    if (!map || !projectId) {
-      setLoadStatus('idle')
-      setLoadMessage('Выберите контекст проекта.')
-      return
-    }
-    ensureZoningLayers(map)
-    abortRef.current?.abort()
-    const controller = new AbortController()
-    abortRef.current = controller
-
-    const bounds = map.getBounds()
-    const bbox = bboxParam(
-      viewportBounds(
-        bounds.getWest(),
-        bounds.getSouth(),
-        bounds.getEast(),
-        bounds.getNorth(),
-      ),
-    )
-
-    setLoadStatus('loading')
-    setLoadMessage('Загружаю zoning для текущего viewport…')
-
-    try {
-      let nextGeneratedCount = 0
-      let nextGeneratedTruncated = false
-
-      if (generatedVisible && selectedRunId) {
-        const generatedUrl =
-          `${apiBase}/projects/${encodeURIComponent(projectId)}` +
-          `/zoning-runs/${encodeURIComponent(selectedRunId)}/zones/geojson` +
-          `?bbox=${encodeURIComponent(bbox)}&limit=${VIEWPORT_LIMIT}`
-        const response = await fetch(generatedUrl, { signal: controller.signal })
-        if (!response.ok) {
-          throw new Error(
-            `generated zones: HTTP ${response.status} ${await response.text()}`,
-          )
-        }
-        const generated = (await response.json()) as GeneratedZoneResponse
-        if (controller.signal.aborted) return
-        setSourceData(map, GENERATED_SOURCE_ID, generated)
-        nextGeneratedCount = generated.features.length
-        nextGeneratedTruncated = generated.truncated
-      } else {
-        setSourceData(map, GENERATED_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
-      }
-
-      if (controller.signal.aborted) return
-      setGeneratedCount(nextGeneratedCount)
-      setGeneratedTruncated(nextGeneratedTruncated)
-      setLoadStatus('ready')
-      setLoadMessage(
-        selectedRunId
-          ? `Viewport: generated ${nextGeneratedCount}; source landuse управляется Layer tree.`
-          : 'Generated run отсутствует; source landuse управляется Layer tree.',
-      )
-    } catch (error: unknown) {
-      if (controller.signal.aborted) return
-      setLoadStatus('error')
-      setLoadMessage(error instanceof Error ? error.message : String(error))
-    }
-  }, [
-    apiBase,
-    generatedVisible,
-    map,
-    projectId,
-    selectedRunId,
-  ])
 
   useEffect(() => {
-    if (!map) return
-    const handleMoveEnd = () => void loadViewport()
-    map.on('moveend', handleMoveEnd)
-    void loadViewport()
-    return () => {
-      map.off('moveend', handleMoveEnd)
-      abortRef.current?.abort()
+    if (map?.getLayer(GENERATED_FILL_ID)) {
+      map.setPaintProperty(GENERATED_FILL_ID, 'fill-opacity', generatedOpacity / 100)
     }
-  }, [loadViewport, map])
+  }, [map, generatedOpacity])
 
   function changeRun(event: ChangeEvent<HTMLSelectElement>): void {
-    const runId = event.target.value
-    setSelectedRunId(runId)
-    const url = new URL(window.location.href)
-    if (runId) url.searchParams.set('run_id', runId)
-    else url.searchParams.delete('run_id')
-    window.history.replaceState({}, '', url)
+    onMapRunChange(event.target.value || null)
   }
 
   return (
@@ -277,9 +74,8 @@ export function ZoningPanel({
 
       <label className="zoning-select">
         <span>Generated run</span>
-        <select value={selectedRunId} onChange={changeRun} disabled={pinnedRunId !== null || !projectId || runs.length === 0}>
-          {pinnedRunId !== null && !selectedRunId && <option value="">Нет zoning результатов для выбранного run</option>}
-          {runs.length === 0 && <option value="">Нет persisted zoning runs</option>}
+        <select value={selectedRunId} onChange={changeRun} disabled={!projectId || runs.length === 0}>
+          {!selectedRunId && <option value="">{pinnedRunId ? 'Нет результатов для выбранного запуска' : runs.length ? 'Выберите запуск для всей карты' : 'Нет запусков'}</option>}
           {runs.map((run) => (
             <option value={run.id} key={run.id}>
               {formatRun(run)}

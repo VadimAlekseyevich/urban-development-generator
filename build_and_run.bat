@@ -28,7 +28,7 @@ if not defined CURRENT_BRANCH set "CURRENT_BRANCH=(detached HEAD or unknown)"
 echo Git branch: %CURRENT_BRANCH%
 if /i not "%~1"=="--no-update" (
     if not "%CURRENT_BRANCH%"=="main" (
-        echo Automatic update requires the main branch. Run git branch --show-current to verify.
+        echo Automatic update requires the main branch. Run git switch main first.
         echo For local development use build_and_run.bat --no-update.
         goto :failed
     )
@@ -57,20 +57,18 @@ if not exist ".env" (
 
 echo Build revision: %GENERATION_BUILD_REVISION%
 echo [3/4] Building images and starting services...
-rem Inspect the existing Redis queue before retiring the legacy worker.
-docker compose up -d --wait redis
-if errorlevel 1 goto :compose_failed
-set "LEGACY_PENDING="
-for /f "delims=" %%Q in ('docker compose exec -T redis redis-cli ZCARD arq:queue') do set "LEGACY_PENDING=%%Q"
-set "LEGACY_PROFILE=--profile legacy-recovery"
-if "%LEGACY_PENDING%"=="0" (
-    docker compose --profile legacy-recovery rm -s -f worker-legacy
-    if errorlevel 1 goto :compose_failed
-    set "LEGACY_PROFILE="
-) else (
-    echo Legacy queue is nonempty or could not be verified; retaining recovery worker.
+rem Stop old queue producers/consumers, including orphan services from previous releases.
+rem Compose ps is project-scoped and includes orphans; DB/storage stay intact.
+for /f "tokens=1,2" %%C in ('docker compose ps -a --orphans --format "{{.ID}} {{.Service}}"') do (
+    for %%S in (dispatcher worker worker-ingest worker-generation worker-export worker-legacy worker-analysis) do (
+        if /i "%%D"=="%%S" (
+            docker stop %%C >nul
+            if errorlevel 1 goto :compose_failed
+        )
+    )
 )
-docker compose %LEGACY_PROFILE% up --build -d --wait --wait-timeout 300 --remove-orphans
+rem Keep DB/storage intact; remove old worker containers before starting the new worker.
+docker compose up --build -d --wait --wait-timeout 300 --remove-orphans
 if errorlevel 1 goto :compose_failed
 
 echo [4/4] Application is ready.
@@ -89,9 +87,9 @@ exit /b 0
 echo ==== Service status ====
 docker compose ps -a
 echo ==== Worker health checks ====
-for /f "delims=" %%C in ('docker compose ps -aq worker-ingest worker-generation worker-export') do docker inspect --format "{{json .State.Health}}" %%C
+for /f "delims=" %%C in ('docker compose ps -aq worker') do docker inspect --format "{{json .State.Health}}" %%C
 echo ==== Recent service logs ====
-docker compose logs --tail 40 worker-ingest worker-generation worker-export dispatcher api migrate
+docker compose logs --tail 40 worker api migrate
 
 :failed
 echo Startup failed. See the error above.

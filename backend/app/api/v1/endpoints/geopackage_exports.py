@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
-from typing import BinaryIO, NoReturn
+from typing import NoReturn
 
 from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import StreamingResponse
 
-from backend.app.api.dependencies import ArtifactStoreDep, GeoPackageExportServiceDep
+from backend.app.api.dependencies import ArtifactStoreDep, GeoPackageExportRepositoryDep
+from backend.app.api.export_download import export_download
 from backend.app.application.geopackage_exports import (
     GEOPACKAGE_EXPORT_CONTENT_TYPE,
     GeoPackageExportConflictError,
@@ -24,9 +24,6 @@ router = APIRouter(
     prefix="/projects/{project_id}/exports/geopackage",
     tags=["exports"],
 )
-
-_DOWNLOAD_CHUNK_SIZE = 1024 * 1024
-
 
 def _raise_export_error(
     exc: GeoPackageExportError
@@ -48,10 +45,10 @@ def _raise_export_error(
 def create_geopackage_export(
     project_id: uuid.UUID,
     payload: GeoPackageExportCreate,
-    service: GeoPackageExportServiceDep,
+    repository: GeoPackageExportRepositoryDep,
 ) -> GeoPackageExportRead:
     try:
-        snapshot = service.create(
+        snapshot = repository.create(
             project_id=project_id,
             spec=GeoPackageExportSpec(
                 layer_ids=payload.layer_ids,
@@ -75,11 +72,11 @@ def create_geopackage_export(
 def get_geopackage_export(
     project_id: uuid.UUID,
     job_id: uuid.UUID,
-    service: GeoPackageExportServiceDep,
+    repository: GeoPackageExportRepositoryDep,
 ) -> GeoPackageExportRead:
     try:
         return GeoPackageExportRead.model_validate(
-            service.get(project_id=project_id, job_id=job_id)
+            repository.get(project_id=project_id, job_id=job_id)
         )
     except (
         GeoPackageExportNotFoundError,
@@ -92,40 +89,18 @@ def get_geopackage_export(
 def download_geopackage_export(
     project_id: uuid.UUID,
     job_id: uuid.UUID,
-    service: GeoPackageExportServiceDep,
+    repository: GeoPackageExportRepositoryDep,
     store: ArtifactStoreDep,
 ) -> StreamingResponse:
     try:
-        ref, filename, size_bytes = service.ready_artifact_ref(
+        artifact = repository.ready_artifact_ref(
             project_id=project_id,
             job_id=job_id,
         )
-        source = store.open(ref)
     except (
         GeoPackageExportNotFoundError,
         GeoPackageExportConflictError,
     ) as exc:
         _raise_export_error(exc)
-    except KeyError as exc:
-        raise HTTPException(
-            status_code=409,
-            detail="export artifact bytes are missing",
-        ) from exc
 
-    return StreamingResponse(
-        _stream_and_close(source),
-        media_type=GEOPACKAGE_EXPORT_CONTENT_TYPE,
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "Content-Length": str(size_bytes),
-        },
-    )
-
-
-def _stream_and_close(source: BinaryIO) -> Iterator[bytes]:
-    with source:
-        while True:
-            chunk = source.read(_DOWNLOAD_CHUNK_SIZE)
-            if not chunk:
-                break
-            yield chunk
+    return export_download(store, artifact, content_type=GEOPACKAGE_EXPORT_CONTENT_TYPE)

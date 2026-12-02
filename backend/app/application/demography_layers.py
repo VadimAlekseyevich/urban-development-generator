@@ -1,22 +1,9 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal, Protocol
-
-from backend.app.application.source_layers import (
-    GEOJSON_CRS,
-    SourceLayerBbox,
-    parse_viewport,
-)
-
-DEFAULT_DEMOGRAPHY_LAYER_LIMIT = 1500
-MAX_DEMOGRAPHY_LAYER_LIMIT = 5000
-
-
-class DemographyLayerQueryError(ValueError):
-    """Raised when a demographic viewport request is invalid."""
+from typing import Protocol
 
 
 class DemographyLayerProjectNotFoundError(LookupError):
@@ -80,30 +67,6 @@ class DemographyMetricsSummary:
     age_groups: tuple[DemographyAgeGroupMetric, ...]
 
 
-@dataclass(frozen=True, slots=True)
-class DemographyFeature:
-    id: uuid.UUID
-    geometry: dict[str, object]
-    properties: dict[str, object]
-    type: Literal["Feature"] = field(init=False, default="Feature")
-
-
-@dataclass(frozen=True, slots=True)
-class DemographyQueryResult:
-    project_id: uuid.UUID
-    run_id: uuid.UUID
-    query_bbox: tuple[float, float, float, float]
-    geojson_crs: Literal["EPSG:4326"]
-    working_srid: int
-    limit: int
-    truncated: bool
-    features: tuple[DemographyFeature, ...]
-    type: Literal["FeatureCollection"] = field(
-        init=False,
-        default="FeatureCollection",
-    )
-
-
 class DemographyLayerQueryRepository(Protocol):
     def project_exists(self, *, project_id: uuid.UUID) -> bool: ...
 
@@ -126,16 +89,6 @@ class DemographyLayerQueryRepository(Protocol):
         project_id: uuid.UUID,
         run_id: uuid.UUID,
     ) -> DemographyMetricsSummary | None: ...
-
-    def list_blocks(
-        self,
-        *,
-        run_id: uuid.UUID,
-        working_srid: int,
-        bbox: SourceLayerBbox,
-        limit: int,
-    ) -> list[DemographyFeature]: ...
-
 
 class DemographyLayerQueryService:
     def __init__(self, repository: DemographyLayerQueryRepository) -> None:
@@ -163,41 +116,3 @@ class DemographyLayerQueryService:
         if metrics is None:
             raise DemographyLayerRunNotFoundError(project_id, run_id)
         return metrics
-
-    def get_blocks(
-        self,
-        *,
-        project_id: uuid.UUID,
-        run_id: uuid.UUID,
-        bbox_text: str,
-        limit: int = DEFAULT_DEMOGRAPHY_LAYER_LIMIT,
-    ) -> DemographyQueryResult:
-        bbox = parse_viewport(
-            bbox_text, limit, maximum=MAX_DEMOGRAPHY_LAYER_LIMIT,
-            error_type=DemographyLayerQueryError,
-        )
-
-        context = self._repository.get_run_context(
-            project_id=project_id,
-            run_id=run_id,
-        )
-        if context is None:
-            raise DemographyLayerRunNotFoundError(project_id, run_id)
-
-        features = self._repository.list_blocks(
-            run_id=run_id,
-            working_srid=context.working_srid,
-            bbox=bbox,
-            limit=limit + 1,
-        )
-        truncated = len(features) > limit
-        return DemographyQueryResult(
-            project_id=project_id,
-            run_id=run_id,
-            query_bbox=bbox.tuple,
-            geojson_crs=GEOJSON_CRS,
-            working_srid=context.working_srid,
-            limit=limit,
-            truncated=truncated,
-            features=tuple(features[:limit]),
-        )

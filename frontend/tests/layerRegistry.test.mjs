@@ -9,8 +9,6 @@ import {
   catalogReadUrl,
   layerDefinition,
   layerInstancesForContext,
-  legacyBboxUrl,
-  mvtTileUrl,
   rasterMetadataUrl,
 } from '../src/layerRegistry.ts'
 import { MAP_LAYER_STYLES, SOURCE_MAP_LEGEND } from '../src/layerStyles.ts'
@@ -95,41 +93,23 @@ test('exact owner binding is stable, requires project for dataset/run, and never
   assert.throws(() => layerInstancesForContext({ projectId, runId: 'invalid' }), /must be a UUID/)
 })
 
-test('legacy bbox routes retain owner and existing-facility discriminator', () => {
-  const url = new URL(legacyBboxUrl('http://localhost:8000/api/v1', entry('source.roads'), bounds))
-  assert.equal(url.pathname,
-    `/api/v1/projects/${projectId}/dataset-versions/${datasetVersionId}/source-layers/roads/geojson`)
-  assert.equal(url.searchParams.get('bbox'), '37,55,38,56')
-  assert.equal(url.searchParams.get('limit'), '1500')
-  const existingUrl = new URL(legacyBboxUrl('http://localhost:8000/api/v1', entry('run.existing_facilities'), bounds))
-  assert.equal(existingUrl.searchParams.get('origin'), 'existing')
-  assert.equal(existingUrl.searchParams.get('bbox'), '37,55,38,56')
-  assert.equal(new URL(legacyBboxUrl('http://localhost:8000/api/v1', entry('validation.violations'), bounds, 1000))
-    .pathname, `/api/v1/projects/${projectId}/validation-runs/${runId}/violations/geojson`)
-  assert.throws(() => legacyBboxUrl('/api/v1', entry('validation.violations'), bounds, 1001), /limit/)
-  assert.throws(() => legacyBboxUrl('/api/v1', entry('source.roads'), [-181, 0, 1, 1]), /bbox/)
-  assert.throws(() => legacyBboxUrl('/api/v1', entry('project.boundary'), bounds), /Not a bbox/)
-})
-
-test('generic bbox and MVT share exact owner identity and reject non-UUID layers', () => {
+test('generic bbox preserves exact owner identity and rejects non-UUID layers', () => {
   const road = entry('generated.roads')
   const bboxUrl = new URL(boundedVectorUrl('http://localhost/api/v1', road, bounds, 10))
   assert.equal(bboxUrl.pathname, `/api/v1/projects/${projectId}/vector-layers/generated.roads/geojson`)
   assert.equal(bboxUrl.searchParams.get('run_id'), runId)
   assert.equal(bboxUrl.searchParams.has('dataset_version_id'), false)
   assert.equal(bboxUrl.searchParams.get('presentation_srid'), '4326')
-  const sourceTile = new URL(mvtTileUrl('http://localhost/api/v1', entry('source.roads'), 8, 120, 80))
-  assert.equal(sourceTile.pathname,
-    `/api/v1/projects/${projectId}/vector-layers/source.roads/tiles/8/120/80.mvt`)
-  assert.equal(sourceTile.searchParams.get('dataset_version_id'), datasetVersionId)
-  assert.equal(sourceTile.searchParams.get('feature_limit'), '500')
-  assert.ok(mvtTileUrl('/api/v1', road, '{z}', '{x}', '{y}')
-    .includes(`?run_id=${runId}&feature_limit=500`))
-  assert.throws(() => mvtTileUrl('/api/v1', road, 17, 0, 0), /zoom/)
-  assert.throws(() => mvtTileUrl('/api/v1', road, 8, 256, 0), /XYZ/)
-  assert.throws(() => mvtTileUrl('/api/v1', road, 8, 0, 0, 1001), /feature limit/)
+  const sourceUrl = new URL(boundedVectorUrl('http://localhost/api/v1', entry('source.roads'), bounds))
+  assert.equal(sourceUrl.searchParams.get('dataset_version_id'), datasetVersionId)
+  assert.equal(sourceUrl.searchParams.has('run_id'), false)
+  assert.equal(sourceUrl.pathname, `/api/v1/projects/${projectId}/vector-layers/source.roads/geojson`)
+  const existing = new URL(boundedVectorUrl('http://localhost/api/v1', entry('run.existing_facilities'), bounds))
+  assert.equal(existing.pathname, `/api/v1/projects/${projectId}/vector-layers/run.existing_facilities/geojson`)
+  assert.equal(existing.searchParams.get('run_id'), runId)
+  assert.throws(() => boundedVectorUrl('/api/v1', entry('source.roads'), [-181, 0, 1, 1]), /bbox/)
+  assert.throws(() => boundedVectorUrl('/api/v1', entry('source.roads'), bounds, 5001), /limit/)
   for (const unsupported of ['project.boundary', 'analysis.suitability', 'validation.violations']) {
-    assert.throws(() => mvtTileUrl('/api/v1', entry(unsupported), 0, 0, 0), /UUID vector/)
     assert.throws(() => boundedVectorUrl('/api/v1', entry(unsupported), bounds), /UUID vector/)
   }
 })
@@ -151,4 +131,20 @@ test('selected input layers retain distinct version owners without fallback', ()
   assert.equal(entries.find(x => x.definition.id === 'source.buildings').owner.datasetVersionId, other)
   assert.equal(entries.filter(x => x.definition.id === 'source.water').length, 2)
   assert.equal(entries.some(x => x.definition.id === 'source.landuse'), false)
+})
+
+test('generated facility and demand styles retain independent colors and shared facility source', () => {
+  const demand = MAP_LAYER_STYLES['generated.infrastructure_demand'][0]
+  assert.deepEqual(demand.paint['fill-color'], [
+    'interpolate', ['linear'], ['coalesce', ['to-number', ['get', 'final_unmet_demand']], 0],
+    0, '#f8fafc', 1, '#fde68a', 10, '#fb923c', 50, '#dc2626',
+  ])
+  assert.equal(layerDefinition('run.existing_facilities').sourceId,
+    layerDefinition('generated.facilities').sourceId)
+  assert.notEqual(layerDefinition('generated.infrastructure_demand').sourceId,
+    layerDefinition('generated.facilities').sourceId)
+  assert.deepEqual(MAP_LAYER_STYLES['run.existing_facilities'][0].filter,
+    ['all', ['==', ['get', 'origin'], 'existing'], ['==', ['geometry-type'], 'Polygon']])
+  assert.deepEqual(MAP_LAYER_STYLES['generated.facilities'][0].filter,
+    ['all', ['==', ['get', 'origin'], 'generated'], ['==', ['geometry-type'], 'Polygon']])
 })

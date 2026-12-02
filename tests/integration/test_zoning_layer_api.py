@@ -158,7 +158,7 @@ def test_zoning_runs_and_generated_zone_geojson_are_project_scoped() -> None:
     )
 
     client = TestClient(app)
-    runs_response = client.get(f"/api/v1/projects/{project_id}/zoning-runs")
+    runs_response = client.get(f"/api/v1/projects/{project_id}/map-runs")
     assert runs_response.status_code == 200
     runs = runs_response.json()
     assert {item["id"] for item in runs} == {str(run_id), str(empty_run_id)}
@@ -168,15 +168,15 @@ def test_zoning_runs_and_generated_zone_geojson_are_project_scoped() -> None:
     assert all(item["project_id"] == str(project_id) for item in runs)
 
     zones_response = client.get(
-        f"/api/v1/projects/{project_id}/zoning-runs/{run_id}/zones/geojson",
-        params={"bbox": "-0.2,51.45,0.0,51.6", "limit": 10},
+        f"/api/v1/projects/{project_id}/vector-layers/generated.zones/geojson",
+        params={"run_id": str(run_id), "bbox": "-0.2,51.45,0.0,51.6", "limit": 10},
     )
     assert zones_response.status_code == 200
     body = zones_response.json()
     assert body["type"] == "FeatureCollection"
     assert body["project_id"] == str(project_id)
     assert body["run_id"] == str(run_id)
-    assert body["geojson_crs"] == "EPSG:4326"
+    assert body["presentation_crs"] == "EPSG:4326"
     assert body["working_srid"] == WORKING_SRID
     assert body["truncated"] is False
     assert len(body["features"]) == 1
@@ -188,13 +188,13 @@ def test_zoning_runs_and_generated_zone_geojson_are_project_scoped() -> None:
     assert feature["properties"]["diagnostics"]["source"] == "test"
 
     mismatch = client.get(
-        f"/api/v1/projects/{project_id}/zoning-runs/{other_run_id}/zones/geojson",
-        params={"bbox": "-0.2,51.45,0.0,51.6"},
+        f"/api/v1/projects/{project_id}/vector-layers/generated.zones/geojson",
+        params={"run_id": str(other_run_id), "bbox": "-0.2,51.45,0.0,51.6"},
     )
     assert mismatch.status_code == 404
 
     missing_project = client.get(
-        f"/api/v1/projects/{uuid.uuid4()}/zoning-runs"
+        f"/api/v1/projects/{uuid.uuid4()}/map-runs"
     )
     assert missing_project.status_code == 404
 
@@ -203,7 +203,7 @@ def test_generated_zone_geojson_rejects_invalid_bbox() -> None:
     project_id = _create_project("Invalid zoning bbox")
     run_id = _create_run(project_id=project_id, seed=21)
     response = TestClient(app).get(
-        f"/api/v1/projects/{project_id}/zoning-runs/{run_id}/zones/geojson",
-        params={"bbox": "bad"},
+        f"/api/v1/projects/{project_id}/vector-layers/generated.zones/geojson",
+        params={"run_id": str(run_id), "bbox": "bad"},
     )
     assert response.status_code == 422

@@ -1,145 +1,44 @@
 import { resolveMapRunId } from './compareSelection'
 import { useLayerVisibility } from './layerVisibility'
-import { setSourceData } from './mapLayerAdapter'
+import { useRunViewport } from './useRunViewport'
 import {
-  useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ChangeEvent,
 } from 'react'
 import type {
   Map as MapLibreMap,
-  MapGeoJSONFeature,
   MapMouseEvent,
 } from 'maplibre-gl'
 
 import {
-  EMPTY_FEATURE_COLLECTION,
-  bboxParam,
   printableProperty,
   textProperty,
   numberProperty,
-  viewportBounds,
   type GeoJsonFeature,
-  type GeoJsonFeatureCollection,
-  type GeoJsonGeometry,
+  mapGeoJsonFeature,
+  type MapRunSummary,
 } from './sourceLayers'
 
 const VIEWPORT_LIMIT = 1500
-const BUILDING_SOURCE_ID = 'generated-buildings-ui-source'
 const BUILDING_FILL_ID = 'generated-buildings-ui-fill'
 const BUILDING_LINE_ID = 'generated-buildings-ui-line'
-
-type LoadStatus = 'idle' | 'loading' | 'ready' | 'error'
-
-type BuildingRunSummary = {
-  id: string
-  project_id: string
-  status: string
-  mode: string
-  seed: number
-  working_srid: number
-  generated_building_count: number
-  created_at: string
-  finished_at: string | null
-}
-
-type BuildingResponse = GeoJsonFeatureCollection & {
-  project_id: string
-  run_id: string
-  query_bbox: [number, number, number, number]
-  geojson_crs: 'EPSG:4326'
-  working_srid: number
-  limit: number
-  truncated: boolean
-}
 
 type BuildingsPanelProps = {
   apiBase: string
   map: MapLibreMap | null
   projectId: string | null
   pinnedRunId: string | null
+  runs: readonly MapRunSummary[]
+  onMapRunChange: (runId: string | null) => void
 }
 
-function ensureLayers(map: MapLibreMap): void {
-  if (!map.getSource(BUILDING_SOURCE_ID)) {
-    map.addSource(BUILDING_SOURCE_ID, {
-      type: 'geojson',
-      data: EMPTY_FEATURE_COLLECTION,
-    })
-  }
-
-  if (!map.getLayer(BUILDING_FILL_ID)) {
-    map.addLayer({
-      id: BUILDING_FILL_ID,
-      type: 'fill',
-      source: BUILDING_SOURCE_ID,
-      paint: {
-        'fill-color': [
-          'match',
-          ['get', 'archetype'],
-          'detached',
-          '#f59e0b',
-          'point',
-          '#f97316',
-          'bar',
-          '#2563eb',
-          'perimeter',
-          '#7c3aed',
-          'courtyard',
-          '#0d9488',
-          'public',
-          '#dc2626',
-          'commercial',
-          '#ca8a04',
-          '#64748b',
-        ],
-        'fill-opacity': 0.92,
-      },
-    })
-  }
-
-  if (!map.getLayer(BUILDING_LINE_ID)) {
-    map.addLayer({
-      id: BUILDING_LINE_ID,
-      type: 'line',
-      source: BUILDING_SOURCE_ID,
-      paint: {
-        'line-color': '#334155',
-        'line-width': [
-          'interpolate',
-          ['linear'],
-          ['zoom'],
-          10,
-          0.45,
-          15,
-          0.8,
-          18,
-          1.4,
-        ],
-      },
-    })
-  }
-}
-
-function formatRun(run: BuildingRunSummary): string {
+function formatRun(run: MapRunSummary): string {
   return (
     `${run.id.slice(0, 8)} · ${run.status} · ` +
     `${run.generated_building_count} buildings`
   )
-}
-
-function mapFeature(feature: MapGeoJSONFeature): GeoJsonFeature {
-  const properties = feature.properties ?? {}
-  const fallback = properties.building_key ?? feature.layer.id
-  return {
-    type: 'Feature',
-    id: String(feature.id ?? fallback),
-    geometry: feature.geometry as GeoJsonGeometry,
-    properties: { ...properties },
-  }
 }
 
 function formatArea(value: number | null): string {
@@ -152,42 +51,24 @@ export function BuildingsPanel({
   map,
   projectId,
   pinnedRunId,
+  runs,
+  onMapRunChange,
 }: BuildingsPanelProps) {
-  const abortRef = useRef<AbortController | null>(null)
-  const [runs, setRuns] = useState<BuildingRunSummary[]>([])
-  const [localRunId, setSelectedRunId] = useState('')
-  const selectedRunId = resolveMapRunId(runs, localRunId, pinnedRunId)
+  const selectedRunId = resolveMapRunId(runs, pinnedRunId)
   const [visible, setVisible] = useLayerVisibility('generated.buildings')
-  const [count, setCount] = useState(0)
-  const [truncated, setTruncated] = useState(false)
   const [selected, setSelected] = useState<GeoJsonFeature | null>(null)
-  const [loadStatus, setLoadStatus] = useState<LoadStatus>('idle')
-  const [loadMessage, setLoadMessage] = useState('Выберите контекст проекта.')
 
   const selectedRun = useMemo(
     () => runs.find((run) => run.id === selectedRunId) ?? null,
     [runs, selectedRunId],
   )
 
-  useEffect(() => {
-    abortRef.current?.abort()
-    setSelected(null)
-    if (!map) return
-    setSourceData(map, BUILDING_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
-  }, [map, pinnedRunId])
+  const { count, truncated, loadStatus, loadMessage, loadViewport } = useRunViewport({
+    apiBase, map, projectId, runId: selectedRunId, layer: 'generated.buildings',
+    visible, limit: VIEWPORT_LIMIT,
+  })
 
-  useEffect(() => {
-    if (!map) return
-    ensureLayers(map)
-  }, [map])
-
-  useEffect(() => {
-    if (!map) return
-    ensureLayers(map)
-    for (const id of [BUILDING_FILL_ID, BUILDING_LINE_ID]) {
-      map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none')
-    }
-  }, [map, visible])
+  useEffect(() => setSelected(null), [map, projectId, selectedRunId])
 
   useEffect(() => {
     if (!map) return
@@ -196,7 +77,7 @@ export function BuildingsPanel({
       const feature = map.queryRenderedFeatures(event.point, {
         layers: [BUILDING_FILL_ID, BUILDING_LINE_ID],
       })[0]
-      setSelected(feature ? mapFeature(feature) : null)
+      setSelected(feature ? mapGeoJsonFeature(feature, 'building_key') : null)
     }
     map.on('click', handleClick)
     return () => {
@@ -204,125 +85,8 @@ export function BuildingsPanel({
     }
   }, [map, visible])
 
-  useEffect(() => {
-    abortRef.current?.abort()
-    setRuns([])
-    setSelectedRunId('')
-    setSelected(null)
-    setCount(0)
-    setTruncated(false)
-    if (map) setSourceData(map, BUILDING_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
-
-    if (!projectId) {
-      setLoadStatus('idle')
-      setLoadMessage('Выберите контекст проекта.')
-      return
-    }
-
-    // Catalog and viewport requests have independent lifetimes. A moveend
-    // must not abort the catalog refresh for a newly pinned run.
-    const controller = new AbortController()
-    setLoadStatus('loading')
-    setLoadMessage('Загружаю building runs…')
-
-    void fetch(
-      `${apiBase}/projects/${encodeURIComponent(projectId)}/building-runs`,
-      { signal: controller.signal },
-    )
-      .then(async (response) => {
-        if (!response.ok) {
-          throw new Error(`building runs: HTTP ${response.status} ${await response.text()}`)
-        }
-        return (await response.json()) as BuildingRunSummary[]
-      })
-      .then((nextRuns) => {
-        if (controller.signal.aborted) return
-        setRuns(nextRuns)
-        const preferred =
-          nextRuns.find((run) => run.generated_building_count > 0) ?? nextRuns[0]
-        setSelectedRunId(preferred?.id ?? '')
-        setLoadStatus('ready')
-        setLoadMessage(
-          preferred
-            ? `Run ${preferred.id.slice(0, 8)} выбран.`
-            : 'В проекте пока нет generation runs.',
-        )
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return
-        setLoadStatus('error')
-        setLoadMessage(error instanceof Error ? error.message : String(error))
-      })
-
-    return () => controller.abort()
-  }, [apiBase, map, projectId, pinnedRunId])
-
-  const loadViewport = useCallback(async () => {
-    abortRef.current?.abort()
-    if (!map || !projectId || !selectedRunId || !visible) {
-      if (map) setSourceData(map, BUILDING_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
-      return
-    }
-
-    const controller = new AbortController()
-    abortRef.current = controller
-    const bounds = map.getBounds()
-    const bbox = bboxParam(
-      viewportBounds(
-        bounds.getWest(),
-        bounds.getSouth(),
-        bounds.getEast(),
-        bounds.getNorth(),
-      ),
-    )
-    setLoadStatus('loading')
-    setLoadMessage('Загружаю здания для текущего viewport…')
-
-    const url =
-      `${apiBase}/projects/${encodeURIComponent(projectId)}` +
-      `/building-runs/${encodeURIComponent(selectedRunId)}/buildings/geojson` +
-      `?bbox=${encodeURIComponent(bbox)}&limit=${VIEWPORT_LIMIT}`
-    try {
-      const response = await fetch(url, { signal: controller.signal })
-      if (!response.ok) {
-        throw new Error(`buildings: HTTP ${response.status} ${await response.text()}`)
-      }
-      const payload = (await response.json()) as BuildingResponse
-      if (controller.signal.aborted) return
-      const collection: GeoJsonFeatureCollection = {
-        type: 'FeatureCollection',
-        features: payload.features,
-      }
-      setSourceData(map, BUILDING_SOURCE_ID, collection)
-      setCount(payload.features.length)
-      setTruncated(payload.truncated)
-      setLoadStatus('ready')
-      setLoadMessage(
-        `В viewport: ${payload.features.length}` +
-          (payload.truncated ? '+' : '') +
-          ' зданий.',
-      )
-    } catch (error: unknown) {
-      if (controller.signal.aborted) return
-      setLoadStatus('error')
-      setLoadMessage(error instanceof Error ? error.message : String(error))
-    }
-  }, [apiBase, map, projectId, selectedRunId, visible])
-
-  useEffect(() => {
-    if (!map) return
-    const handleMoveEnd = () => void loadViewport()
-    map.on('moveend', handleMoveEnd)
-    void loadViewport()
-    return () => {
-      map.off('moveend', handleMoveEnd)
-      abortRef.current?.abort()
-    }
-  }, [loadViewport, map, selectedRunId])
-
   function changeRun(event: ChangeEvent<HTMLSelectElement>): void {
-    setSelectedRunId(event.target.value)
-    setSelected(null)
+    onMapRunChange(event.target.value || null)
   }
 
   const properties = selected?.properties ?? {}
@@ -344,9 +108,8 @@ export function BuildingsPanel({
 
       <label className="buildings-select">
         <span>Generation run</span>
-        <select value={selectedRunId} onChange={changeRun} disabled={pinnedRunId !== null || !runs.length}>
-          {pinnedRunId !== null && !selectedRunId && <option value="">Нет building результатов для выбранного run</option>}
-          {!runs.length && <option value="">Нет runs</option>}
+        <select value={selectedRunId} onChange={changeRun} disabled={!runs.length}>
+          {!selectedRunId && <option value="">{pinnedRunId ? 'Нет результатов для выбранного запуска' : runs.length ? 'Выберите запуск для всей карты' : 'Нет запусков'}</option>}
           {runs.map((run) => (
             <option value={run.id} key={run.id}>
               {formatRun(run)}

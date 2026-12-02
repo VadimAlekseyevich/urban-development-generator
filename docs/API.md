@@ -69,8 +69,8 @@ production generation runtime. Для real-data E2E дополнительно �
 
 S08-T13 добавляет read-only delivery persisted зданий конкретного run:
 
-- `GET /projects/{project_id}/building-runs` — generation runs проекта с количеством generated buildings;
-- `GET /projects/{project_id}/building-runs/{run_id}/buildings/geojson?bbox=west,south,east,north&limit=1500` — bounded viewport GeoJSON.
+- `GET /projects/{project_id}/map-runs` — generation runs проекта с количеством generated buildings;
+- `GET /projects/{project_id}/vector-layers/generated.buildings/geojson?run_id={run_id}&bbox=west,south,east,north&limit=1500` — bounded viewport GeoJSON.
 
 `bbox` задаётся в EPSG:4326, а spatial filtering выполняется в `GenerationRun.working_srid`.
 Ответ возвращается в EPSG:4326 и содержит typed T12 properties: building/source refs,
@@ -83,9 +83,9 @@ viewport достиг limit и клиенту следует приблизит�
 S10-T12 exposes only persisted, run-scoped infrastructure presentation data:
 
 - `GET /projects/{project_id}/infrastructure-runs`;
-- `GET /projects/{project_id}/infrastructure-runs/{run_id}/facilities/geojson?bbox=...&limit=1500&origin=existing|generated`;
+- `GET /projects/{project_id}/vector-layers/{run.existing_facilities|generated.facilities}/geojson?run_id={run_id}&bbox=...&limit=1500`;
 - `GET /projects/{project_id}/infrastructure-runs/{run_id}/metrics`;
-- `GET /projects/{project_id}/infrastructure-runs/{run_id}/demand/geojson?bbox=...&limit=1500`.
+- `GET /projects/{project_id}/vector-layers/generated.infrastructure_demand/geojson?run_id={run_id}&bbox=...&limit=1500`.
 
 Facility and demand GeoJSON are bounded viewport reads in EPSG:4326 with filtering in the run
 working CRS. `metrics` and `demand/geojson` return HTTP 409 when the run exists but the
@@ -148,7 +148,7 @@ transport and semantic contract is in `docs/RUN_COMPARE.md`.
 S12-T14 adds DB-authoritative run creation, cancellation, manual terminal retry and
 stage progress snapshots:
 
-- `POST /projects/{project_id}/runs` — create one queued run/job/outbox from
+- `POST /projects/{project_id}/runs` — create one queued run/job from
   full config, seed, mode, ready project-owned dataset versions and commit SHA;
 - `GET /projects/{project_id}/runs?limit=50` — bounded newest project runs;
 - `GET /projects/{project_id}/runs/{run_id}` — persisted job/stage progress;
@@ -157,7 +157,7 @@ stage progress snapshots:
   a failed/cancelled source, never mutating/reusing its outputs.
 
 Request, state and polling semantics are in `docs/RUN_CONTROL.md`. HTTP never
-executes GIS or directly enqueues Redis. A running cancellation remains pending
+executes GIS; the worker reads jobs from PostgreSQL. A running cancellation remains pending
 until the worker's cooperative boundary. 404 = project-scoped missing resource,
 409 = invalid persisted lifecycle/inputs, 422 = invalid request bounds.
 
@@ -192,31 +192,21 @@ supported; single boundary, raster artifact and integer-indexed canonical
 validation report retain specialized APIs. 404 indicates unknown
 catalog/foreign owner, 409 absent published derived run read model, 422
 invalid scope/viewport/policy. Source and successful-run state is never
-mutated. Existing per-layer APIs remain unchanged. See
-`docs/BOUNDED_VECTOR_API.md`.
+mutated. The coursework map reads all 15 tabular layers through this route.
+`GET /projects/{project_id}/map-runs` serves the shared run list and total
+counts for zones, roads, blocks, parcels and buildings. Road diagnostics and
+demography and infrastructure metrics have their own endpoints.
+See `docs/BOUNDED_VECTOR_API.md`.
 
-## Bounded binary MVT tiles (S13-T03)
+## Map transport
 
-`GET /projects/{project_id}/vector-layers/{layer_id}/tiles/{z}/{x}/{y}.mvt`
-requires exactly one canonical `dataset_version_id` or `run_id` scope,
-with `z=0..16`, in-range XYZ and `feature_limit=1..1000` (default 500).
-Output is `application/vnd.mapbox-vector-tile`: a named canonical MVT layer,
-stable source feature UUID string properties, a <=N+1 source candidate
-header and explicit truncation flag. SQL uses owner+id filtering,
-GiST envelope prefilter and exact intersection before bounded geometry
-encoding into EPSG:3857 tiles. Empty tiles are zero bytes, MVT responses
-are capped at 1 MiB (413) with a transaction-local 5s statement timeout.
-Unknown/foreign owners: 404; unpublished derived run models: 409;
-invalid bounds/owner/canonical non-tabular layer: 422. Since S13-T04,
-ready dataset-version and succeeded-run tiles receive a strong SHA-256
-`ETag` and `Cache-Control: private, max-age=31536000, immutable`; an
-exact/weak matching `If-None-Match` (or `*`) receives 304 without a body.
-Active/unpublished inputs get `private, no-store` and no ETag. Run-existing
-facilities additionally require every linked source version to be ready.
-The ready lifecycle, published project CRS and dataset project identity are
-protected by migration `0023_published_tile_inputs`. See `docs/MVT_TILE_API.md`.
+The coursework branch uses bounded GeoJSON and raster previews. The unused
+MVT HTTP endpoint has been retired; publication guards remain in the database.
 
 ## Asynchronous vector export APIs (S13-T07/T08)
+
+Both formats share job admission, retries, status reads and streaming downloads.
+Each writer applies the limits and layer selection for its file format.
 
 Single-layer GeoJSON:
 
@@ -230,7 +220,7 @@ Multi-layer GeoPackage:
 - `GET /projects/{project_id}/exports/geopackage/{job_id}`;
 - `GET /projects/{project_id}/exports/geopackage/{job_id}/download`.
 
-Both APIs persist a DB-authoritative job/outbox request and return HTTP 202;
+Both APIs persist a DB-authoritative job request and return HTTP 202;
 worker execution reuses the canonical 15 table-backed LayerCatalog/vector
 read models over immutable ready DatasetVersion/succeeded-run owners. GeoJSON
 exports exactly one layer with a 100,000 feature cap. GeoPackage accepts 1–15

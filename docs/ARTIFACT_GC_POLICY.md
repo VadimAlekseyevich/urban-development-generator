@@ -78,7 +78,7 @@ run is queued or running. `examined_candidates` is the number of stale
 storage candidates returned, **not** total directory/S3 entries scanned.
 No per-owner cardinality or bytes-deleted counter is guessed.
 
-The existing hourly job returns these fields to ARQ. Use the token-guarded
+The existing hourly cleanup logs its execution in the worker. Use the token-guarded
 S14 operational metrics endpoint for aggregate queue/job/status monitoring.
 
 ## Acceptance and limitations

@@ -225,6 +225,7 @@ def _seed(*, read_model: bool = True) -> tuple[uuid.UUID, uuid.UUID]:
             if read_model:
                 session.add(
                     GeneratedBlock(
+                        id=uuid.UUID(int=100),
                         run_id=run.id,
                         block_key="block:london",
                         area_m2=1600.0,
@@ -290,29 +291,31 @@ def test_infrastructure_geojson_is_run_scoped_and_origin_explicit() -> None:
     assert runs.json()[0]["existing_facility_count"] == 1
     assert runs.json()[0]["generated_facility_count"] == 1
 
-    response = client.get(
-        f"{base}/{run_id}/facilities/geojson",
-        params={"bbox": "-0.2,51.45,0.0,51.6", "limit": 10},
-    )
-    assert response.status_code == 200
-    body = response.json()
-    assert body["type"] == "FeatureCollection"
-    assert body["project_id"] == str(project_id)
-    assert body["run_id"] == str(run_id)
-    assert body["geojson_crs"] == "EPSG:4326"
-    assert body["working_srid"] == WORKING_SRID
-    assert body["truncated"] is False
-    assert len(body["features"]) == 2
-
-    by_origin = {feature["origin"]: feature for feature in body["features"]}
-    existing = by_origin["existing"]
-    generated = by_origin["generated"]
+    features = {}
+    for origin, layer in (("existing", "run.existing_facilities"),
+                          ("generated", "generated.facilities")):
+        response = client.get(
+            f"/api/v1/projects/{project_id}/vector-layers/{layer}/geojson",
+            params={"run_id": str(run_id), "bbox": "-0.2,51.45,0.0,51.6", "limit": 1},
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["type"] == "FeatureCollection"
+        assert body["project_id"] == str(project_id)
+        assert body["run_id"] == str(run_id)
+        assert body["presentation_crs"] == "EPSG:4326"
+        assert body["working_srid"] == WORKING_SRID
+        assert body["truncated"] is False
+        assert len(body["features"]) == 1
+        features[origin] = body["features"][0]
+    existing = features["existing"]
+    generated = features["generated"]
 
     assert existing["properties"]["origin"] == "existing"
     assert existing["properties"]["source_feature_id"] == "existing-linked"
     assert existing["properties"]["facility_class"] == "school"
     assert existing["properties"]["capacity"] == 80.0
-    assert existing["properties"]["fixture"] == "linked"
+    assert existing["properties"]["attributes"]["fixture"] == "linked"
 
     assert generated["properties"]["origin"] == "generated"
     assert generated["properties"]["candidate_id"] == (
@@ -324,74 +327,14 @@ def test_infrastructure_geojson_is_run_scoped_and_origin_explicit() -> None:
     assert generated["properties"]["geometry_kind"] == "site"
     assert generated["properties"]["network_node_id"] == "node-1"
 
-    all_source_ids = {
-        feature["properties"].get("source_feature_id")
-        for feature in body["features"]
-    }
-    assert "existing-unlinked" not in all_source_ids
-
-    existing_only = client.get(
-        f"{base}/{run_id}/facilities/geojson",
-        params={
-            "bbox": "-0.2,51.45,0.0,51.6",
-            "limit": 1,
-            "origin": "existing",
-        },
-    )
-    assert existing_only.status_code == 200
-    assert existing_only.json()["truncated"] is False
-    assert [item["origin"] for item in existing_only.json()["features"]] == [
-        "existing"
-    ]
-
-    generated_only = client.get(
-        f"{base}/{run_id}/facilities/geojson",
-        params={
-            "bbox": "-0.2,51.45,0.0,51.6",
-            "limit": 1,
-            "origin": "generated",
-        },
-    )
-    assert generated_only.status_code == 200
-    assert generated_only.json()["truncated"] is False
-    assert [item["origin"] for item in generated_only.json()["features"]] == [
-        "generated"
-    ]
-
-
-def test_infrastructure_geojson_is_bounded_and_validates_run_scope() -> None:
+def test_infrastructure_geojson_validates_run_scope() -> None:
     project_id, run_id = _seed()
     client = TestClient(app)
-    url = (
-        f"/api/v1/projects/{project_id}/infrastructure-runs/{run_id}"
-        "/facilities/geojson"
-    )
-
-    limited = client.get(
-        url,
-        params={"bbox": "-0.2,51.45,0.0,51.6", "limit": 1},
-    )
-    assert limited.status_code == 200
-    assert limited.json()["truncated"] is True
-    assert len(limited.json()["features"]) == 1
-
-    missing_run = client.get(
-        (
-            f"/api/v1/projects/{project_id}/infrastructure-runs/{uuid.uuid4()}"
-            "/facilities/geojson"
-        ),
-        params={"bbox": "-0.2,51.45,0.0,51.6"},
-    )
-    assert missing_run.status_code == 404
-
-    invalid_bbox = client.get(url, params={"bbox": "bad"})
-    assert invalid_bbox.status_code == 422
-
-    invalid_origin = client.get(
-        url,
-        params={"bbox": "-0.2,51.45,0.0,51.6", "origin": "other"},
-    )
-    assert invalid_origin.status_code == 422
+    url = f"/api/v1/projects/{project_id}/vector-layers/generated.facilities/geojson"
+    assert client.get(
+        url, params={"bbox": "-0.2,51.45,0.0,51.6", "run_id": str(uuid.uuid4())},
+    ).status_code == 404
+    assert client.get(url, params={"bbox": "bad", "run_id": str(run_id)}).status_code == 422
 
 
 def test_infrastructure_metrics_and_unmet_demand_read_model() -> None:
@@ -423,8 +366,8 @@ def test_infrastructure_metrics_and_unmet_demand_read_model() -> None:
     assert by_origin["generated"]["reachable_demand_count"] == 1
 
     demand_response = client.get(
-        f"{base}/demand/geojson",
-        params={"bbox": "-0.2,51.45,0.0,51.6", "limit": 10},
+        f"/api/v1/projects/{project_id}/vector-layers/generated.infrastructure_demand/geojson",
+        params={"run_id": str(run_id), "bbox": "-0.2,51.45,0.0,51.6", "limit": 10},
     )
     assert demand_response.status_code == 200
     demand = demand_response.json()
@@ -448,7 +391,32 @@ def test_infrastructure_read_model_not_ready_is_distinct_from_missing_run() -> N
     assert metrics_response.status_code == 409
 
     demand_response = client.get(
-        f"{base}/demand/geojson",
-        params={"bbox": "-0.2,51.45,0.0,51.6"},
+        f"/api/v1/projects/{project_id}/vector-layers/generated.infrastructure_demand/geojson",
+        params={"run_id": str(run_id), "bbox": "-0.2,51.45,0.0,51.6"},
     )
     assert demand_response.status_code == 409
+
+
+def test_demand_limit_counts_only_blocks_with_published_demand() -> None:
+    project_id, run_id = _seed()
+    with Session(engine) as session:
+        with session.begin():
+            for value in (1, 2):
+                session.add(GeneratedBlock(
+                    id=uuid.UUID(int=value),
+                    run_id=run_id,
+                    block_key=f"no-demand:{value}",
+                    area_m2=1600.0,
+                    association_status="NO_OVERLAP",
+                    attributes_json={},
+                    geometry=_site(-0.11, 51.51),
+                ))
+    client = TestClient(app)
+    params = {"bbox": "-0.2,51.45,0.0,51.6", "limit": 1}
+    generic = client.get(
+        f"/api/v1/projects/{project_id}/vector-layers/generated.infrastructure_demand/geojson",
+        params={**params, "run_id": str(run_id)},
+    )
+    assert generic.status_code == 200
+    assert len(generic.json()["features"]) == 1
+    assert generic.json()["truncated"] is False

@@ -9,8 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.application.run_compare import CompareRunRecord
+from backend.app.db.layer_queries import project_exists
 from backend.app.models.generation_run import GenerationRun
-from backend.app.models.project import Project
 
 
 class SqlAlchemyRunCompareRepository:
@@ -18,9 +18,7 @@ class SqlAlchemyRunCompareRepository:
         self._session = session
 
     def project_exists(self, *, project_id: uuid.UUID) -> bool:
-        return self._session.scalar(
-            select(Project.id).where(Project.id == project_id)
-        ) is not None
+        return project_exists(self._session, project_id)
 
     def get_runs(
         self, *, project_id: uuid.UUID, run_ids: tuple[uuid.UUID, ...]

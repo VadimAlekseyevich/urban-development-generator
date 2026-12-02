@@ -14,7 +14,7 @@ from backend.app.services.ingest_pipeline import IngestManifest, IngestSourceFor
 from backend.app.services.raster_normalization import RasterResampling
 from core.urban_generator.domain import ArtifactRef, ArtifactStat, ArtifactState
 from core.urban_generator.domain.errors import DataError, TransientError
-from worker.settings import WorkerSettings
+from worker.main import TASKS
 from worker.tasks import run_ingest
 
 
@@ -216,4 +216,4 @@ def test_manifest_rejects_mixed_vector_raster_options() -> None:
 
 
 def test_worker_registers_ingest_task() -> None:
-    assert run_ingest in WorkerSettings.functions
+    assert run_ingest in TASKS.values()

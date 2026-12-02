@@ -2,7 +2,7 @@
 
 S13-T08 extends the existing asynchronous export path with one multi-layer
 GeoPackage artifact. It reuses the canonical LayerCatalog, the S13 bounded
-vector query service, the DB-authoritative `Job -> JobOutbox -> ARQ` lifecycle
+vector query service, the DB-authoritative Job lifecycle
 and the storage-neutral `ArtifactStore`. GeoPackage generation never runs
 inside an HTTP request.
 
@@ -113,8 +113,7 @@ request caps, and reuses it without regenerating the container.
 Migration `0025_geopackage_exports` stores the canonical layer list, exact
 owner UUIDs, bbox, per-layer/total caps, final layer counts and optional
 artifact FK. Generic `jobs` remains the lifecycle authority and
-`job_outbox` emits one `run_geopackage_export` message on logical queue
-`export`.
+the worker selects `jobs.job_type = 'geopackage_export'` directly in PostgreSQL.
 
 After successful publication, the DB Artifact row is transitioned through the
 existing lifecycle and referenced with `owner_type=job` in the same
@@ -129,7 +128,7 @@ Unit coverage asserts canonical layer ordering/idempotency, exact owner
 requirements, hard per-layer/total bounds, empty selected layers, multi-layer
 batch writing, ready-artifact recovery, retry taxonomy and worker registration.
 
-PostGIS integration covers API create -> Job/GeoPackageExport/JobOutbox ->
+PostGIS integration covers API create -> Job/GeoPackageExport ->
 worker -> referenced Artifact -> status/download, canonical layer ordering,
 duplicate request idempotency, two physical GeoPackage layers, persisted feature
 counts, project scoping and rejection of unpublished/non-table inputs.

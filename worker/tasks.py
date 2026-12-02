@@ -4,9 +4,8 @@ from datetime import timedelta
 from functools import lru_cache
 from typing import Any, cast
 
-from arq import Retry
-
 from backend.app.adapters import get_runtime_artifact_store
+from backend.app.application.export_jobs import ExportJobService, ExportRunResult, ExportRunStatus
 from backend.app.application.generation import (
     GenerationClaimDisposition,
     GenerationExecutionError,
@@ -15,20 +14,19 @@ from backend.app.application.generation import (
     GenerationRuntimeFactory,
 )
 from backend.app.application.geojson_exports import (
-    GeoJsonExportJobService,
-    GeoJsonExportRunStatus,
+    GeoJsonExportPipelineResult,
+    GeoJsonExportSpec,
 )
 from backend.app.application.geopackage_exports import (
-    GeoPackageExportJobService,
-    GeoPackageExportRunStatus,
+    GeoPackageExportPipelineResult,
+    GeoPackageExportSpec,
 )
 from backend.app.application.ingest import IngestJobRunStatus, IngestJobService
 from backend.app.core.config import settings
 from backend.app.db.artifact_gc import SqlAlchemyArtifactGc
+from backend.app.db.export_page_reader import SqlAlchemyExportPageReader
 from backend.app.db.generation_state import SqlAlchemyGenerationStateStore
-from backend.app.db.geojson_export_page_reader import SqlAlchemyGeoJsonExportPageReader
 from backend.app.db.geojson_export_repository import SqlAlchemyGeoJsonExportRepository
-from backend.app.db.geopackage_export_page_reader import SqlAlchemyGeoPackageExportPageReader
 from backend.app.db.geopackage_export_repository import SqlAlchemyGeoPackageExportRepository
 from backend.app.db.ingest_job_repository import SqlAlchemyIngestJobRepository
 from backend.app.services.geojson_export import StreamingGeoJsonExportPipeline
@@ -37,6 +35,14 @@ from backend.app.services.ingest_pipeline import DatasetIngestPipeline
 from core.urban_generator.domain.errors import ConfigError, TransientError
 
 _MAX_RETRY_DELAY_SECONDS = 300
+
+
+class TaskRetry(Exception):
+    """Retry a task after the persisted attempt's backoff."""
+
+    def __init__(self, *, defer: int) -> None:
+        self.delay_seconds = defer
+        super().__init__(f"retry after {defer} seconds")
 
 
 class IngestTaskFailed(RuntimeError):
@@ -78,11 +84,11 @@ async def run_ingest(
             dataset_version_id=parsed_version_id,
         )
     except TransientError as exc:
-        raise Retry(defer=_retry_delay_seconds(1)) from exc
+        raise TaskRetry(defer=_retry_delay_seconds(1)) from exc
 
     if result.status is IngestJobRunStatus.FAILED:
         if result.retryable:
-            raise Retry(defer=_retry_delay_seconds(result.attempt_count))
+            raise TaskRetry(defer=_retry_delay_seconds(result.attempt_count))
         raise IngestTaskFailed(
             f"ingest job {job_id} failed permanently on attempt {result.attempt_count}"
         )
@@ -99,110 +105,68 @@ async def run_ingest(
     }
 
 
-class GeoJsonExportTaskFailed(RuntimeError):
-    """Authoritative export state recorded a terminal worker failure."""
+class ExportTaskFailed(RuntimeError):
+    """The persisted export reached a terminal failure."""
 
 
-def _build_geojson_export_job_service() -> GeoJsonExportJobService:
-    store = get_runtime_artifact_store()
-    return GeoJsonExportJobService(
-        repository=SqlAlchemyGeoJsonExportRepository(),
-        pipeline=StreamingGeoJsonExportPipeline(
-            store=store,
-            page_reader=SqlAlchemyGeoJsonExportPageReader(),
-        ),
-    )
-
-
-async def run_geojson_export(
-    ctx: dict[str, Any],
-    job_id: str,
-) -> dict[str, object]:
-    """Execute one persisted single-layer export outside the HTTP lifecycle."""
-    parsed_job_id = uuid.UUID(job_id)
-    override = ctx.get("geojson_export_service")
-    service = (
-        cast(GeoJsonExportJobService, override)
-        if override is not None
-        else _build_geojson_export_job_service()
-    )
-    result = await asyncio.to_thread(service.run, job_id=parsed_job_id)
-    if result.status is GeoJsonExportRunStatus.FAILED:
+async def _run_export[Spec, Output](
+    service: ExportJobService[Spec, Output], job_id: str, format_name: str,
+) -> ExportRunResult[Output]:
+    result = await asyncio.to_thread(service.run, job_id=uuid.UUID(job_id))
+    if result.status is ExportRunStatus.FAILED:
         if result.retryable:
-            raise Retry(defer=_retry_delay_seconds(result.attempt_count))
-        raise GeoJsonExportTaskFailed(
-            f"GeoJSON export {job_id} failed permanently on attempt "
-            f"{result.attempt_count}"
+            raise TaskRetry(defer=_retry_delay_seconds(result.attempt_count))
+        raise ExportTaskFailed(
+            f"{format_name} export {job_id} failed permanently on attempt {result.attempt_count}"
         )
-    if result.status is GeoJsonExportRunStatus.EXHAUSTED:
-        raise GeoJsonExportTaskFailed(
-            f"GeoJSON export {job_id} exhausted its retry budget"
-        )
+    if result.status is ExportRunStatus.EXHAUSTED:
+        raise ExportTaskFailed(f"{format_name} export {job_id} exhausted its retry budget")
+    return result
+
+
+def _export_receipt(result: ExportRunResult[object]) -> dict[str, object]:
     return {
         "job_id": str(result.job_id),
         "status": result.status.value,
         "attempt_count": result.attempt_count,
         "max_attempts": result.max_attempts,
-        "feature_count": result.feature_count,
     }
 
 
-class GeoPackageExportTaskFailed(RuntimeError):
-    """Authoritative GeoPackage export state recorded a terminal worker failure."""
+async def run_geojson_export(ctx: dict[str, Any], job_id: str) -> dict[str, object]:
+    override = ctx.get("geojson_export_service")
+    service = cast(ExportJobService[GeoJsonExportSpec, GeoJsonExportPipelineResult], override)
+    if override is None:
+        service = ExportJobService(
+            format_name="GeoJSON", repository=SqlAlchemyGeoJsonExportRepository(),
+            pipeline=StreamingGeoJsonExportPipeline(
+                store=get_runtime_artifact_store(), page_reader=SqlAlchemyExportPageReader(),
+            ),
+        )
+    result = await _run_export(service, job_id, "GeoJSON")
+    return _export_receipt(result) | {
+        "feature_count": result.output.feature_count if result.output else None,
+    }
 
 
-def _build_geopackage_export_job_service() -> GeoPackageExportJobService:
-    store = get_runtime_artifact_store()
-    return GeoPackageExportJobService(
-        repository=SqlAlchemyGeoPackageExportRepository(),
-        pipeline=StreamingGeoPackageExportPipeline(
-            store=store,
-            page_reader=SqlAlchemyGeoPackageExportPageReader(),
-        ),
-    )
-
-
-async def run_geopackage_export(
-    ctx: dict[str, Any],
-    job_id: str,
-) -> dict[str, object]:
-    """Execute one persisted multi-layer GeoPackage export."""
-    parsed_job_id = uuid.UUID(job_id)
+async def run_geopackage_export(ctx: dict[str, Any], job_id: str) -> dict[str, object]:
     override = ctx.get("geopackage_export_service")
-    service = (
-        cast(GeoPackageExportJobService, override)
-        if override is not None
-        else _build_geopackage_export_job_service()
-    )
-    result = await asyncio.to_thread(service.run, job_id=parsed_job_id)
-    if result.status is GeoPackageExportRunStatus.FAILED:
-        if result.retryable:
-            raise Retry(defer=_retry_delay_seconds(result.attempt_count))
-        raise GeoPackageExportTaskFailed(
-            f"GeoPackage export {job_id} failed permanently on attempt "
-            f"{result.attempt_count}"
+    service = cast(ExportJobService[GeoPackageExportSpec, GeoPackageExportPipelineResult], override)
+    if override is None:
+        service = ExportJobService(
+            format_name="GeoPackage", repository=SqlAlchemyGeoPackageExportRepository(),
+            pipeline=StreamingGeoPackageExportPipeline(
+                store=get_runtime_artifact_store(), page_reader=SqlAlchemyExportPageReader(),
+            ),
         )
-    if result.status is GeoPackageExportRunStatus.EXHAUSTED:
-        raise GeoPackageExportTaskFailed(
-            f"GeoPackage export {job_id} exhausted its retry budget"
-        )
-    return {
-        "job_id": str(result.job_id),
-        "status": result.status.value,
-        "attempt_count": result.attempt_count,
-        "max_attempts": result.max_attempts,
-        "layer_counts": (
-            [
-                {
-                    "layer_id": value.layer_id,
-                    "feature_count": value.feature_count,
-                }
-                for value in result.layer_counts
-            ]
-            if result.layer_counts is not None
-            else None
-        ),
-        "total_feature_count": result.total_feature_count,
+    result = await _run_export(service, job_id, "GeoPackage")
+    output = result.output
+    return _export_receipt(result) | {
+        "layer_counts": [
+            {"layer_id": value.layer_id, "feature_count": value.feature_count}
+            for value in output.layer_counts
+        ] if output else None,
+        "total_feature_count": output.total_feature_count if output else None,
     }
 
 
@@ -250,7 +214,7 @@ async def run_generation(ctx: dict[str, Any], run_id: str) -> dict[str, object]:
                     _fail_unconfigured_generation, parsed_id
                 )
             except GenerationRetryScheduled as exc:
-                raise Retry(defer=exc.delay_seconds) from exc
+                raise TaskRetry(defer=exc.delay_seconds) from exc
             if disposition is not GenerationClaimDisposition.STARTED:
                 # A replay of an already completed, running or cancelled job
                 # must not overwrite its existing persisted state.
@@ -271,7 +235,7 @@ async def run_generation(ctx: dict[str, Any], run_id: str) -> dict[str, object]:
     try:
         result = await asyncio.to_thread(service.run, run_id=parsed_id)
     except GenerationRetryScheduled as exc:
-        raise Retry(defer=exc.delay_seconds) from exc
+        raise TaskRetry(defer=exc.delay_seconds) from exc
     except GenerationExecutionError as exc:
         raise GenerationTaskFailed(f"generation run {parsed_id} failed") from exc
 

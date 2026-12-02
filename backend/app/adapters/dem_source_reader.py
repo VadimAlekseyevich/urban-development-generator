@@ -22,12 +22,11 @@ from backend.app.adapters.fixed_road_source_reader import (
     FixedRoadSourceReadError,
     _source_version,
 )
-from backend.app.adapters.pipeline_context import SqlAlchemyPipelineContextAdapter
+from backend.app.adapters.pipeline_context import require_snapshot_project
 from backend.app.db.session import SessionLocal
 from backend.app.models.artifact import Artifact
 from backend.app.models.dataset import Dataset, DatasetVersion
-from backend.app.models.generation_run import GenerationRun, generation_run_dataset_versions
-from backend.app.models.project import Project
+from backend.app.models.generation_run import generation_run_dataset_versions
 from core.urban_generator.domain import ArtifactRef, ArtifactStore, TerritorySnapshot
 from core.urban_generator.suitability import DEMSlopeSource, DEMSlopeWindow, SuitabilityGridSpec
 
@@ -138,24 +137,11 @@ class SqlAlchemyDEMSourceReader:
             raise DEMSourceReadError("invalid DEM version reference") from exc
         ref = ArtifactRef(key=f"datasets/{version_id}/normalized/raster.tif").as_ready()
         with self._session_factory() as session:
-            row = session.execute(
-                select(GenerationRun, Project)
-                .join(Project, Project.id == GenerationRun.project_id)
-                .where(GenerationRun.id == snapshot.snapshot_id)
-            ).one_or_none()
-            if row is None:
-                raise DEMSourceReadError("DEM snapshot run does not exist")
-            run, project = row
-            if (
-                run.project_id != snapshot.project.project_id
-                or run.working_srid != snapshot.settings.working_srid
-                or project.working_srid != snapshot.settings.working_srid
-                or project.boundary is None
-                or project.boundary.srid != snapshot.settings.working_srid
-                or SqlAlchemyPipelineContextAdapter._boundary_source_ref(project)
-                != snapshot.boundary.source_ref
-            ):
-                raise DEMSourceReadError("DEM snapshot project, CRS or boundary differs from run")
+            run, _ = require_snapshot_project(
+                session, snapshot, error=DEMSourceReadError,
+                not_found="DEM snapshot run does not exist",
+                mismatch="DEM snapshot project, CRS or boundary differs from run",
+            )
             versions = session.execute(
                 select(DatasetVersion.id, DatasetVersion.version, DatasetVersion.status)
                 .join(Dataset, Dataset.id == DatasetVersion.dataset_id)

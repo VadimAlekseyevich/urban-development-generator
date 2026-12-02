@@ -20,7 +20,6 @@ from backend.app.db.session import SessionLocal
 from backend.app.models.artifact import Artifact, ArtifactLifecycleState
 from backend.app.models.dataset import Dataset, DatasetVersion
 from backend.app.models.job import Job
-from backend.app.models.job_outbox import JobOutbox
 from backend.app.models.project import Project
 
 IngestFormat = Literal["geojson", "gpkg", "shapefile_zip", "geotiff"]
@@ -190,17 +189,7 @@ class SqlAlchemyIngestSubmissionService:
                     attempt_count=0,
                     max_attempts=3,
                 )
-                outbox = JobOutbox(
-                    job_id=job_id,
-                    queue_name="ingest",
-                    payload={
-                        "task": "run_ingest",
-                        "job_id": str(job_id),
-                        "dataset_version_id": str(version_id),
-                    },
-                    status="pending",
-                )
-                session.add_all((dataset, version, job, outbox))
+                session.add_all((dataset, version, job))
                 session.flush()
                 return self._submission(project_id=project_id, version=version, job=job)
 

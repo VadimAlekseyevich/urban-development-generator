@@ -1,11 +1,9 @@
 import { resolveMapRunId } from './compareSelection'
 import { useLayerVisibility } from './layerVisibility'
-import { setSourceData } from './mapLayerAdapter'
+import { useRunViewport } from './useRunViewport'
 import {
-  useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ChangeEvent,
 } from 'react'
@@ -16,18 +14,10 @@ import type {
   MapMouseEvent,
 } from 'maplibre-gl'
 
-import {
-  EMPTY_FEATURE_COLLECTION,
-  bboxParam,
-  numberProperty,
-  viewportBounds,
-  type GeoJsonFeatureCollection,
-} from './sourceLayers'
+import { numberProperty } from './sourceLayers'
 
 const VIEWPORT_LIMIT = 1500
-const SOURCE_ID = 'demography-blocks-ui-source'
 const FILL_ID = 'demography-blocks-ui-fill'
-const LINE_ID = 'demography-blocks-ui-line'
 
 type LoadStatus = 'idle' | 'loading' | 'ready' | 'error'
 type MetricMode = 'density' | 'population' | 'jobs'
@@ -55,10 +45,6 @@ type DemographyMetrics = {
   age_groups: AgeGroupMetric[]
 }
 
-type DemographyResponse = GeoJsonFeatureCollection & {
-  truncated: boolean
-}
-
 type SelectedBlock = {
   blockKey: string
   zoneClass: string
@@ -73,6 +59,7 @@ type DemographyPanelProps = {
   map: MapLibreMap | null
   projectId: string | null
   pinnedRunId: string | null
+  onMapRunChange: (runId: string | null) => void
 }
 
 function metricProperty(mode: MetricMode): string {
@@ -108,38 +95,6 @@ function fillExpression(mode: MetricMode): ExpressionSpecification {
     stops[3],
     '#0c4a6e',
   ] as ExpressionSpecification
-}
-
-function ensureLayers(map: MapLibreMap, mode: MetricMode): void {
-  if (!map.getSource(SOURCE_ID)) {
-    map.addSource(SOURCE_ID, {
-      type: 'geojson',
-      data: EMPTY_FEATURE_COLLECTION,
-    })
-  }
-  if (!map.getLayer(FILL_ID)) {
-    map.addLayer({
-      id: FILL_ID,
-      type: 'fill',
-      source: SOURCE_ID,
-      paint: {
-        'fill-color': fillExpression(mode),
-        'fill-opacity': 0.68,
-      },
-    })
-  }
-  if (!map.getLayer(LINE_ID)) {
-    map.addLayer({
-      id: LINE_ID,
-      type: 'line',
-      source: SOURCE_ID,
-      paint: {
-        'line-color': '#0f172a',
-        'line-width': 1,
-        'line-opacity': 0.65,
-      },
-    })
-  }
 }
 
 function selectedBlock(feature: MapGeoJSONFeature): SelectedBlock {
@@ -186,11 +141,10 @@ export function DemographyPanel({
   map,
   projectId,
   pinnedRunId,
+  onMapRunChange,
 }: DemographyPanelProps) {
   const [runs, setRuns] = useState<DemographyRunSummary[]>([])
-  const [localRunId, setRunId] = useState('')
-  const runId = resolveMapRunId(runs, localRunId, pinnedRunId)
-  const viewportAbortRef = useRef<AbortController | null>(null)
+  const runId = resolveMapRunId(runs, pinnedRunId)
   const [metrics, setMetrics] = useState<DemographyMetrics | null>(null)
   const [metricMode, setMetricMode] = useState<MetricMode>('density')
   const [visible, setVisible] = useLayerVisibility('generated.demography')
@@ -198,8 +152,6 @@ export function DemographyPanel({
   const [message, setMessage] = useState(
     'Выберите проект с рассчитанной демографией.',
   )
-  const [featureCount, setFeatureCount] = useState(0)
-  const [truncated, setTruncated] = useState(false)
   const [selected, setSelected] = useState<SelectedBlock | null>(null)
 
   const activeRun = useMemo(
@@ -207,38 +159,22 @@ export function DemographyPanel({
     [runId, runs],
   )
 
+  const viewport = useRunViewport({
+    apiBase, map, projectId, runId, layer: 'generated.demography',
+    visible, limit: VIEWPORT_LIMIT,
+  })
+  const { count: featureCount, truncated } = viewport
+
   useEffect(() => {
-    viewportAbortRef.current?.abort()
     setSelected(null)
     setMetrics(null)
-    setFeatureCount(0)
-    setTruncated(false)
-    if (map) setSourceData(map, SOURCE_ID, EMPTY_FEATURE_COLLECTION)
-  }, [map, pinnedRunId])
+  }, [map, projectId, runId])
 
   useEffect(() => {
-    if (!map) return
-    ensureLayers(map, metricMode)
-    return () => setSourceData(map, SOURCE_ID, EMPTY_FEATURE_COLLECTION)
-  }, [map, metricMode])
-
-  useEffect(() => {
-    if (!map || !map.getLayer(FILL_ID)) return
-    map.setPaintProperty(FILL_ID, 'fill-color', fillExpression(metricMode))
-  }, [map, metricMode])
-
-  useEffect(() => {
-    if (!map) return
-    for (const layerId of [FILL_ID, LINE_ID]) {
-      if (map.getLayer(layerId)) {
-        map.setLayoutProperty(
-          layerId,
-          'visibility',
-          visible ? 'visible' : 'none',
-        )
-      }
+    if (map?.getLayer(FILL_ID)) {
+      map.setPaintProperty(FILL_ID, 'fill-color', fillExpression(metricMode))
     }
-  }, [map, visible])
+  }, [map, metricMode])
 
   useEffect(() => {
     if (!map) return
@@ -257,12 +193,8 @@ export function DemographyPanel({
 
   useEffect(() => {
     setRuns([])
-    setRunId('')
     setMetrics(null)
     setSelected(null)
-    setFeatureCount(0)
-    setTruncated(false)
-    if (map) setSourceData(map, SOURCE_ID, EMPTY_FEATURE_COLLECTION)
     if (!projectId) {
       setStatus('idle')
       setMessage('Выберите проект с рассчитанной демографией.')
@@ -294,7 +226,8 @@ export function DemographyPanel({
           setMessage('Для проекта ещё нет сохранённых demography metrics.')
           return
         }
-        setRunId(items[0].id)
+        setStatus('ready')
+        setMessage('Выберите запуск для всей карты.')
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
@@ -338,72 +271,8 @@ export function DemographyPanel({
     return () => controller.abort()
   }, [apiBase, projectId, runId])
 
-  const loadViewport = useCallback(async () => {
-    if (!map || !projectId || !runId || !visible) {
-      if (map) setSourceData(map, SOURCE_ID, EMPTY_FEATURE_COLLECTION)
-      return
-    }
-    viewportAbortRef.current?.abort()
-    const controller = new AbortController()
-    viewportAbortRef.current = controller
-    const bounds = map.getBounds()
-    const bbox = bboxParam(
-      viewportBounds(
-        bounds.getWest(),
-        bounds.getSouth(),
-        bounds.getEast(),
-        bounds.getNorth(),
-      ),
-    )
-    const url =
-      apiBase +
-      '/projects/' +
-      encodeURIComponent(projectId) +
-      '/demography-runs/' +
-      encodeURIComponent(runId) +
-      '/blocks/geojson?bbox=' +
-      encodeURIComponent(bbox) +
-      '&limit=' +
-      String(VIEWPORT_LIMIT)
-    const response = await fetch(url, { signal: controller.signal })
-    if (!response.ok) {
-      throw new Error(
-        'Demography viewport: HTTP ' +
-          response.status +
-          ' ' +
-          (await response.text()),
-      )
-    }
-    const result = (await response.json()) as DemographyResponse
-    if (controller.signal.aborted) return
-    setSourceData(map, SOURCE_ID, {
-      type: 'FeatureCollection',
-      features: result.features,
-    })
-    setFeatureCount(result.features.length)
-    setTruncated(result.truncated)
-  }, [apiBase, map, projectId, runId, visible])
-
-  useEffect(() => {
-    if (!map || !runId || !visible) return
-    const refresh = () => {
-      void loadViewport().catch((error: unknown) => {
-        if (error instanceof Error && error.name === 'AbortError') return
-        setStatus('error')
-        setMessage(error instanceof Error ? error.message : String(error))
-      })
-    }
-    map.on('moveend', refresh)
-    refresh()
-    return () => {
-      map.off('moveend', refresh)
-      viewportAbortRef.current?.abort()
-    }
-  }, [loadViewport, map, runId, visible])
-
   function onRunChange(event: ChangeEvent<HTMLSelectElement>): void {
-    setRunId(event.target.value)
-    setSelected(null)
+    onMapRunChange(event.target.value || null)
   }
 
   function onMetricChange(event: ChangeEvent<HTMLSelectElement>): void {
@@ -425,10 +294,9 @@ export function DemographyPanel({
         <select
           value={runId}
           onChange={onRunChange}
-          disabled={pinnedRunId !== null || runs.length === 0}
+          disabled={runs.length === 0}
         >
-          {pinnedRunId !== null && !runId && <option value="">Нет demography результатов для run</option>}
-          {runs.length === 0 && <option value="">Нет demography runs</option>}
+          {!runId && <option value="">{pinnedRunId ? 'Нет результатов для выбранного запуска' : runs.length ? 'Выберите запуск для всей карты' : 'Нет запусков'}</option>}
           {runs.map((run) => (
             <option key={run.id} value={run.id}>
               {run.id.slice(0, 8)} · {run.population} people · {run.status}
@@ -486,7 +354,9 @@ export function DemographyPanel({
         </>
       )}
 
-      <div className={'load-state load-state-' + status}>{message}</div>
+      <div className={'load-state load-state-' + (viewport.loadStatus === 'error' ? 'error' : status)}>
+        {viewport.loadStatus === 'error' ? viewport.loadMessage : message}
+      </div>
       {activeRun && (
         <p className="helper-text">
           {metricLabel(metricMode)} · scenario {metrics?.scenario_version ?? '—'}

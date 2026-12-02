@@ -39,6 +39,7 @@ from core.urban_generator.domain import (
 from core.urban_generator.domain.errors import CancelledError, PermanentError
 from core.urban_generator.stages import StageRegistry, StageSkipReason
 from core.urban_generator.stages.registry import StageAny
+from worker.main import recover_interrupted
 
 WORKING_SRID = 32637
 SessionFactory: Callable[[], Session] = sessionmaker(
@@ -447,3 +448,25 @@ def test_materializer_not_called_after_cancel_request() -> None:
             completion=StageCompletionInput(stage_input=1, config="fixture"),
         )
     assert _rows(run_id, job_id)[2].status == "running"
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_interrupted_generation_is_not_replayed(cancelled: bool) -> None:
+    run_id, job_id = _setup()
+    store = SqlAlchemyGenerationStateStore(session_factory=SessionFactory)
+    assert store.claim(run_id=run_id) is GenerationClaimDisposition.STARTED
+    store.start_stage(run_id=run_id, identity=_identity(store, run_id))
+    if cancelled:
+        assert store.request_cancel(run_id=run_id)
+    recover_interrupted()
+    run, job, stage = _rows(run_id, job_id)
+    status = "cancelled" if cancelled else "failed"
+    assert run.status == job.status == status
+    assert stage is not None and stage.status == status
+    assert stage.output_fingerprint is None
+    assert job.attempt_count == 1
+    assert job.finished_at is not None
+    assert run.error_json is not None and run.error_json["retryable"] is False
+    # Recovery is idempotent and cannot turn a failed run into a new attempt.
+    recover_interrupted()
+    assert _rows(run_id, job_id)[1].attempt_count == 1

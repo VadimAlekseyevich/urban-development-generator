@@ -22,10 +22,13 @@ from backend.app.adapters.fixed_road_source_reader import (
     FixedRoadSourceReadError,
     _source_version,
 )
-from backend.app.adapters.pipeline_context import SqlAlchemyPipelineContextAdapter
+from backend.app.adapters.pipeline_context import (
+    ready_vector_versions,
+    require_snapshot_project,
+    require_source_geometry_srid,
+)
 from backend.app.db.session import SessionLocal
 from backend.app.models.dataset import Dataset, DatasetVersion
-from backend.app.models.generation_run import GenerationRun, generation_run_dataset_versions
 from backend.app.models.project import Project
 from backend.app.models.source_layer import SourceBuilding, SourceLanduse
 from core.urban_generator.buildings import PlacedBuildingFootprint
@@ -152,42 +155,12 @@ class SqlAlchemyUrbanPolygonSourceReader:
         coordinates = 0
         seen: set[uuid.UUID] = set()
         with self._session_factory() as session:
-            row = session.execute(
-                select(GenerationRun, Project)
-                .join(Project, Project.id == GenerationRun.project_id)
-                .where(GenerationRun.id == snapshot.snapshot_id)
-            ).one_or_none()
-            if row is None:
-                raise UrbanPolygonSourceError("source snapshot run does not exist")
-            run, project = row
-            if (
-                run.project_id != snapshot.project.project_id
-                or run.working_srid != snapshot.settings.working_srid
-                or project.working_srid != snapshot.settings.working_srid
-                or project.boundary is None
-                or project.boundary.srid != snapshot.settings.working_srid
-                or SqlAlchemyPipelineContextAdapter._boundary_source_ref(project)
-                != snapshot.boundary.source_ref
-            ):
-                raise UrbanPolygonSourceError("snapshot project, CRS or boundary differs from run")
-            expected = set(session.execute(
-                select(DatasetVersion.id, DatasetVersion.version)
-                .join(Dataset, Dataset.id == DatasetVersion.dataset_id)
-                .join(
-                    generation_run_dataset_versions,
-                    generation_run_dataset_versions.c.dataset_version_id == DatasetVersion.id,
-                )
-                .where(
-                    generation_run_dataset_versions.c.run_id == run.id,
-                    Dataset.project_id == run.project_id,
-                    DatasetVersion.status == "ready",
-                    (Dataset.kind == kind) | (
-                        (Dataset.kind == "osm") & select(table.c.id).where(
-                            table.c.dataset_version_id == DatasetVersion.id
-                        ).exists()
-                    ),
-                )
-            ).tuples().all())
+            run, project = require_snapshot_project(
+                session, snapshot, error=UrbanPolygonSourceError,
+                not_found="source snapshot run does not exist",
+                mismatch="snapshot project, CRS or boundary differs from run",
+            )
+            expected = ready_vector_versions(session, run=run, kind=kind, table=table)
             if kind == "buildings" and run.mode == "FROM_SCRATCH" and (refs or expected):
                 raise UrbanPolygonSourceError("FROM_SCRATCH must not consume fixed buildings")
             selected: set[tuple[uuid.UUID, int]] = set()
@@ -207,14 +180,11 @@ class SqlAlchemyUrbanPolygonSourceReader:
                     "polygon versions differ from ready run-linked inputs"
                 )
             for version_id, _ in sorted(selected):
-                wrong = session.scalar(
-                    select(table.c.id).where(
-                        table.c.dataset_version_id == version_id,
-                        func.ST_SRID(table.c.geometry) != run.working_srid,
-                    ).limit(1)
+                require_source_geometry_srid(
+                    session, table=table, version_id=version_id, srid=run.working_srid,
+                    error=UrbanPolygonSourceError,
+                    message="source polygon has incompatible metric SRID",
                 )
-                if wrong is not None:
-                    raise UrbanPolygonSourceError("source polygon has incompatible metric SRID")
                 remaining = self._max_features - len(polygons)
                 rows = session.execute(
                     select(table.c.id, category, table.c.geometry)

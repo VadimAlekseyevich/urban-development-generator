@@ -374,8 +374,11 @@ _ANALYSIS = LayerSourceKind.ANALYSIS
 _POLYGON = LayerGeometryKind.POLYGON
 _LINE = LayerGeometryKind.LINE
 _MIXED = LayerGeometryKind.MIXED
-_BBOX = "/projects/{project_id}/dataset-versions/{dataset_version_id}/source-layers/"
 _RUN_PATH = "/projects/{project_id}/"
+
+def _vector_path(layer_id: str, owner: str = "run_id") -> str:
+    return _RUN_PATH + f"vector-layers/{layer_id}/geojson?{owner}={{{owner}}}"
+
 _MAX_VALIDATION_GEOJSON = 1000
 
 # This is a registry of delivered read contracts, NOT an availability assertion.
@@ -396,71 +399,77 @@ CANONICAL_LAYER_DEFINITIONS: tuple[LayerDefinition, ...] = (
     ),
     _definition(
         "source.landuse", _DATASET, _SOURCE, _POLYGON,
-        _BBOX + "landuse/geojson", _render("source.landuse", 20, opacity=0.45),
+        _vector_path("source.landuse", "dataset_version_id"),
+        _render("source.landuse", 20, opacity=0.45),
     ),
     _definition(
         "source.water", _DATASET, _SOURCE, _MIXED,
-        _BBOX + "water/geojson", _render("source.water", 30, opacity=0.8),
+        _vector_path("source.water", "dataset_version_id"),
+        _render("source.water", 30, opacity=0.8),
     ),
     _definition(
         "source.constraints", _DATASET, _SOURCE, _MIXED,
-        _BBOX + "constraints/geojson", _render("source.constraints", 35, visible=False),
+        _vector_path("source.constraints", "dataset_version_id"),
+        _render("source.constraints", 35, visible=False),
     ),
     _definition(
         "source.facilities", _DATASET, _SOURCE, _MIXED,
-        _BBOX + "facilities/geojson", _render("source.facilities", 40, visible=False),
+        _vector_path("source.facilities", "dataset_version_id"),
+        _render("source.facilities", 40, visible=False),
     ),
     _definition(
         "source.buildings", _DATASET, _SOURCE, _POLYGON,
-        _BBOX + "buildings/geojson", _render("source.buildings", 50, opacity=0.8),
+        _vector_path("source.buildings", "dataset_version_id"),
+        _render("source.buildings", 50, opacity=0.8),
     ),
     _definition(
         "source.roads", _DATASET, _SOURCE, _LINE,
-        _BBOX + "roads/geojson", _render("source.roads", 60),
+        _vector_path("source.roads", "dataset_version_id"),
+        _render("source.roads", 60),
     ),
     _definition(
         "generated.zones", _RUN, _GENERATED, _POLYGON,
-        _RUN_PATH + "zoning-runs/{run_id}/zones/geojson",
+        _vector_path("generated.zones"),
         _render("generated.zones", 100, opacity=0.48),
     ),
     _definition(
         "generated.demography", _RUN, _GENERATED, _POLYGON,
-        _RUN_PATH + "demography-runs/{run_id}/blocks/geojson",
+        _vector_path("generated.demography"),
         _render("generated.demography", 110, visible=False, opacity=0.55),
     ),
     _definition(
         "generated.blocks", _RUN, _GENERATED, _POLYGON,
-        _RUN_PATH + "block-runs/{run_id}/blocks/geojson",
+        _vector_path("generated.blocks"),
         _render("generated.blocks", 120, opacity=0.4),
     ),
     _definition(
         "generated.parcels", _RUN, _GENERATED, _POLYGON,
-        _RUN_PATH + "block-runs/{run_id}/parcels/geojson",
+        _vector_path("generated.parcels"),
         _render("generated.parcels", 130, opacity=0.3),
     ),
     _definition(
         "generated.buildings", _RUN, _GENERATED, _POLYGON,
-        _RUN_PATH + "building-runs/{run_id}/buildings/geojson",
+        _vector_path("generated.buildings"),
         _render("generated.buildings", 140, opacity=0.8),
     ),
     _definition(
         "generated.roads", _RUN, _GENERATED, _LINE,
-        _RUN_PATH + "road-runs/{run_id}/roads/geojson",
+        _vector_path("generated.roads"),
         _render("generated.roads", 150),
     ),
     _definition(
         "run.existing_facilities", _RUN, _SOURCE, _MIXED,
-        _RUN_PATH + "infrastructure-runs/{run_id}/facilities/geojson?origin=existing",
+        _vector_path("run.existing_facilities"),
         _render("run.existing_facilities", 160),
     ),
     _definition(
         "generated.facilities", _RUN, _GENERATED, _MIXED,
-        _RUN_PATH + "infrastructure-runs/{run_id}/facilities/geojson?origin=generated",
+        _vector_path("generated.facilities"),
         _render("generated.facilities", 170),
     ),
     _definition(
         "generated.infrastructure_demand", _RUN, _GENERATED, _POLYGON,
-        _RUN_PATH + "infrastructure-runs/{run_id}/demand/geojson",
+        _vector_path("generated.infrastructure_demand"),
         _render("generated.infrastructure_demand", 180, visible=False, opacity=0.55),
     ),
     _definition(

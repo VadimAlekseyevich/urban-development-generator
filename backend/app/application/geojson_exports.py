@@ -1,21 +1,20 @@
 from __future__ import annotations
 
-import hashlib
-import json
-import math
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
-from enum import StrEnum
-from typing import Protocol
 
+from backend.app.application.export_jobs import (
+    ExportArtifactSnapshot,
+    export_idempotency_key,
+    normalize_export_bbox,
+)
 from backend.app.application.layer_catalog import (
     CANONICAL_LAYER_DEFINITIONS,
     LayerDeliveryKind,
     LayerOwnerScope,
 )
-from core.urban_generator.domain import ArtifactRef, ArtifactStat
-from core.urban_generator.domain.errors import TransientError, UrbanGeneratorError
+from core.urban_generator.domain import ArtifactStat
 
 GEOJSON_EXPORT_SCHEMA_VERSION = "geojson-export-v1"
 GEOJSON_EXPORT_JOB_TYPE = "geojson_export"
@@ -81,19 +80,11 @@ class GeoJsonExportSpec:
             raise GeoJsonExportError(
                 f"max_features must be 1–{MAX_GEOJSON_EXPORT_FEATURES}"
             )
-        if not isinstance(self.bbox, tuple) or len(self.bbox) != 4:
-            raise GeoJsonExportError("bbox must contain west,south,east,north")
-        if any(
-            isinstance(value, bool)
-            or not isinstance(value, (int, float))
-            or not math.isfinite(value)
-            for value in self.bbox
-        ):
-            raise GeoJsonExportError("bbox coordinates must be finite numbers")
-        west, south, east, north = (float(value) for value in self.bbox)
-        if not -180 <= west < east <= 180 or not -90 <= south < north <= 90:
-            raise GeoJsonExportError("bbox must be a valid non-wrapping EPSG:4326 extent")
-        object.__setattr__(self, "bbox", (west, south, east, north))
+        object.__setattr__(self, "bbox", normalize_export_bbox(self.bbox, GeoJsonExportError))
+
+    @property
+    def layer_ids(self) -> tuple[str, ...]:
+        return (self.layer_id,)
 
     @property
     def owner_id(self) -> uuid.UUID:
@@ -103,7 +94,7 @@ class GeoJsonExportSpec:
 
     @property
     def idempotency_key(self) -> str:
-        payload = {
+        payload: dict[str, object] = {
             "schema": GEOJSON_EXPORT_SCHEMA_VERSION,
             "layer_id": self.layer_id,
             "dataset_version_id": (
@@ -113,22 +104,7 @@ class GeoJsonExportSpec:
             "bbox": list(self.bbox),
             "max_features": self.max_features,
         }
-        encoded = json.dumps(
-            payload,
-            sort_keys=True,
-            separators=(",", ":"),
-            ensure_ascii=True,
-        ).encode("ascii")
-        return "geojson:" + hashlib.sha256(encoded).hexdigest()
-
-
-@dataclass(frozen=True, slots=True)
-class GeoJsonExportArtifactSnapshot:
-    artifact_id: uuid.UUID
-    filename: str
-    size_bytes: int
-    checksum: str
-    content_type: str
+        return export_idempotency_key("geojson", payload)
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,7 +119,7 @@ class GeoJsonExportSnapshot:
     run_id: uuid.UUID | None
     bbox: tuple[float, float, float, float]
     max_features: int
-    artifact: GeoJsonExportArtifactSnapshot | None
+    artifact: ExportArtifactSnapshot | None
     feature_count: int | None
     error_class: str | None
     error_code: str | None
@@ -153,209 +129,10 @@ class GeoJsonExportSnapshot:
     schema_version: str = GEOJSON_EXPORT_SCHEMA_VERSION
 
 
-class GeoJsonExportRepository(Protocol):
-    def create(
-        self,
-        *,
-        project_id: uuid.UUID,
-        spec: GeoJsonExportSpec,
-    ) -> GeoJsonExportSnapshot: ...
-
-    def get(
-        self,
-        *,
-        project_id: uuid.UUID,
-        job_id: uuid.UUID,
-    ) -> GeoJsonExportSnapshot: ...
-
-    def ready_artifact_ref(
-        self,
-        *,
-        project_id: uuid.UUID,
-        job_id: uuid.UUID,
-    ) -> tuple[ArtifactRef, str, int]: ...
-
-
-class GeoJsonExportService:
-    """HTTP-facing creation/read contract; queue submission remains DB-outbox only."""
-
-    def __init__(self, repository: GeoJsonExportRepository) -> None:
-        self._repository = repository
-
-    def create(
-        self,
-        *,
-        project_id: uuid.UUID,
-        spec: GeoJsonExportSpec,
-    ) -> GeoJsonExportSnapshot:
-        if not isinstance(project_id, uuid.UUID):
-            raise TypeError("project_id must be UUID")
-        return self._repository.create(project_id=project_id, spec=spec)
-
-    def get(
-        self,
-        *,
-        project_id: uuid.UUID,
-        job_id: uuid.UUID,
-    ) -> GeoJsonExportSnapshot:
-        return self._repository.get(project_id=project_id, job_id=job_id)
-
-    def ready_artifact_ref(
-        self,
-        *,
-        project_id: uuid.UUID,
-        job_id: uuid.UUID,
-    ) -> tuple[ArtifactRef, str, int]:
-        return self._repository.ready_artifact_ref(
-            project_id=project_id,
-            job_id=job_id,
-        )
-
-
-class GeoJsonExportClaimDisposition(StrEnum):
-    STARTED = "started"
-    ALREADY_SUCCEEDED = "already_succeeded"
-    IN_PROGRESS = "in_progress"
-    EXHAUSTED = "exhausted"
-
-
-@dataclass(frozen=True, slots=True)
-class GeoJsonExportJobContext:
-    job_id: uuid.UUID
-    project_id: uuid.UUID
-    spec: GeoJsonExportSpec
-    attempt_count: int
-    max_attempts: int
-
-
-@dataclass(frozen=True, slots=True)
-class GeoJsonExportClaim:
-    disposition: GeoJsonExportClaimDisposition
-    attempt_count: int
-    max_attempts: int
-    context: GeoJsonExportJobContext | None = None
-
-
 @dataclass(frozen=True, slots=True)
 class GeoJsonExportPipelineResult:
     artifact: ArtifactStat
     feature_count: int
-
-
-class GeoJsonExportExecutionRepository(Protocol):
-    def claim(self, *, job_id: uuid.UUID) -> GeoJsonExportClaim: ...
-
-    def complete(
-        self,
-        *,
-        context: GeoJsonExportJobContext,
-        result: GeoJsonExportPipelineResult,
-    ) -> None: ...
-
-    def fail(
-        self,
-        *,
-        context: GeoJsonExportJobContext,
-        error: UrbanGeneratorError,
-    ) -> bool: ...
-
-
-class GeoJsonExportPipeline(Protocol):
-    def execute(self, context: GeoJsonExportJobContext) -> GeoJsonExportPipelineResult: ...
-
-
-class GeoJsonExportRunStatus(StrEnum):
-    SUCCEEDED = "succeeded"
-    ALREADY_SUCCEEDED = "already_succeeded"
-    IN_PROGRESS = "in_progress"
-    EXHAUSTED = "exhausted"
-    FAILED = "failed"
-
-
-@dataclass(frozen=True, slots=True)
-class GeoJsonExportRunResult:
-    job_id: uuid.UUID
-    status: GeoJsonExportRunStatus
-    attempt_count: int
-    max_attempts: int
-    retryable: bool = False
-    feature_count: int | None = None
-
-
-class GeoJsonExportJobService:
-    """Execute one retry-safe export attempt outside the HTTP request lifecycle."""
-
-    def __init__(
-        self,
-        *,
-        repository: GeoJsonExportExecutionRepository,
-        pipeline: GeoJsonExportPipeline,
-    ) -> None:
-        self._repository = repository
-        self._pipeline = pipeline
-
-    def run(self, *, job_id: uuid.UUID) -> GeoJsonExportRunResult:
-        claim = self._repository.claim(job_id=job_id)
-        if claim.disposition is GeoJsonExportClaimDisposition.ALREADY_SUCCEEDED:
-            return GeoJsonExportRunResult(
-                job_id=job_id,
-                status=GeoJsonExportRunStatus.ALREADY_SUCCEEDED,
-                attempt_count=claim.attempt_count,
-                max_attempts=claim.max_attempts,
-            )
-        if claim.disposition is GeoJsonExportClaimDisposition.IN_PROGRESS:
-            return GeoJsonExportRunResult(
-                job_id=job_id,
-                status=GeoJsonExportRunStatus.IN_PROGRESS,
-                attempt_count=claim.attempt_count,
-                max_attempts=claim.max_attempts,
-            )
-        if claim.disposition is GeoJsonExportClaimDisposition.EXHAUSTED:
-            return GeoJsonExportRunResult(
-                job_id=job_id,
-                status=GeoJsonExportRunStatus.EXHAUSTED,
-                attempt_count=claim.attempt_count,
-                max_attempts=claim.max_attempts,
-            )
-
-        context = claim.context
-        if context is None:
-            raise RuntimeError("started export claim must include context")
-        try:
-            result = self._pipeline.execute(context)
-            self._repository.complete(context=context, result=result)
-        except UrbanGeneratorError as caught_error:
-            retryable = self._repository.fail(context=context, error=caught_error)
-            return GeoJsonExportRunResult(
-                job_id=job_id,
-                status=GeoJsonExportRunStatus.FAILED,
-                attempt_count=context.attempt_count,
-                max_attempts=context.max_attempts,
-                retryable=retryable,
-            )
-        except Exception as exc:
-            unexpected_error = TransientError(
-                "GeoJSON export failed unexpectedly",
-                details={"exception_type": type(exc).__name__},
-            )
-            retryable = self._repository.fail(
-                context=context,
-                error=unexpected_error,
-            )
-            return GeoJsonExportRunResult(
-                job_id=job_id,
-                status=GeoJsonExportRunStatus.FAILED,
-                attempt_count=context.attempt_count,
-                max_attempts=context.max_attempts,
-                retryable=retryable,
-            )
-        return GeoJsonExportRunResult(
-            job_id=job_id,
-            status=GeoJsonExportRunStatus.SUCCEEDED,
-            attempt_count=context.attempt_count,
-            max_attempts=context.max_attempts,
-            feature_count=result.feature_count,
-        )
 
 
 def geojson_export_filename(layer_id: str, job_id: uuid.UUID) -> str:

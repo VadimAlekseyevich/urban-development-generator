@@ -1,12 +1,13 @@
 """Bounded run control and progress reads; PostgreSQL remains authoritative.
 
-The API never submits directly to Redis: all new work uses the existing
-GenerationRun -> Job -> JobOutbox transaction. Manual retry is a NEW run
+The API records new work in PostgreSQL using the existing
+GenerationRun -> Job transaction. Manual retry is a NEW run
 with the source input snapshot; it never resets a failed/cancelled record.
 """
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from collections import Counter
@@ -25,7 +26,7 @@ from backend.app.adapters.stage_config_resolver import (
     PersistedStageConfigError,
 )
 from backend.app.application.generation import GenerationExecutionError
-from backend.app.application.scenario_matrix import ScenarioConfigVariant, ScenarioMatrixError
+from backend.app.application.run_config import canonical_run_config
 from backend.app.core.generation_revision import (
     GenerationRevisionError,
     require_generation_revision,
@@ -36,7 +37,6 @@ from backend.app.db.session import SessionLocal
 from backend.app.models.dataset import Dataset, DatasetVersion
 from backend.app.models.generation_run import GenerationRun
 from backend.app.models.job import Job
-from backend.app.models.job_outbox import JobOutbox
 from backend.app.models.project import Project
 from backend.app.models.run_stage_result import RunStageResult
 from backend.app.schemas.run_control import (
@@ -86,7 +86,7 @@ def _check_input_compatibility(
     session: Session, *, mode: str, versions: list[DatasetVersion],
     bindings: tuple[ResolvedConfigBinding, ...],
 ) -> None:
-    """Reject known impossible inputs before creating any run/job/outbox.
+    """Reject known impossible inputs before creating any run/job.
 
     This is a structural preflight, not a coverage or topology proof.
     Full source reads, checksum verification and algorithms stay in the worker.
@@ -204,15 +204,6 @@ class SqlAlchemyRunControlService:
         )
         session.add(job)
         session.flush()
-        session.add(
-            JobOutbox(
-                job_id=job.id,
-                queue_name="generation",
-                payload={"task": "run_generation", "run_id": str(run.id)},
-                status="pending",
-            )
-        )
-        session.flush()
 
     def create(
         self,
@@ -243,10 +234,8 @@ class SqlAlchemyRunControlService:
             raise RunControlConflict(str(exc)) from exc
         bindings = _validate_config(config_json, config_schema_version)
         try:
-            config = ScenarioConfigVariant.from_config(
-                name="manual_run", config_json=config_json
-            )
-        except ScenarioMatrixError as exc:
+            config = json.loads(canonical_run_config(config_json))
+        except (TypeError, ValueError) as exc:
             raise RunControlConflict("config must be a finite canonical JSON object") from exc
 
         with self._session_factory() as session:
@@ -264,7 +253,7 @@ class SqlAlchemyRunControlService:
                     mode=mode,
                     seed=seed,
                     working_srid=project.working_srid,
-                    config_json=config.config_json,
+                    config_json=config,
                     config_schema_version=config_schema_version,
                     commit_sha=commit_sha,
                     dataset_versions=versions,
@@ -280,7 +269,7 @@ class SqlAlchemyRunControlService:
         """Idempotent manual retry for a terminal failed/cancelled source.
 
         A source row lock serializes concurrent requests. A distinct linked run
-        receives a fresh job and outbox; original diagnostics remain unchanged.
+        receives a fresh job; original diagnostics remain unchanged.
         """
         with self._session_factory() as session:
             with session.begin():
@@ -321,10 +310,8 @@ class SqlAlchemyRunControlService:
                         raise RunControlConflict(str(exc)) from exc
                     bindings = _validate_config(source.config_json, source.config_schema_version)
                     try:
-                        config = ScenarioConfigVariant.from_config(
-                            name="manual_retry", config_json=source.config_json
-                        )
-                    except ScenarioMatrixError as exc:
+                        config = json.loads(canonical_run_config(source.config_json))
+                    except (TypeError, ValueError) as exc:
                         raise RunControlConflict("source config cannot be replayed") from exc
                     version_ids = tuple(version.id for version in source.dataset_versions)
                     versions = self._versions(
@@ -347,7 +334,7 @@ class SqlAlchemyRunControlService:
                             mode=source.mode,
                             seed=source.seed,
                             working_srid=source.working_srid,
-                            config_json=config.config_json,
+                            config_json=config,
                             config_schema_version=source.config_schema_version,
                             commit_sha=source.commit_sha,
                             dataset_versions=versions,

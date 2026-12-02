@@ -6,10 +6,11 @@ import tempfile
 import uuid
 from typing import BinaryIO, Protocol, cast
 
+from backend.app.application.export_jobs import ExportJobContext
 from backend.app.application.geojson_exports import (
     GEOJSON_EXPORT_CONTENT_TYPE,
-    GeoJsonExportJobContext,
     GeoJsonExportPipelineResult,
+    GeoJsonExportSpec,
     geojson_export_filename,
 )
 from backend.app.application.vector_layers import MAX_VECTOR_LIMIT, VectorFeature, VectorPage
@@ -29,7 +30,7 @@ class GeoJsonExportPageReader(Protocol):
     def get_page(
         self,
         *,
-        context: GeoJsonExportJobContext,
+        context: ExportJobContext[GeoJsonExportSpec],
         after: uuid.UUID | None,
         limit: int,
     ) -> VectorPage: ...
@@ -47,7 +48,7 @@ class StreamingGeoJsonExportPipeline:
         self._store = store
         self._page_reader = page_reader
 
-    def execute(self, context: GeoJsonExportJobContext) -> GeoJsonExportPipelineResult:
+    def execute(self, context: ExportJobContext[GeoJsonExportSpec]) -> GeoJsonExportPipelineResult:
         filename = geojson_export_filename(context.spec.layer_id, context.job_id)
         key = f"exports/{context.project_id}/{context.job_id}/{filename}"
         temporary_ref = ArtifactRef(key)

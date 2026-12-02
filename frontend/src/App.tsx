@@ -10,7 +10,6 @@ import {
 import maplibregl, {
   type GeoJSONSource,
   type Map as MapLibreMap,
-  type MapGeoJSONFeature,
   type MapMouseEvent,
 } from 'maplibre-gl'
 
@@ -54,23 +53,23 @@ import {
   isUuid,
   mergeBounds,
   printableProperty,
-  viewportBounds,
   type Bounds,
   type GeoJsonFeature,
   type GeoJsonFeatureCollection,
-  type GeoJsonGeometry,
+  type MapRunSummary,
   type Position,
   type ProjectBoundaryResponse,
   type SourceLayerApiName,
   type SourceLayerKey,
-  type SourceLayerResponse,
+  mapViewportBounds,
+  mapGeoJsonFeature,
 } from './sourceLayers'
 import {
   LAYER_REGISTRY,
   catalogReadUrl,
   layerDefinition,
   layerInstancesForContext,
-  legacyBboxUrl,
+  fetchVectorViewport,
   type LayerId,
 } from './layerRegistry'
 import { SOURCE_MAP_LEGEND } from './layerStyles'
@@ -132,17 +131,6 @@ function setSourceData(
 ): void {
   const source = map.getSource(SOURCE_IDS[layer]) as GeoJSONSource | undefined
   source?.setData(data)
-}
-
-function mapFeature(feature: MapGeoJSONFeature): GeoJsonFeature {
-  const properties = feature.properties ?? {}
-  const fallbackId = properties.source_feature_id ?? properties.name ?? feature.layer.id
-  return {
-    type: 'Feature',
-    id: String(feature.id ?? fallbackId),
-    geometry: feature.geometry as GeoJsonGeometry,
-    properties: { ...properties },
-  }
 }
 
 function fitMap(map: MapLibreMap, bounds: Bounds): void {
@@ -244,6 +232,26 @@ function App() {
     [selection.projectId, selection.datasetVersionId, sourceVersions],
   )
   const mapRunId = selection.runId
+  const [mapRunCatalog, setMapRunCatalog] = useState<{
+    projectId: string; runs: MapRunSummary[]; error?: string
+  } | null>(null)
+  const projectMapRuns = mapRunCatalog?.projectId === selection.projectId ? mapRunCatalog : null
+  useEffect(() => {
+    const { projectId } = selection
+    if (!projectId) return
+    const controller = new AbortController()
+    void fetch(`${API_BASE}/projects/${encodeURIComponent(projectId)}/map-runs`,
+      { signal: controller.signal }).then(async (response) => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}: ${await response.text()}`)
+      const runs: MapRunSummary[] = await response.json()
+      if (!controller.signal.aborted) setMapRunCatalog({ projectId, runs })
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) setMapRunCatalog({
+        projectId, runs: [], error: error instanceof Error ? error.message : String(error),
+      })
+    })
+    return () => controller.abort()
+  }, [selection.projectId, mapRunId])
   // Do not implicitly mix historical runs when opening an unpinned project.
   useEffect(() => {
     if (!mapRunId) showMapMode('source')
@@ -357,7 +365,7 @@ function App() {
       }
       const layer = MAP_PICK_LAYERS[feature.layer.id]
       if (layer) {
-        const mapped = mapFeature(feature)
+        const mapped = mapGeoJsonFeature(feature, 'source_feature_id', 'name')
         const source = MAP_LAYER_TO_SOURCE[feature.layer.id]
         setSelected({ layer, feature: mapped,
           title: source ? featureTitle(source, mapped) : objectTitle(layer, mapped.properties) })
@@ -442,10 +450,7 @@ function App() {
     const controller = new AbortController()
     viewportAbortRef.current = controller
 
-    const mapBounds = map.getBounds()
-    const bounds = viewportBounds(
-      mapBounds.getWest(), mapBounds.getSouth(), mapBounds.getEast(), mapBounds.getNorth(),
-    )
+    const bounds = mapViewportBounds(map)
     const catalog = layerInstancesForContext({
       projectId: context.projectId, datasetVersionId: context.datasetVersionId,
       sourceVersions: context.sourceVersions,
@@ -464,12 +469,9 @@ function App() {
     const results = await Promise.allSettled(
       requested.map(async (layer) => {
         const entries = catalog.filter((item) => item.definition.id === SOURCE_LAYER_IDS[layer])
-        const parts = await Promise.all(entries.map(async (entry) => {
-          const response = await fetch(legacyBboxUrl(API_BASE, entry, bounds, VIEWPORT_LIMIT),
-            { signal: controller.signal })
-          if (!response.ok) throw new Error(`${layer}: HTTP ${response.status} ${await response.text()}`)
-          return (await response.json()) as SourceLayerResponse
-        }))
+        const parts = await Promise.all(entries.map((entry) =>
+          fetchVectorViewport(API_BASE, entry, bounds, VIEWPORT_LIMIT, controller.signal),
+        ))
         const features = parts.flatMap((part) => part.features)
         return { features: features.slice(0, VIEWPORT_LIMIT),
           truncated: features.length > VIEWPORT_LIMIT || parts.some((part) => part.truncated) }
@@ -880,7 +882,7 @@ function App() {
         <section className="panel inspector-panel">
           <div className="section-heading">
             <div>
-              <p className="section-kicker">Inspector</p>
+              <p className="section-kicker">Свойства объекта</p>
               <h2>
                 {selected
                   ? selected.title
@@ -915,6 +917,7 @@ function App() {
           )}
         </section>
         <h3 className="workspace-subheading">Подробности и инструменты</h3>
+        {projectMapRuns?.error && <p role="alert">Запуски карты: {projectMapRuns.error}</p>}
         <details className="workspace-fold" data-map-panel="suitability">
           <summary>Пригодность территории</summary>
           <div className="workspace-fold-body">
@@ -930,7 +933,9 @@ function App() {
           <summary>Функциональные зоны</summary>
           <div className="workspace-fold-body">
         <ZoningPanel
+          runs={projectMapRuns?.runs ?? []}
           pinnedRunId={mapRunId}
+          onMapRunChange={handleMapRunChange}
           apiBase={API_BASE}
           map={mapReady ? mapRef.current : null}
           projectId={selection.projectId}
@@ -941,7 +946,9 @@ function App() {
           <summary>Дорожная сеть</summary>
           <div className="workspace-fold-body">
         <RoadsPanel
+          runs={projectMapRuns?.runs ?? []}
           pinnedRunId={mapRunId}
+          onMapRunChange={handleMapRunChange}
           apiBase={API_BASE}
           map={mapReady ? mapRef.current : null}
           projectId={selection.projectId}
@@ -952,7 +959,9 @@ function App() {
           <summary>Кварталы и участки</summary>
           <div className="workspace-fold-body">
         <BlockParcelsPanel
+          runs={projectMapRuns?.runs ?? []}
           pinnedRunId={mapRunId}
+          onMapRunChange={handleMapRunChange}
           apiBase={API_BASE}
           map={mapReady ? mapRef.current : null}
           projectId={selection.projectId}
@@ -963,7 +972,9 @@ function App() {
           <summary>Здания</summary>
           <div className="workspace-fold-body">
         <BuildingsPanel
+          runs={projectMapRuns?.runs ?? []}
           pinnedRunId={mapRunId}
+          onMapRunChange={handleMapRunChange}
           apiBase={API_BASE}
           map={mapReady ? mapRef.current : null}
           projectId={selection.projectId}
@@ -975,6 +986,7 @@ function App() {
           <div className="workspace-fold-body">
         <DemographyPanel
           pinnedRunId={mapRunId}
+          onMapRunChange={handleMapRunChange}
           apiBase={API_BASE}
           map={mapReady ? mapRef.current : null}
           projectId={selection.projectId}
@@ -986,6 +998,7 @@ function App() {
           <div className="workspace-fold-body">
         <InfrastructurePanel
           pinnedRunId={mapRunId}
+          onMapRunChange={handleMapRunChange}
           apiBase={API_BASE}
           map={mapReady ? mapRef.current : null}
           projectId={selection.projectId}
@@ -997,6 +1010,7 @@ function App() {
           <div className="workspace-fold-body">
         <ViolationsPanel
           pinnedRunId={mapRunId}
+          onMapRunChange={handleMapRunChange}
           apiBase={API_BASE}
           map={mapReady ? mapRef.current : null}
           projectId={selection.projectId}

@@ -25,18 +25,8 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
-      redis:
-        image: redis:7-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 20
     env:
       DATABASE_URL: postgresql+psycopg://urban:urban@localhost:5432/urban_generator
-      REDIS_URL: redis://localhost:6379/0
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -44,91 +34,37 @@ jobs:
           version: '0.12.13'
           python-version: '3.12'
           enable-cache: true
+      - name: Report tracked source lines (excluding tests)
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import subprocess
+
+          patterns = ("*.py", "*.ts", "*.tsx", "*.js", "*.mjs", "*.sql", "*.css", "*.bat", "*.ps1")
+          files = subprocess.check_output(["git", "ls-files", "-z", "--", *patterns]).decode().split(chr(0))
+          counts = {"application": 0, "support": 0, "tests": 0}
+          for name in filter(None, files):
+              path = Path(name)
+              test = bool({"tests", "test", "e2e"}.intersection(path.parts)) or path.name.startswith("test_") or ".test." in path.name or ".spec." in path.name
+              key = "tests" if test else "application" if path.parts[0] in {"backend", "core", "frontend", "worker"} else "support"
+              counts[key] += len(path.read_bytes().splitlines())
+          print(f"Application: {counts['application']:,}; non-test total: {counts['application'] + counts['support']:,}; tests: {counts['tests']:,}")
+          PY
       - run: uv sync --frozen --dev
       - run: uv run ruff check .
       - run: uv run mypy backend core worker
       # Integration tests run once, on the independently migrated release DB.
-      - name: Prepare schema for unit checks and database benchmarks
+      - name: Prepare schema for unit checks
         run: uv run alembic upgrade head
       - run: uv run pytest tests/unit
-      - name: S14 PostgreSQL EXPLAIN ANALYZE profile
-        run: |
-          uv run python -m benchmarks.db_query_plans \
-            --rows 10000 --output /tmp/udg-db-query-plans.json
-      - name: Save query plans for review
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: postgis-query-plans
-          path: /tmp/udg-db-query-plans.json
-          if-no-files-found: ignore
-          retention-days: 14
-      - name: S14 raster peak RSS and GDAL window profile
-        run: |
-          uv run python -m benchmarks.raster_memory_reference \
-            --width 2048 --height 2048 --tile-size 256 \
-            --gdal-cache-mb 64 --output /tmp/udg-raster-memory.json
-      - name: Save raster memory evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: raster-memory-profile
-          path: /tmp/udg-raster-memory.json
-          if-no-files-found: ignore
-          retention-days: 14
       - name: Road reference benchmark
         run: uv run python -m benchmarks.road_network_reference
-      - name: S14 road hotpath multi-scale evidence
-        run: |
-          uv run python -m benchmarks.road_hotpath_profile \
-            --grid-sizes 8 16 32 --repetitions 2 \
-            --snap-queries 128 --path-queries 32 \
-            --output /tmp/udg-road-hotpath-profile.json
-      - name: Upload road hotpath evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: road-hotpath-profile
-          path: /tmp/udg-road-hotpath-profile.json
-          if-no-files-found: ignore
-          retention-days: 14
       - name: Block parcel reference benchmark
         run: uv run python -m benchmarks.block_parcel_reference
       - name: Building reference benchmark
         run: uv run python -m benchmarks.building_reference --building-counts 1000 10000
       - name: Infrastructure reference benchmark
         run: uv run python -m benchmarks.infrastructure_reference
-      - name: S14 building and infrastructure hotspot evidence
-        run: |
-          uv run python -m benchmarks.placement_hotpath_profile \
-            --building-counts 1000 3000 \
-            --infrastructure-scales 32x8 64x16 \
-            --repetitions 2 \
-            --output /tmp/udg-placement-hotspot-profile.json
-      - name: Upload building and infrastructure hotspot evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: placement-hotspot-profile
-          path: /tmp/udg-placement-hotspot-profile.json
-          if-no-files-found: ignore
-          retention-days: 14
-      - name: S14 composite territory 25 and 100 km2 profiles
-        run: |
-          uv run python -m benchmarks.territory_composite_profile \
-            --area-km2 25 --output /tmp/udg-territory-25km2.json
-          uv run python -m benchmarks.territory_composite_profile \
-            --area-km2 100 --output /tmp/udg-territory-100km2.json
-      - name: Upload S14 composite territory evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: territory-composite-25-100
-          path: |
-            /tmp/udg-territory-25km2.json
-            /tmp/udg-territory-100km2.json
-          if-no-files-found: ignore
-          retention-days: 14
       - name: Migration smoke
         run: |
           uv run alembic upgrade head
@@ -317,18 +253,8 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
-      redis:
-        image: redis:7-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 20
     env:
       DATABASE_URL: postgresql+psycopg://urban:urban@127.0.0.1:5432/urban_generator_release_gate
-      REDIS_URL: redis://127.0.0.1:6379/0
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -423,7 +349,11 @@ jobs:
         working-directory: frontend
         run: |
           npm ci --no-audit --no-fund
-          npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.56.1
+          # Do not re-resolve the application's locked Vite/Rollup tree.
+          npm install --prefix "$RUNNER_TEMP/udg-playwright" --no-audit --no-fund @playwright/test@1.56.1
+          mkdir -p node_modules/@playwright
+          ln -s "$RUNNER_TEMP/udg-playwright/node_modules/@playwright/test" node_modules/@playwright/test
+          ln -s "$RUNNER_TEMP/udg-playwright/node_modules/.bin/playwright" node_modules/.bin/playwright
           npx playwright install --with-deps chromium
       - name: Browser create/upload/run/inspect/compare/export
         working-directory: frontend
@@ -443,7 +373,7 @@ jobs:
         if: failure()
         run: |
           docker compose ps || true
-          docker compose logs --tail=120 api dispatcher worker-ingest worker-generation worker-export || true
+          docker compose logs --tail=120 api worker || true
       - name: Stop isolated stack
         if: always()
         run: docker compose down -v
@@ -454,9 +384,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Prepare environment
         run: cp .env.example .env
-      - name: Verify local database and Redis ports are not published
+      - name: Verify PostgreSQL is private and no Redis service exists
         run: |
-          docker compose config --format json | python -c 'import json, sys; s=json.load(sys.stdin)["services"]; assert not s["db"].get("ports"); assert not s["redis"].get("ports")'
+          docker compose config --format json | python -c 'import json, sys; s=json.load(sys.stdin)["services"]; assert not s["db"].get("ports"); assert "redis" not in s and "dispatcher" not in s'
       - name: Build and start complete stack (same readiness gate as Windows launcher)
         run: docker compose up -d --build --wait --wait-timeout 300
       - name: Wait for API readiness
@@ -465,30 +395,27 @@ jobs:
       - name: Wait for frontend
         run: |
           timeout 180 bash -c 'until curl -fsS http://127.0.0.1:5173/ >/dev/null; do sleep 3; done'
-      - name: Verify all queue workers survive startup
+      - name: Verify worker survives startup
         run: |
           sleep 12
           docker compose ps
-          test -z "$(docker compose --profile legacy-recovery ps -a -q worker-legacy)"
-          test "$(docker compose ps -a --services | wc -l)" -eq 9
-          docker compose logs --tail=35 worker-ingest worker-generation worker-export dispatcher
-          for service in worker-ingest worker-generation worker-export dispatcher; do
-            cid=$(docker compose ps -q "$service")
-            test -n "$cid"
-            state=$(docker inspect -f '{{.State.Status}}' "$cid")
-            restarts=$(docker inspect -f '{{.RestartCount}}' "$cid")
-            test "$state" = running
-            test "$restarts" -eq 0
-            if [ "$service" != dispatcher ]; then
-              test "$(docker inspect -f '{{.State.Health.Status}}' "$cid")" = healthy
-            fi
+          test "$(docker compose ps -a --services | wc -l)" -eq 5
+          backend_image=$(docker inspect -f '{{.Image}}' "$(docker compose ps -aq migrate)")
+          for service in api worker; do
+            test "$(docker inspect -f '{{.Image}}' "$(docker compose ps -q "$service")")" = "$backend_image"
           done
+          docker compose logs --tail=35 worker
+          cid=$(docker compose ps -q worker)
+          test -n "$cid"
+          test "$(docker inspect -f '{{.State.Status}}' "$cid")" = running
+          test "$(docker inspect -f '{{.RestartCount}}' "$cid")" -eq 0
+          test "$(docker inspect -f '{{.State.Health.Status}}' "$cid")" = healthy
       - name: Startup diagnostics
         if: failure()
         run: |
           docker compose ps -a
-          docker compose logs --tail 60 worker-ingest worker-generation worker-export dispatcher api migrate
-          for cid in $(docker compose ps -aq worker-ingest worker-generation worker-export); do
+          docker compose logs --tail 60 worker api migrate
+          for cid in $(docker compose ps -aq worker); do
             docker inspect -f '{{json .State.Health}}' "$cid"
           done
       - name: Inspect stack

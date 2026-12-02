@@ -1,19 +1,12 @@
 import { resolveMapRunId } from './compareSelection'
 import { useLayerVisibility } from './layerVisibility'
-import { setSourceData } from './mapLayerAdapter'
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { useRunViewport } from './useRunViewport'
+import { useEffect, useMemo, useState, type ChangeEvent } from 'react'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 
-import {
-  EMPTY_FEATURE_COLLECTION,
-  bboxParam,
-  viewportBounds,
-  type GeoJsonFeatureCollection,
-} from './sourceLayers'
+import type { MapRunSummary } from './sourceLayers'
 
 const VIEWPORT_LIMIT = 1500
-const GENERATED_SOURCE_ID = 'roads-ui-generated-source'
-const GENERATED_LAYER_ID = 'roads-ui-generated-line'
 
 const ROAD_LEGEND = [
   { value: 'arterial', label: 'Arterial', color: '#34495e' },
@@ -21,19 +14,6 @@ const ROAD_LEGEND = [
   { value: 'local', label: 'Local', color: '#94a6b2' },
 ] as const
 
-type LoadStatus = 'idle' | 'loading' | 'ready' | 'error'
-
-type RoadRunSummary = {
-  id: string
-  project_id: string
-  status: string
-  mode: string
-  seed: number
-  working_srid: number
-  generated_road_count: number
-  created_at: string
-  finished_at: string | null
-}
 
 type RoadGraphDiagnostics = {
   run_id: string
@@ -48,62 +28,16 @@ type RoadGraphDiagnostics = {
   origin_counts: Record<string, number>
 }
 
-type GeneratedRoadResponse = GeoJsonFeatureCollection & {
-  project_id: string
-  run_id: string
-  query_bbox: [number, number, number, number]
-  geojson_crs: 'EPSG:4326'
-  working_srid: number
-  limit: number
-  truncated: boolean
-}
-
 type RoadsPanelProps = {
   apiBase: string
   map: MapLibreMap | null
   projectId: string | null
   pinnedRunId: string | null
+  runs: readonly MapRunSummary[]
+  onMapRunChange: (runId: string | null) => void
 }
 
-function ensureRoadLayers(map: MapLibreMap): void {
-  if (!map.getSource(GENERATED_SOURCE_ID)) {
-    map.addSource(GENERATED_SOURCE_ID, { type: 'geojson', data: EMPTY_FEATURE_COLLECTION })
-  }
-  if (!map.getLayer(GENERATED_LAYER_ID)) {
-    map.addLayer({
-      id: GENERATED_LAYER_ID,
-      type: 'line',
-      source: GENERATED_SOURCE_ID,
-      paint: {
-        'line-color': [
-          'match',
-          ['get', 'road_class'],
-          'arterial',
-          '#34495e',
-          'collector',
-          '#607d8b',
-          'local',
-          '#94a6b2',
-          '#758596',
-        ],
-        'line-width': [
-          'match',
-          ['get', 'road_class'],
-          'arterial',
-          3.4,
-          'collector',
-          2.5,
-          'local',
-          1.4,
-          1.8,
-        ],
-        'line-opacity': 0.92,
-      },
-    })
-  }
-}
-
-function formatRun(run: RoadRunSummary): string {
+function formatRun(run: MapRunSummary): string {
   return `${run.id.slice(0, 8)} · ${run.status} · ${run.generated_road_count} edges`
 }
 
@@ -117,95 +51,31 @@ export function RoadsPanel({
   map,
   projectId,
   pinnedRunId,
+  runs,
+  onMapRunChange,
 }: RoadsPanelProps) {
-  const abortRef = useRef<AbortController | null>(null)
-  const diagnosticsAbortRef = useRef<AbortController | null>(null)
-  const [runs, setRuns] = useState<RoadRunSummary[]>([])
-  const [localRunId, setSelectedRunId] = useState('')
-  const selectedRunId = resolveMapRunId(runs, localRunId, pinnedRunId)
+  const selectedRunId = resolveMapRunId(runs, pinnedRunId)
   const [generatedVisible, setGeneratedVisible] = useLayerVisibility('generated.roads')
-  const [generatedCount, setGeneratedCount] = useState(0)
-  const [generatedTruncated, setGeneratedTruncated] = useState(false)
   const [diagnostics, setDiagnostics] = useState<RoadGraphDiagnostics | null>(null)
-  const [loadStatus, setLoadStatus] = useState<LoadStatus>('idle')
-  const [loadMessage, setLoadMessage] = useState('Выберите контекст проекта.')
 
   const selectedRun = useMemo(
     () => runs.find((run) => run.id === selectedRunId) ?? null,
     [runs, selectedRunId],
   )
 
-  useEffect(() => {
-    abortRef.current?.abort()
-    diagnosticsAbortRef.current?.abort()
-    if (!map) return
-    setSourceData(map, GENERATED_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
-  }, [map, pinnedRunId])
-
-  useEffect(() => {
-    if (!map) return
-    ensureRoadLayers(map)
-  }, [map])
-
-  useEffect(() => {
-    if (!map) return
-    ensureRoadLayers(map)
-    map.setLayoutProperty(
-      GENERATED_LAYER_ID,
-      'visibility',
-      generatedVisible ? 'visible' : 'none',
-    )
-  }, [generatedVisible, map])
-
-  useEffect(() => {
-    if (!projectId) {
-      setRuns([])
-      setSelectedRunId('')
-      setDiagnostics(null)
-      return
-    }
-
-    const controller = new AbortController()
-    void fetch(`${apiBase}/projects/${encodeURIComponent(projectId)}/road-runs`, {
-      signal: controller.signal,
+  const { count: generatedCount, truncated: generatedTruncated, loadStatus, loadMessage } =
+    useRunViewport({
+      apiBase, map, projectId, runId: selectedRunId, layer: 'generated.roads',
+      visible: generatedVisible, limit: VIEWPORT_LIMIT,
     })
-      .then(async (response) => {
-        if (!response.ok) {
-          throw new Error(`road runs: HTTP ${response.status} ${await response.text()}`)
-        }
-        return (await response.json()) as RoadRunSummary[]
-      })
-      .then((nextRuns) => {
-        if (controller.signal.aborted) return
-        setRuns(nextRuns)
-        const requested = new URLSearchParams(window.location.search).get('road_run_id') ?? ''
-        setSelectedRunId((current) => {
-          if (nextRuns.some((run) => run.id === requested)) return requested
-          if (nextRuns.some((run) => run.id === current)) return current
-          return (
-            nextRuns.find((run) => run.generated_road_count > 0)?.id ?? nextRuns[0]?.id ?? ''
-          )
-        })
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return
-        setRuns([])
-        setSelectedRunId('')
-        setDiagnostics(null)
-        setLoadStatus('error')
-        setLoadMessage(error instanceof Error ? error.message : String(error))
-      })
-
-    return () => controller.abort()
-  }, [apiBase, projectId, pinnedRunId])
+  const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null)
 
   useEffect(() => {
-    diagnosticsAbortRef.current?.abort()
     setDiagnostics(null)
+    setDiagnosticsError(null)
     if (!projectId || !selectedRunId) return
 
     const controller = new AbortController()
-    diagnosticsAbortRef.current = controller
     const url =
       `${apiBase}/projects/${encodeURIComponent(projectId)}` +
       `/road-runs/${encodeURIComponent(selectedRunId)}/diagnostics`
@@ -221,100 +91,14 @@ export function RoadsPanel({
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
-        setLoadStatus('error')
-        setLoadMessage(error instanceof Error ? error.message : String(error))
+        setDiagnosticsError(error instanceof Error ? error.message : String(error))
       })
 
     return () => controller.abort()
   }, [apiBase, projectId, selectedRunId])
 
-  const loadViewport = useCallback(async () => {
-    if (!map || !projectId) {
-      setLoadStatus('idle')
-      setLoadMessage('Выберите контекст проекта.')
-      return
-    }
-    ensureRoadLayers(map)
-    abortRef.current?.abort()
-    const controller = new AbortController()
-    abortRef.current = controller
-
-    const bounds = map.getBounds()
-    const bbox = bboxParam(
-      viewportBounds(
-        bounds.getWest(),
-        bounds.getSouth(),
-        bounds.getEast(),
-        bounds.getNorth(),
-      ),
-    )
-    setLoadStatus('loading')
-    setLoadMessage('Загружаю road network для текущего viewport…')
-
-    try {
-      let nextGeneratedCount = 0
-      let nextGeneratedTruncated = false
-
-      if (generatedVisible && selectedRunId) {
-        const generatedUrl =
-          `${apiBase}/projects/${encodeURIComponent(projectId)}` +
-          `/road-runs/${encodeURIComponent(selectedRunId)}/roads/geojson` +
-          `?bbox=${encodeURIComponent(bbox)}&limit=${VIEWPORT_LIMIT}`
-        const response = await fetch(generatedUrl, { signal: controller.signal })
-        if (!response.ok) {
-          throw new Error(
-            `generated roads: HTTP ${response.status} ${await response.text()}`,
-          )
-        }
-        const generated = (await response.json()) as GeneratedRoadResponse
-        if (controller.signal.aborted) return
-        setSourceData(map, GENERATED_SOURCE_ID, generated)
-        nextGeneratedCount = generated.features.length
-        nextGeneratedTruncated = generated.truncated
-      } else {
-        setSourceData(map, GENERATED_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
-      }
-
-      if (controller.signal.aborted) return
-      setGeneratedCount(nextGeneratedCount)
-      setGeneratedTruncated(nextGeneratedTruncated)
-      setLoadStatus('ready')
-      setLoadMessage(
-        selectedRunId
-          ? `Viewport: generated ${nextGeneratedCount}; source roads управляются Layer tree.`
-          : 'Generated run отсутствует; source roads управляются Layer tree.',
-      )
-    } catch (error: unknown) {
-      if (controller.signal.aborted) return
-      setLoadStatus('error')
-      setLoadMessage(error instanceof Error ? error.message : String(error))
-    }
-  }, [
-    apiBase,
-    generatedVisible,
-    map,
-    projectId,
-    selectedRunId,
-  ])
-
-  useEffect(() => {
-    if (!map) return
-    const handleMoveEnd = () => void loadViewport()
-    map.on('moveend', handleMoveEnd)
-    void loadViewport()
-    return () => {
-      map.off('moveend', handleMoveEnd)
-      abortRef.current?.abort()
-    }
-  }, [loadViewport, map])
-
   function changeRun(event: ChangeEvent<HTMLSelectElement>): void {
-    const runId = event.target.value
-    setSelectedRunId(runId)
-    const url = new URL(window.location.href)
-    if (runId) url.searchParams.set('road_run_id', runId)
-    else url.searchParams.delete('road_run_id')
-    window.history.replaceState({}, '', url)
+    onMapRunChange(event.target.value || null)
   }
 
   return (
@@ -329,9 +113,8 @@ export function RoadsPanel({
 
       <label className="roads-select">
         <span>Generated run</span>
-        <select value={selectedRunId} onChange={changeRun} disabled={pinnedRunId !== null || !projectId || runs.length === 0}>
-          {pinnedRunId !== null && !selectedRunId && <option value="">Нет road результатов для выбранного run</option>}
-          {runs.length === 0 && <option value="">Нет persisted road runs</option>}
+        <select value={selectedRunId} onChange={changeRun} disabled={!projectId || runs.length === 0}>
+          {!selectedRunId && <option value="">{pinnedRunId ? 'Нет результатов для выбранного запуска' : runs.length ? 'Выберите запуск для всей карты' : 'Нет запусков'}</option>}
           {runs.map((run) => (
             <option value={run.id} key={run.id}>
               {formatRun(run)}
@@ -404,7 +187,7 @@ export function RoadsPanel({
         </p>
       )}
 
-      <div className={`load-state load-state-${loadStatus}`}>{loadMessage}</div>
+      <div className={`load-state load-state-${diagnosticsError ? 'error' : loadStatus}`}>{diagnosticsError ?? loadMessage}</div>
       {generatedTruncated && (
         <p className="warning-text">
           Roads viewport достиг limit ({VIEWPORT_LIMIT}); приблизьте карту.

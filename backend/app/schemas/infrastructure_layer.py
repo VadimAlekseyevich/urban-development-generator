@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -66,50 +66,3 @@ class InfrastructureMetricsResponse(BaseModel):
     raw_metrics: list[InfrastructureRawMetricResponse]
     diagnostics: dict[str, int]
     facility_accessibility: list[InfrastructureFacilityAccessibilityResponse]
-
-
-class InfrastructureGeoJSONFeature(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    type: Literal["Feature"]
-    id: uuid.UUID
-    origin: Literal["existing", "generated"]
-    geometry: dict[str, Any]
-    properties: dict[str, Any]
-
-
-class InfrastructureGeoJSONResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    type: Literal["FeatureCollection"]
-    project_id: uuid.UUID
-    run_id: uuid.UUID
-    query_bbox: tuple[float, float, float, float]
-    geojson_crs: Literal["EPSG:4326"]
-    working_srid: int = Field(gt=0)
-    limit: int = Field(ge=1)
-    truncated: bool
-    features: list[InfrastructureGeoJSONFeature]
-
-
-class InfrastructureDemandGeoJSONFeature(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    type: Literal["Feature"]
-    id: uuid.UUID
-    geometry: dict[str, Any]
-    properties: dict[str, Any]
-
-
-class InfrastructureDemandGeoJSONResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    type: Literal["FeatureCollection"]
-    project_id: uuid.UUID
-    run_id: uuid.UUID
-    query_bbox: tuple[float, float, float, float]
-    geojson_crs: Literal["EPSG:4326"]
-    working_srid: int = Field(gt=0)
-    limit: int = Field(ge=1)
-    truncated: bool
-    features: list[InfrastructureDemandGeoJSONFeature]

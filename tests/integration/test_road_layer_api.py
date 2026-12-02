@@ -172,7 +172,7 @@ def test_road_runs_generated_geojson_and_diagnostics_are_project_scoped() -> Non
     )
 
     client = TestClient(app)
-    runs_response = client.get(f"/api/v1/projects/{project_id}/road-runs")
+    runs_response = client.get(f"/api/v1/projects/{project_id}/map-runs")
     assert runs_response.status_code == 200
     runs = runs_response.json()
     assert {item["id"] for item in runs} == {str(run_id), str(empty_run_id)}
@@ -181,15 +181,15 @@ def test_road_runs_generated_geojson_and_diagnostics_are_project_scoped() -> Non
     assert counts[str(empty_run_id)] == 0
 
     roads_response = client.get(
-        f"/api/v1/projects/{project_id}/road-runs/{run_id}/roads/geojson",
-        params={"bbox": "-0.2,51.45,0.0,51.6", "limit": 10},
+        f"/api/v1/projects/{project_id}/vector-layers/generated.roads/geojson",
+        params={"run_id": str(run_id), "bbox": "-0.2,51.45,0.0,51.6", "limit": 10},
     )
     assert roads_response.status_code == 200
     body = roads_response.json()
     assert body["type"] == "FeatureCollection"
     assert body["project_id"] == str(project_id)
     assert body["run_id"] == str(run_id)
-    assert body["geojson_crs"] == "EPSG:4326"
+    assert body["presentation_crs"] == "EPSG:4326"
     assert body["working_srid"] == WORKING_SRID
     assert body["truncated"] is False
     assert len(body["features"]) == 2
@@ -214,12 +214,12 @@ def test_road_runs_generated_geojson_and_diagnostics_are_project_scoped() -> Non
     assert diagnostics["class_counts"] == {"collector": 1, "local": 2}
 
     mismatch = client.get(
-        f"/api/v1/projects/{project_id}/road-runs/{other_run_id}/roads/geojson",
-        params={"bbox": "-0.2,51.45,0.0,51.6"},
+        f"/api/v1/projects/{project_id}/vector-layers/generated.roads/geojson",
+        params={"run_id": str(other_run_id), "bbox": "-0.2,51.45,0.0,51.6"},
     )
     assert mismatch.status_code == 404
 
-    missing_project = client.get(f"/api/v1/projects/{uuid.uuid4()}/road-runs")
+    missing_project = client.get(f"/api/v1/projects/{uuid.uuid4()}/map-runs")
     assert missing_project.status_code == 404
 
 
@@ -227,7 +227,7 @@ def test_generated_road_geojson_rejects_invalid_bbox() -> None:
     project_id = _create_project("Invalid road bbox")
     run_id = _create_run(project_id=project_id, seed=51)
     response = TestClient(app).get(
-        f"/api/v1/projects/{project_id}/road-runs/{run_id}/roads/geojson",
-        params={"bbox": "bad"},
+        f"/api/v1/projects/{project_id}/vector-layers/generated.roads/geojson",
+        params={"run_id": str(run_id), "bbox": "bad"},
     )
     assert response.status_code == 422

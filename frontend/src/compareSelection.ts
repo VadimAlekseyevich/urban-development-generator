@@ -29,13 +29,12 @@ export function moveBaselineFirst(
  * A compare map pin is authoritative for EVERY generated layer. If one
  * layer has no persisted read model for that run, show nothing rather
  * than silently switching that layer to a different generation run.
- * null means independent legacy panel selection.
+ * null means only the original territory is selected.
  */
 export function resolveMapRunId<T extends { id: string }>(
   available: readonly T[],
-  localRunId: string,
   pinnedRunId: string | null,
 ): string {
-  if (pinnedRunId === null) return localRunId
+  if (pinnedRunId === null) return ''
   return available.some((run) => run.id === pinnedRunId) ? pinnedRunId : ''
 }

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -13,6 +12,7 @@ from backend.app.application.geopackage_exports import (
     MAX_GEOPACKAGE_FEATURES_PER_LAYER,
     MAX_GEOPACKAGE_TOTAL_FEATURES,
 )
+from backend.app.schemas.export_job import ExportJobRead
 
 
 class GeoPackageExportCreate(BaseModel):
@@ -44,29 +44,9 @@ class GeoPackageLayerCountRead(BaseModel):
     feature_count: int = Field(ge=0)
 
 
-class GeoPackageExportArtifactRead(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    artifact_id: uuid.UUID
-    filename: str
-    size_bytes: int = Field(ge=0)
-    checksum: str
-    content_type: str
-
-
-class GeoPackageExportRead(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
+class GeoPackageExportRead(ExportJobRead):
     schema_version: Literal["geopackage-export-v1"]
-    job_id: uuid.UUID
-    project_id: uuid.UUID
-    status: str
-    attempt_count: int = Field(ge=0)
-    max_attempts: int = Field(gt=0)
     layer_ids: tuple[str, ...]
-    dataset_version_id: uuid.UUID | None
-    run_id: uuid.UUID | None
-    bbox: tuple[float, float, float, float]
     max_features_per_layer: int = Field(
         ge=1,
         le=MAX_GEOPACKAGE_FEATURES_PER_LAYER,
@@ -77,9 +57,3 @@ class GeoPackageExportRead(BaseModel):
     )
     layer_counts: tuple[GeoPackageLayerCountRead, ...] | None
     total_feature_count: int | None = Field(default=None, ge=0)
-    artifact: GeoPackageExportArtifactRead | None
-    error_class: str | None
-    error_code: str | None
-    created_at: datetime
-    started_at: datetime | None
-    finished_at: datetime | None

@@ -164,6 +164,8 @@ def test_source_geojson_keyset_is_bounded_project_version_scoped_and_render_only
     assert len(whole_data["features"]) == 3
     assert whole_data["truncated"] is False
     assert whole_data["next_after"] is None
+
+
     ids = [item["id"] for item in whole_data["features"]]
     assert ids == sorted(ids)
     assert {

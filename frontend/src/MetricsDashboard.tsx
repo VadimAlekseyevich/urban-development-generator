@@ -150,7 +150,7 @@ export function MetricsDashboard({
   const [dashboard, setDashboard] = useState<MetricDashboardResponse | null>(null)
   const [loadStatus, setLoadStatus] = useState<LoadStatus>('idle')
   const [loadMessage, setLoadMessage] = useState(
-    'Выберите проект с persisted evaluation metrics.',
+    'Выберите проект с рассчитанными показателями.',
   )
 
   const selectedRun = useMemo(
@@ -168,14 +168,14 @@ export function MetricsDashboard({
 
     if (!projectId) {
       setLoadStatus('idle')
-      setLoadMessage('Выберите проект с persisted evaluation metrics.')
+      setLoadMessage('Выберите проект с рассчитанными показателями.')
       return
     }
 
     const controller = new AbortController()
     runsAbortRef.current = controller
     setLoadStatus('loading')
-    setLoadMessage('Загружаю runs с persisted score…')
+    setLoadMessage('Загружаю результаты запусков…')
 
     void fetchMetricRuns(apiBase, projectId, controller.signal)
       .then((response) => {
@@ -194,7 +194,7 @@ export function MetricsDashboard({
         setLoadMessage(
           response.runs.length
             ? `Evaluation runs: ${response.runs.length}.`
-            : 'У проекта пока нет persisted evaluation envelope.',
+            : 'У проекта пока нет рассчитанных показателей.',
         )
       })
       .catch((error: unknown) => {
@@ -214,7 +214,7 @@ export function MetricsDashboard({
     const controller = new AbortController()
     dashboardAbortRef.current = controller
     setLoadStatus('loading')
-    setLoadMessage('Загружаю persisted metric explanation…')
+    setLoadMessage('Загружаю показатели и пояснения…')
 
     void fetchMetricDashboard(
       apiBase,
@@ -260,7 +260,7 @@ export function MetricsDashboard({
     <section className="panel metrics-dashboard">
       <div className="section-heading section-heading-row">
         <div>
-          <p className="section-kicker">S11 · Evaluation</p>
+          <p className="section-kicker">Оценка застройки</p>
           <h2>Показатели района</h2>
         </div>
         <span className="badge">
@@ -276,7 +276,7 @@ export function MetricsDashboard({
           disabled={!projectId || runs.length === 0}
         >
           {runs.length === 0 && (
-            <option value="">Нет persisted evaluation runs</option>
+            <option value="">Нет запусков с рассчитанными показателями</option>
           )}
           {runs.map((run) => (
             <option value={run.id} key={run.id}>
@@ -287,15 +287,15 @@ export function MetricsDashboard({
       </label>
       {pinnedRunId && !runs.some((run) => run.id === pinnedRunId) && (
         <p className="warning-text">
-          Выбранный для карты run отсутствует в ограниченном списке metric runs;
-          другой run не подставляется как его метрика.
+          Выбранный запуск отсутствует в списке запусков с показателями;
+          результаты другого запуска не подставляются.
         </p>
       )}
       {selectedRun && (
         <button className="button" type="button"
           aria-pressed={pinnedRunId === selectedRun.id}
           onClick={() => onMapRunChange(pinnedRunId === selectedRun.id ? null : selectedRun.id)}>
-          {pinnedRunId === selectedRun.id ? 'Открепить от карты' : 'Показать метрики этого run на карте'}
+          {pinnedRunId === selectedRun.id ? 'Открепить от карты' : 'Показать метрики этого запуска на карте'}
         </button>
       )}
 
@@ -364,7 +364,7 @@ export function MetricsDashboard({
       </div>
       {runsTruncated && (
         <p className="warning-text">
-          Показаны последние 100 runs с evaluation envelope.
+          Показаны последние 100 запусков с рассчитанными показателями.
         </p>
       )}
 
@@ -378,8 +378,8 @@ export function MetricsDashboard({
       )}
 
       <p className="helper-text">
-        Значения читаются из persisted evaluation envelope. Dashboard не
-        пересчитывает GIS, normalization или composite score.
+        Показаны сохранённые результаты. Пространственный анализ и итоговая
+        оценка повторно не рассчитываются.
       </p>
     </section>
   )

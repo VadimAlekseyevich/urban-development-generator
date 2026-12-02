@@ -85,8 +85,8 @@ test('real upload → persisted Job/Outbox → worker → ready DatasetVersion',
 
   const sourceResponse = await page.request.get(
     `http://localhost:8000/api/v1/projects/${projectId}` +
-    `/dataset-versions/${versionId}/source-layers/roads/geojson`,
-    { params: { bbox: '37.60,55.74,37.64,55.77', limit: 50 } },
+    `/vector-layers/source.roads/geojson`,
+    { params: { dataset_version_id: versionId, bbox: '37.60,55.74,37.64,55.77', limit: 50 } },
   )
   expect(sourceResponse.status()).toBe(200)
   const source = await sourceResponse.json()

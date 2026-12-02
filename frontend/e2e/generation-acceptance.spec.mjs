@@ -202,7 +202,13 @@ test('real uploads → ingest worker → ' + scenario + ' → all stages → GIS
     await page.locator('[data-map-panel="buildings"] > summary').click()
     const buildingPanel = page.locator('.buildings-panel')
     await expect(buildingPanel.locator('select')).toHaveValue(run.id)
-    await expect(buildingPanel.locator('select')).toBeDisabled()
+    await expect(buildingPanel.locator('select')).toBeEnabled()
+    await expect(buildingPanel.locator('.load-state')).toContainText(/В viewport: [1-9]/)
+    // Hiding a generated layer cancels its request; showing it reloads the same run.
+    await buildingPanel.getByRole('checkbox').uncheck()
+    await expect(buildingPanel.locator('.load-state')).toContainText('Слой скрыт.')
+    await expect(buildingPanel.locator('.badge')).toHaveText('0')
+    await buildingPanel.getByRole('checkbox').check()
     await expect(buildingPanel.locator('.load-state')).toContainText(/В viewport: [1-9]/)
     // Opening a persisted result directly must restore its development mode
     // and reload the building geometry without a second generation.
@@ -244,15 +250,13 @@ test('real uploads → ingest worker → ' + scenario + ' → all stages → GIS
   const xs = bounds.map((point) => point[0]), ys = bounds.map((point) => point[1])
   const bbox = [Math.min(...xs) - 0.001, Math.min(...ys) - 0.001,
     Math.max(...xs) + 0.001, Math.max(...ys) + 0.001].join(',')
-  const layers = [
-    ['zoning-runs', 'zones'], ['road-runs', 'roads'], ['block-runs', 'blocks'],
-    ['block-runs', 'parcels'], ['building-runs', 'buildings'],
-    ['infrastructure-runs', 'facilities'],
-  ]
+  const layers = ['zones', 'roads', 'blocks', 'parcels', 'buildings', 'facilities']
+  const viewportUrl = (runId, layer) =>
+    root + '/vector-layers/generated.' + layer + '/geojson?run_id=' + runId + '&limit=5000&bbox=' + bbox
   const geometries = new Map()
-  for (const [path, layer] of layers) {
+  for (const layer of layers) {
     const collection = await checked(await request.get(
-      root + '/' + path + '/' + run.id + '/' + layer + '/geojson?limit=5000&bbox=' + bbox,
+      viewportUrl(run.id, layer),
     ), 200)
     console.log(scenario + ' ' + layer + ': ' + collection.features.length + ' features')
     expect(collection.truncated, 'complete ' + layer + ' viewport').toBe(false)
@@ -275,7 +279,7 @@ test('real uploads → ingest worker → ' + scenario + ' → all stages → GIS
   expect(infra.read_model_version).toBe('infrastructure-ui-v1')
   const infraRaw = Object.fromEntries(infra.raw_metrics.map(row => [row.metric_id, row.scalar_value]))
   expect(infraRaw['infrastructure.unmet_demand']).toBeCloseTo(raw['infrastructure.unmet_demand'])
-  const demand = await checked(await request.get(infraRoot + '/demand/geojson?limit=5000&bbox=' + bbox), 200)
+  const demand = await checked(await request.get(viewportUrl(run.id, 'infrastructure_demand')), 200)
   expect(demand.run_id).toBe(run.id)
   expect(demand.truncated).toBe(false)
   expect(demand.features.length).toBeGreaterThan(0)
@@ -303,9 +307,9 @@ test('real uploads → ingest worker → ' + scenario + ' → all stages → GIS
       return ['succeeded', 'failed', 'cancelled'].includes(replayState.status)
     }, { timeout: 90_000, intervals: [500, 1000, 2000] }).toBe(true)
     expect(replayState.status, JSON.stringify(replayState)).toBe('succeeded')
-    for (const [path, layer] of layers) {
+    for (const layer of layers) {
       const collection = await checked(await request.get(
-        root + '/' + path + '/' + replay.id + '/' + layer + '/geojson?bbox=' + bbox,
+        viewportUrl(replay.id, layer),
       ), 200)
       expect(collection.truncated).toBe(false)
       expect(collection.features.map(feature => JSON.stringify(feature.geometry)).sort(),

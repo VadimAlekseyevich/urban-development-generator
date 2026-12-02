@@ -222,7 +222,7 @@ def test_block_parcel_runs_and_geojson_are_project_scoped() -> None:
     )
 
     client = TestClient(app)
-    runs_response = client.get(f"/api/v1/projects/{project_id}/block-runs")
+    runs_response = client.get(f"/api/v1/projects/{project_id}/map-runs")
     assert runs_response.status_code == 200
     runs = runs_response.json()
     assert {item["id"] for item in runs} == {str(run_id), str(empty_run_id)}
@@ -237,13 +237,13 @@ def test_block_parcel_runs_and_geojson_are_project_scoped() -> None:
     assert counts[str(empty_run_id)] == (0, 0)
 
     blocks_response = client.get(
-        f"/api/v1/projects/{project_id}/block-runs/{run_id}/blocks/geojson",
-        params={"bbox": "-0.2,51.45,0.0,51.6", "limit": 10},
+        f"/api/v1/projects/{project_id}/vector-layers/generated.blocks/geojson",
+        params={"run_id": str(run_id), "bbox": "-0.2,51.45,0.0,51.6", "limit": 10},
     )
     assert blocks_response.status_code == 200
     blocks = blocks_response.json()
     assert blocks["type"] == "FeatureCollection"
-    assert blocks["geojson_crs"] == "EPSG:4326"
+    assert blocks["presentation_crs"] == "EPSG:4326"
     assert blocks["working_srid"] == WORKING_SRID
     assert blocks["truncated"] is False
     assert len(blocks["features"]) == 1
@@ -255,8 +255,8 @@ def test_block_parcel_runs_and_geojson_are_project_scoped() -> None:
     assert block["properties"]["subdivision"]["parcel_count"] == 1
 
     parcels_response = client.get(
-        f"/api/v1/projects/{project_id}/block-runs/{run_id}/parcels/geojson",
-        params={"bbox": "-0.2,51.45,0.0,51.6", "limit": 10},
+        f"/api/v1/projects/{project_id}/vector-layers/generated.parcels/geojson",
+        params={"run_id": str(run_id), "bbox": "-0.2,51.45,0.0,51.6", "limit": 10},
     )
     assert parcels_response.status_code == 200
     parcels = parcels_response.json()
@@ -271,13 +271,13 @@ def test_block_parcel_runs_and_geojson_are_project_scoped() -> None:
     assert 0.0 < parcel["properties"]["buildable_ratio"] < 1.0
 
     mismatch = client.get(
-        f"/api/v1/projects/{project_id}/block-runs/{other_run_id}/blocks/geojson",
-        params={"bbox": "-0.2,51.45,0.0,51.6"},
+        f"/api/v1/projects/{project_id}/vector-layers/generated.blocks/geojson",
+        params={"run_id": str(other_run_id), "bbox": "-0.2,51.45,0.0,51.6"},
     )
     assert mismatch.status_code == 404
 
     missing_project = client.get(
-        f"/api/v1/projects/{uuid.uuid4()}/block-runs"
+        f"/api/v1/projects/{uuid.uuid4()}/map-runs"
     )
     assert missing_project.status_code == 404
 
@@ -286,7 +286,7 @@ def test_block_parcel_geojson_rejects_invalid_bbox() -> None:
     project_id = _create_project("Invalid block bbox")
     run_id = _create_run(project_id=project_id, seed=81)
     response = TestClient(app).get(
-        f"/api/v1/projects/{project_id}/block-runs/{run_id}/blocks/geojson",
-        params={"bbox": "bad"},
+        f"/api/v1/projects/{project_id}/vector-layers/generated.blocks/geojson",
+        params={"run_id": str(run_id), "bbox": "bad"},
     )
     assert response.status_code == 422

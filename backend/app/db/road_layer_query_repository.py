@@ -1,22 +1,19 @@
 from __future__ import annotations
 
 import uuid
-from typing import cast
 
-from sqlalchemy import Table, func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.application.road_layers import (
-    GeneratedRoadFeature,
     RoadDiagnosticEdge,
     RoadRunContext,
-    RoadRunSummary,
 )
-from backend.app.application.source_layers import GEOJSON_SRID, SourceLayerBbox
-from backend.app.db.geojson import json_object_or_empty, parse_geojson_geometry
-from backend.app.db.layer_queries import project_exists, run_context_row
+from backend.app.db.geojson import json_object_or_empty
+from backend.app.db.layer_queries import (
+    run_context_row,
+)
 from backend.app.models.generated_entity import GeneratedRoad
-from backend.app.models.generation_run import GenerationRun
 
 
 def _text_attribute(attributes: dict[str, object], key: str, default: str = "unknown") -> str:
@@ -42,48 +39,6 @@ class SqlAlchemyRoadLayerQueryRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
 
-    def project_exists(self, *, project_id: uuid.UUID) -> bool:
-        return project_exists(self._session, project_id)
-
-    def list_runs(self, *, project_id: uuid.UUID) -> list[RoadRunSummary]:
-        road_count = (
-            select(func.count())
-            .select_from(GeneratedRoad)
-            .where(GeneratedRoad.run_id == GenerationRun.id)
-            .correlate(GenerationRun)
-            .scalar_subquery()
-        )
-        statement = (
-            select(
-                GenerationRun.id,
-                GenerationRun.project_id,
-                GenerationRun.status,
-                GenerationRun.mode,
-                GenerationRun.seed,
-                GenerationRun.working_srid,
-                GenerationRun.created_at,
-                GenerationRun.finished_at,
-                road_count.label("generated_road_count"),
-            )
-            .where(GenerationRun.project_id == project_id)
-            .order_by(GenerationRun.created_at.desc(), GenerationRun.id.desc())
-        )
-        rows = self._session.execute(statement).mappings().all()
-        return [
-            RoadRunSummary(
-                id=row["id"],
-                project_id=row["project_id"],
-                status=row["status"],
-                mode=row["mode"],
-                seed=row["seed"],
-                working_srid=row["working_srid"],
-                generated_road_count=int(row["generated_road_count"] or 0),
-                created_at=row["created_at"],
-                finished_at=row["finished_at"],
-            )
-            for row in rows
-        ]
-
     def get_run_context(
         self,
         *,
@@ -99,47 +54,6 @@ class SqlAlchemyRoadLayerQueryRepository:
             working_srid=row["working_srid"],
             status=row["status"],
         )
-
-    def list_generated_roads(
-        self,
-        *,
-        run_id: uuid.UUID,
-        working_srid: int,
-        bbox: SourceLayerBbox,
-        limit: int,
-    ) -> list[GeneratedRoadFeature]:
-        table = cast(Table, GeneratedRoad.__table__)
-        wgs84_envelope = func.ST_MakeEnvelope(
-            bbox.west,
-            bbox.south,
-            bbox.east,
-            bbox.north,
-            GEOJSON_SRID,
-        )
-        working_envelope = func.ST_Transform(wgs84_envelope, working_srid)
-        geometry_geojson = func.ST_AsGeoJSON(
-            func.ST_Transform(table.c.geometry, GEOJSON_SRID),
-            9,
-        ).label("geometry_geojson")
-        statement = (
-            select(table.c.id, table.c.attributes_json, geometry_geojson)
-            .where(
-                table.c.run_id == run_id,
-                table.c.geometry.op("&&")(working_envelope),
-                func.ST_Intersects(table.c.geometry, working_envelope),
-            )
-            .order_by(table.c.id)
-            .limit(limit)
-        )
-        rows = self._session.execute(statement).mappings().all()
-        return [
-            GeneratedRoadFeature(
-                id=row["id"],
-                geometry=parse_geojson_geometry(row["geometry_geojson"]),
-                properties=json_object_or_empty(row["attributes_json"]),
-            )
-            for row in rows
-        ]
 
     def list_diagnostic_edges(self, *, run_id: uuid.UUID) -> list[RoadDiagnosticEdge]:
         statement = (

@@ -27,11 +27,11 @@ Response (201) includes `project_id`, `dataset_id`,
 `job_status` (initially `queued`), `attempt_count`, `max_attempts`,
 `retry_pending` and persisted error metadata.
 
-4. The operation inserts Dataset + DatasetVersion + Job + JobOutbox in
-   **one PostgreSQL transaction**, using `queue_name = "ingest"` and the
-   unchanged deterministic `dataset-version:<uuid>` job key.
-5. The dispatcher sends the task to `arq:queue:ingest`; the normal ingest
-   worker reads the immutable manifest, verifies ArtifactStore checksum,
+4. The operation inserts Dataset + DatasetVersion + Job in
+   **one PostgreSQL transaction**, using the unchanged deterministic
+   `dataset-version:<uuid>` job key.
+5. The worker selects the Job from PostgreSQL, resolves the dataset version,
+   reads the immutable manifest, verifies ArtifactStore checksum,
    normalizes features/rasters and commits only a complete, ready version.
 6. Poll `GET /api/v1/projects/{project_id}/ingests/{dataset_version_id}`;
    only a real `ready` status enables `Выбрать` on the map. The React UI
@@ -63,7 +63,7 @@ accepted as an ingest format.
 ## Verification
 
 `tests/integration/test_ingest_submission_api.py` exercises real HTTP upload,
-SQLAlchemy/JobOutbox creation, idempotency, cross-project rejection, the
+SQLAlchemy/Job creation, idempotency, cross-project rejection, the
 normal production `DatasetIngestPipeline`, PostGIS normalization and ready
 Artifact ownership. `frontend/e2e/ingest.spec.mjs` starts with a genuine
 browser multipart upload, queues a worker job, waits for the actual ready

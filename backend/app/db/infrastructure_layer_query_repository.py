@@ -1,30 +1,26 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any, cast
+from typing import cast
 
-from sqlalchemy import Table, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-from sqlalchemy.sql.elements import ColumnElement
 
 from backend.app.application.infrastructure_layers import (
     InfrastructureAgeCoverageSummary,
-    InfrastructureDemandFeature,
     InfrastructureFacilityAccessibilitySummary,
-    InfrastructureFeature,
     InfrastructureMetricsSummary,
     InfrastructureOrigin,
     InfrastructureRawMetricSummary,
     InfrastructureRunContext,
     InfrastructureRunSummary,
 )
-from backend.app.application.source_layers import GEOJSON_SRID, SourceLayerBbox
-from backend.app.db.geojson import json_object_or_empty, parse_geojson_geometry
-from backend.app.db.layer_queries import project_exists, run_context_row
-from backend.app.models.generated_entity import (
-    GeneratedBlock,
-    GeneratedInfrastructure,
+from backend.app.db.layer_queries import (
+    project_exists,
+    run_context_row,
+    run_summary_rows,
 )
+from backend.app.models.generated_entity import GeneratedInfrastructure
 from backend.app.models.generation_run import (
     GenerationRun,
     generation_run_dataset_versions,
@@ -107,23 +103,11 @@ class SqlAlchemyInfrastructureLayerQueryRepository:
             .correlate(GenerationRun)
             .scalar_subquery()
         )
-        statement = (
-            select(
-                GenerationRun.id,
-                GenerationRun.project_id,
-                GenerationRun.status,
-                GenerationRun.mode,
-                GenerationRun.seed,
-                GenerationRun.working_srid,
-                GenerationRun.created_at,
-                GenerationRun.finished_at,
-                existing_count.label("existing_facility_count"),
-                generated_count.label("generated_facility_count"),
-            )
-            .where(GenerationRun.project_id == project_id)
-            .order_by(GenerationRun.created_at.desc(), GenerationRun.id.desc())
+        rows = run_summary_rows(
+            self._session, project_id,
+            existing_count.label("existing_facility_count"),
+            generated_count.label("generated_facility_count"),
         )
-        rows = self._session.execute(statement).mappings().all()
         return [
             InfrastructureRunSummary(
                 id=row["id"],
@@ -156,18 +140,6 @@ class SqlAlchemyInfrastructureLayerQueryRepository:
             status=row["status"],
         )
 
-    def read_model_exists(self, *, run_id: uuid.UUID) -> bool:
-        raw_metrics = self._session.scalar(
-            select(GenerationRun.metrics_json).where(GenerationRun.id == run_id)
-        )
-        if not isinstance(raw_metrics, dict):
-            return False
-        payload = raw_metrics.get("infrastructure")
-        return (
-            isinstance(payload, dict)
-            and isinstance(payload.get("read_model_version"), str)
-        )
-
     def get_metrics(
         self,
         *,
@@ -194,225 +166,6 @@ class SqlAlchemyInfrastructureLayerQueryRepository:
             run_id=row["id"],
             payload=payload,
         )
-
-    def list_facilities(
-        self,
-        *,
-        run_id: uuid.UUID,
-        working_srid: int,
-        bbox: SourceLayerBbox,
-        limit: int,
-        origin: InfrastructureOrigin | None = None,
-    ) -> list[InfrastructureFeature]:
-        if origin == "existing":
-            return self._list_existing(
-                run_id=run_id,
-                working_srid=working_srid,
-                bbox=bbox,
-                limit=limit,
-            )
-        if origin == "generated":
-            return self._list_generated(
-                run_id=run_id,
-                working_srid=working_srid,
-                bbox=bbox,
-                limit=limit,
-            )
-
-        existing = self._list_existing(
-            run_id=run_id,
-            working_srid=working_srid,
-            bbox=bbox,
-            limit=limit,
-        )
-        generated = self._list_generated(
-            run_id=run_id,
-            working_srid=working_srid,
-            bbox=bbox,
-            limit=limit,
-        )
-        combined = sorted(
-            (*existing, *generated),
-            key=lambda item: (0 if item.origin == "existing" else 1, item.id),
-        )
-        return combined[:limit]
-
-    def list_demand_blocks(
-        self,
-        *,
-        run_id: uuid.UUID,
-        working_srid: int,
-        bbox: SourceLayerBbox,
-        limit: int,
-    ) -> list[InfrastructureDemandFeature]:
-        table = cast(Table, GeneratedBlock.__table__)
-        working_envelope = self._working_envelope(bbox, working_srid)
-        geometry_geojson = self._geometry_geojson(table)
-        statement = (
-            select(
-                table.c.id,
-                table.c.block_key,
-                table.c.zone_id,
-                table.c.attributes_json,
-                geometry_geojson,
-            )
-            .where(
-                table.c.run_id == run_id,
-                table.c.geometry.op("&&")(working_envelope),
-                func.ST_Intersects(table.c.geometry, working_envelope),
-            )
-            .order_by(table.c.id)
-            .limit(limit)
-        )
-        rows = self._session.execute(statement).mappings().all()
-        features: list[InfrastructureDemandFeature] = []
-        for row in rows:
-            attributes = json_object_or_empty(row["attributes_json"])
-            payload = attributes.get("infrastructure")
-            if not isinstance(payload, dict):
-                continue
-            properties = {str(key): value for key, value in payload.items()}
-            properties["block_key"] = row["block_key"]
-            zone_id = row["zone_id"]
-            properties["zone_id"] = (
-                str(zone_id) if isinstance(zone_id, uuid.UUID) else zone_id
-            )
-            features.append(
-                InfrastructureDemandFeature(
-                    id=row["id"],
-                    geometry=parse_geojson_geometry(row["geometry_geojson"]),
-                    properties=properties,
-                )
-            )
-        return features
-
-    def _list_existing(
-        self,
-        *,
-        run_id: uuid.UUID,
-        working_srid: int,
-        bbox: SourceLayerBbox,
-        limit: int,
-    ) -> list[InfrastructureFeature]:
-        table = cast(Table, SourceFacility.__table__)
-        working_envelope = self._working_envelope(bbox, working_srid)
-        geometry_geojson = self._geometry_geojson(table)
-        statement = (
-            select(
-                table.c.id,
-                table.c.dataset_version_id,
-                table.c.source_feature_id,
-                table.c.facility_class,
-                table.c.name,
-                table.c.capacity,
-                table.c.attributes_json,
-                geometry_geojson,
-            )
-            .join(
-                generation_run_dataset_versions,
-                generation_run_dataset_versions.c.dataset_version_id
-                == table.c.dataset_version_id,
-            )
-            .where(
-                generation_run_dataset_versions.c.run_id == run_id,
-                table.c.geometry.op("&&")(working_envelope),
-                func.ST_Intersects(table.c.geometry, working_envelope),
-            )
-            .order_by(table.c.id)
-            .limit(limit)
-        )
-        rows = self._session.execute(statement).mappings().all()
-        features: list[InfrastructureFeature] = []
-        for row in rows:
-            properties = json_object_or_empty(row["attributes_json"])
-            properties.update(
-                {
-                    "origin": "existing",
-                    "dataset_version_id": str(row["dataset_version_id"]),
-                    "source_feature_id": row["source_feature_id"],
-                    "facility_class": row["facility_class"],
-                    "name": row["name"],
-                    "capacity": row["capacity"],
-                }
-            )
-            features.append(
-                InfrastructureFeature(
-                    id=row["id"],
-                    origin="existing",
-                    geometry=parse_geojson_geometry(row["geometry_geojson"]),
-                    properties=properties,
-                )
-            )
-        return features
-
-    def _list_generated(
-        self,
-        *,
-        run_id: uuid.UUID,
-        working_srid: int,
-        bbox: SourceLayerBbox,
-        limit: int,
-    ) -> list[InfrastructureFeature]:
-        table = cast(Table, GeneratedInfrastructure.__table__)
-        working_envelope = self._working_envelope(bbox, working_srid)
-        geometry_geojson = self._geometry_geojson(table)
-        statement = (
-            select(
-                table.c.id,
-                table.c.candidate_id,
-                table.c.infrastructure_type_code,
-                table.c.category,
-                table.c.capacity,
-                table.c.acceptance_index,
-                table.c.geometry_kind,
-                table.c.host_building_id,
-                table.c.site_area_m2,
-                table.c.network_snapshot_id,
-                table.c.network_node_id,
-                table.c.network_snap_distance_m,
-                table.c.attributes_json,
-                geometry_geojson,
-            )
-            .where(
-                table.c.run_id == run_id,
-                table.c.geometry.op("&&")(working_envelope),
-                func.ST_Intersects(table.c.geometry, working_envelope),
-            )
-            .order_by(table.c.id)
-            .limit(limit)
-        )
-        rows = self._session.execute(statement).mappings().all()
-        features: list[InfrastructureFeature] = []
-        typed_names = (
-            "candidate_id",
-            "infrastructure_type_code",
-            "category",
-            "capacity",
-            "acceptance_index",
-            "geometry_kind",
-            "host_building_id",
-            "site_area_m2",
-            "network_snapshot_id",
-            "network_node_id",
-            "network_snap_distance_m",
-        )
-        for row in rows:
-            properties = json_object_or_empty(row["attributes_json"])
-            properties["origin"] = "generated"
-            for name in typed_names:
-                value = row[name]
-                properties[name] = (
-                    str(value) if isinstance(value, uuid.UUID) else value
-                )
-            features.append(
-                InfrastructureFeature(
-                    id=row["id"],
-                    origin="generated",
-                    geometry=parse_geojson_geometry(row["geometry_geojson"]),
-                    properties=properties,
-                )
-            )
-        return features
 
     @staticmethod
     def _metrics_summary(
@@ -569,24 +322,3 @@ class SqlAlchemyInfrastructureLayerQueryRepository:
             diagnostics=diagnostics,
             facility_accessibility=tuple(summaries),
         )
-
-    @staticmethod
-    def _working_envelope(
-        bbox: SourceLayerBbox,
-        working_srid: int,
-    ) -> ColumnElement[Any]:
-        wgs84_envelope = func.ST_MakeEnvelope(
-            bbox.west,
-            bbox.south,
-            bbox.east,
-            bbox.north,
-            GEOJSON_SRID,
-        )
-        return func.ST_Transform(wgs84_envelope, working_srid)
-
-    @staticmethod
-    def _geometry_geojson(table: Table) -> ColumnElement[Any]:
-        return func.ST_AsGeoJSON(
-            func.ST_Transform(table.c.geometry, GEOJSON_SRID),
-            9,
-        ).label("geometry_geojson")

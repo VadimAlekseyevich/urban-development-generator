@@ -1,6 +1,6 @@
 import { resolveMapRunId } from './compareSelection'
 import { useLayerVisibility } from './layerVisibility'
-import { setSourceData } from './mapLayerAdapter'
+import { installCatalogGeoJson, setSourceData } from './mapLayerAdapter'
 import {
   useCallback,
   useEffect,
@@ -23,7 +23,7 @@ import {
 } from './validationApi'
 import {
   EMPTY_FEATURE_COLLECTION,
-  viewportBounds,
+  mapViewportBounds,
 } from './sourceLayers'
 
 const SOURCE_ID = 'validation-violations'
@@ -54,100 +54,11 @@ type ViolationsPanelProps = {
   map: MapLibreMap | null
   projectId: string | null
   pinnedRunId: string | null
+  onMapRunChange: (runId: string | null) => void
 }
 
 function ensureViolationLayers(map: MapLibreMap): void {
-  if (!map.getSource(SOURCE_ID)) {
-    map.addSource(SOURCE_ID, {
-      type: 'geojson',
-      data: EMPTY_FEATURE_COLLECTION,
-    })
-  }
-
-  if (!map.getLayer(FILL_LAYER_ID)) {
-    map.addLayer({
-      id: FILL_LAYER_ID,
-      type: 'fill',
-      source: SOURCE_ID,
-      filter: ['==', ['geometry-type'], 'Polygon'],
-      paint: {
-        'fill-color': [
-          'match',
-          ['get', 'severity'],
-          'HARD',
-          '#dc2626',
-          'SOFT',
-          '#f59e0b',
-          '#64748b',
-        ],
-        'fill-opacity': 0.24,
-      },
-    })
-  }
-  if (!map.getLayer(OUTLINE_LAYER_ID)) {
-    map.addLayer({
-      id: OUTLINE_LAYER_ID,
-      type: 'line',
-      source: SOURCE_ID,
-      filter: ['==', ['geometry-type'], 'Polygon'],
-      paint: {
-        'line-color': [
-          'match',
-          ['get', 'severity'],
-          'HARD',
-          '#dc2626',
-          'SOFT',
-          '#f59e0b',
-          '#64748b',
-        ],
-        'line-width': 3,
-        'line-opacity': 0.95,
-      },
-    })
-  }
-  if (!map.getLayer(LINE_LAYER_ID)) {
-    map.addLayer({
-      id: LINE_LAYER_ID,
-      type: 'line',
-      source: SOURCE_ID,
-      filter: ['==', ['geometry-type'], 'LineString'],
-      paint: {
-        'line-color': [
-          'match',
-          ['get', 'severity'],
-          'HARD',
-          '#dc2626',
-          'SOFT',
-          '#f59e0b',
-          '#64748b',
-        ],
-        'line-width': 4,
-        'line-opacity': 0.95,
-      },
-    })
-  }
-  if (!map.getLayer(POINT_LAYER_ID)) {
-    map.addLayer({
-      id: POINT_LAYER_ID,
-      type: 'circle',
-      source: SOURCE_ID,
-      filter: ['==', ['geometry-type'], 'Point'],
-      paint: {
-        'circle-color': [
-          'match',
-          ['get', 'severity'],
-          'HARD',
-          '#dc2626',
-          'SOFT',
-          '#f59e0b',
-          '#64748b',
-        ],
-        'circle-radius': 7,
-        'circle-stroke-color': '#ffffff',
-        'circle-stroke-width': 1.5,
-      },
-    })
-  }
+  installCatalogGeoJson(map, 'validation.violations')
 }
 
 function selectionFromDetail(detail: ViolationDetail): ViolationSelection {
@@ -205,14 +116,14 @@ export function ViolationsPanel({
   map,
   projectId,
   pinnedRunId,
+  onMapRunChange,
 }: ViolationsPanelProps) {
   const runsAbortRef = useRef<AbortController | null>(null)
   const detailsAbortRef = useRef<AbortController | null>(null)
   const viewportAbortRef = useRef<AbortController | null>(null)
   const [runs, setRuns] = useState<ValidationRunSummary[]>([])
   const [runsTruncated, setRunsTruncated] = useState(false)
-  const [localRunId, setSelectedRunId] = useState('')
-  const selectedRunId = resolveMapRunId(runs, localRunId, pinnedRunId)
+  const selectedRunId = resolveMapRunId(runs, pinnedRunId)
   const [violations, setViolations] = useState<ViolationDetail[]>([])
   const [detailTotal, setDetailTotal] = useState(0)
   const [detailTruncated, setDetailTruncated] = useState(false)
@@ -268,7 +179,6 @@ export function ViolationsPanel({
     runsAbortRef.current?.abort()
     setRuns([])
     setRunsTruncated(false)
-    setSelectedRunId('')
     setViolations([])
     setSelected(null)
     if (!projectId) {
@@ -286,15 +196,6 @@ export function ViolationsPanel({
         if (controller.signal.aborted) return
         setRuns(response.runs)
         setRunsTruncated(response.truncated)
-        const requested =
-          new URLSearchParams(window.location.search).get(
-            'validation_run_id',
-          ) ?? ''
-        const next =
-          response.runs.find((run) => run.id === requested)?.id ??
-          response.runs[0]?.id ??
-          ''
-        setSelectedRunId(next)
         setLoadStatus('ready')
         setLoadMessage(
           response.runs.length
@@ -353,13 +254,7 @@ export function ViolationsPanel({
     viewportAbortRef.current?.abort()
     const controller = new AbortController()
     viewportAbortRef.current = controller
-    const bounds = map.getBounds()
-    const viewport = viewportBounds(
-      bounds.getWest(),
-      bounds.getSouth(),
-      bounds.getEast(),
-      bounds.getNorth(),
-    )
+    const viewport = mapViewportBounds(map)
     try {
       const response = await fetchViolationGeoJSON(
         apiBase,
@@ -433,12 +328,7 @@ export function ViolationsPanel({
   }, [map])
 
   function changeRun(event: ChangeEvent<HTMLSelectElement>): void {
-    const runId = event.target.value
-    setSelectedRunId(runId)
-    const url = new URL(window.location.href)
-    if (runId) url.searchParams.set('validation_run_id', runId)
-    else url.searchParams.delete('validation_run_id')
-    window.history.replaceState({}, '', url)
+    onMapRunChange(event.target.value || null)
   }
 
   return (
@@ -456,14 +346,9 @@ export function ViolationsPanel({
         <select
           value={selectedRunId}
           onChange={changeRun}
-          disabled={pinnedRunId !== null || !projectId || runs.length === 0}
+          disabled={!projectId || runs.length === 0}
         >
-          {pinnedRunId !== null && !selectedRunId && (
-            <option value="">Нет validation результатов для run</option>
-          )}
-          {runs.length === 0 && (
-            <option value="">Нет persisted validation runs</option>
-          )}
+          {!selectedRunId && <option value="">{pinnedRunId ? 'Нет результатов для выбранного запуска' : runs.length ? 'Выберите запуск для всей карты' : 'Нет запусков'}</option>}
           {runs.map((run) => (
             <option value={run.id} key={run.id}>
               {formatRun(run)}

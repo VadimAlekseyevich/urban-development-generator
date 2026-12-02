@@ -12,11 +12,12 @@ import numpy as np
 import pyogrio
 from shapely.geometry import shape
 
+from backend.app.application.export_jobs import ExportJobContext
 from backend.app.application.geopackage_exports import (
     GEOPACKAGE_EXPORT_CONTENT_TYPE,
     GEOPACKAGE_EXPORT_SCHEMA_VERSION,
-    GeoPackageExportJobContext,
     GeoPackageExportPipelineResult,
+    GeoPackageExportSpec,
     GeoPackageLayerCount,
     geopackage_export_filename,
     geopackage_layer_name,
@@ -36,7 +37,7 @@ class GeoPackageExportPageReader(Protocol):
     def get_page(
         self,
         *,
-        context: GeoPackageExportJobContext,
+        context: ExportJobContext[GeoPackageExportSpec],
         layer_id: str,
         after: uuid.UUID | None,
         limit: int,
@@ -57,7 +58,7 @@ class StreamingGeoPackageExportPipeline:
 
     def execute(
         self,
-        context: GeoPackageExportJobContext,
+        context: ExportJobContext[GeoPackageExportSpec],
     ) -> GeoPackageExportPipelineResult:
         filename = geopackage_export_filename(context.job_id)
         key = f"exports/{context.project_id}/{context.job_id}/{filename}"
@@ -121,7 +122,7 @@ class StreamingGeoPackageExportPipeline:
         self,
         path: Path,
         *,
-        context: GeoPackageExportJobContext,
+        context: ExportJobContext[GeoPackageExportSpec],
     ) -> tuple[GeoPackageLayerCount, ...]:
         total_count = 0
         counts: list[GeoPackageLayerCount] = []
@@ -294,7 +295,7 @@ def _inspect_ready_artifact(
     store: ArtifactStore,
     stat: ArtifactStat,
     *,
-    context: GeoPackageExportJobContext,
+    context: ExportJobContext[GeoPackageExportSpec],
 ) -> tuple[GeoPackageLayerCount, ...]:
     filename = geopackage_export_filename(context.job_id)
     with tempfile.TemporaryDirectory(prefix="urban-gpkg-recover-") as directory:

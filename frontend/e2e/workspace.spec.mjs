@@ -54,7 +54,7 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
 
   // Reload exercises permalink restoration and refreshes the project boundary.
   const roadResponse = page.waitForResponse((response) =>
-    response.url().includes('/source-layers/roads/geojson') &&
+    response.url().includes('/vector-layers/source.roads/geojson') &&
     response.url().includes(fixture.version_id) && response.status() === 200,
   )
   await page.reload()
@@ -141,7 +141,8 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
   const landuseInput = inputs.getByRole('checkbox', { name: /landuse.*ready/ })
   await roadsInput.check()
   const landuseResponse = page.waitForResponse(response => response.ok() &&
-    response.url().includes(fixture.landuse_version_id + '/source-layers/landuse/geojson'))
+    response.url().includes('/vector-layers/source.landuse/geojson') &&
+    new URL(response.url()).searchParams.get('dataset_version_id') === fixture.landuse_version_id)
   await landuseInput.check()
   await landuseResponse
   await expect(inputs.locator('legend')).toContainText('2/32')
@@ -190,10 +191,17 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
   await page.locator('[data-map-panel="validation"] > summary').click()
   const validationPanel = page.locator('.violations-panel')
   await expect(validationPanel.locator('select')).toHaveValue(fixture.failed_run_id)
-  await expect(validationPanel.locator('select')).toBeDisabled()
+  await expect(validationPanel.locator('select')).toBeEnabled()
   await expect(validationPanel.locator('.violations-list')).toContainText('roads.disconnected_components')
   await expect(validationPanel).toContainText(fixture.failed_run_id.slice(0, 8))
   expect(new URL(page.url()).searchParams.get('map_run_id')).toBe(fixture.failed_run_id)
+
+  // Selecting a result in one map panel changes the owner of the whole map.
+  await validationPanel.locator('select').selectOption(fixture.run_ids[0])
+  await expect(page.locator('.workspace-context-summary')).toContainText(fixture.run_ids[0].slice(0, 8))
+  await expect(page.locator('.roads-select select')).toHaveValue(fixture.run_ids[0])
+  await expect(page.locator('.buildings-select select')).toHaveValue(fixture.run_ids[0])
+  expect(new URL(page.url()).searchParams.get('map_run_id')).toBe(fixture.run_ids[0])
 
   // Compare two persisted, canonical successful runs without any response mocks.
   await page.getByRole('button', { name: 'Анализ' }).click()

@@ -1,3 +1,5 @@
+import type { Map as MapLibreMap, MapGeoJSONFeature } from 'maplibre-gl'
+
 export type SourceLayerApiName = 'roads' | 'buildings' | 'water' | 'landuse' | 'facilities' | 'constraints'
 export type SourceLayerKey = 'boundary' | SourceLayerApiName
 
@@ -24,15 +26,23 @@ export type GeoJsonFeatureCollection = {
   features: GeoJsonFeature[]
 }
 
-export type SourceLayerResponse = GeoJsonFeatureCollection & {
+export type LayerRunSummary = {
+  id: string
   project_id: string
-  dataset_version_id: string
-  layer: SourceLayerApiName
-  query_bbox: [number, number, number, number]
-  geojson_crs: 'EPSG:4326'
+  status: string
+  mode: string
+  seed: number
   working_srid: number
-  limit: number
-  truncated: boolean
+  created_at: string
+  finished_at: string | null
+}
+
+export type MapRunSummary = LayerRunSummary & {
+  zone_count: number
+  generated_road_count: number
+  generated_block_count: number
+  generated_parcel_count: number
+  generated_building_count: number
 }
 
 export type ProjectBoundaryResponse = {
@@ -87,6 +97,28 @@ export function viewportBounds(
 
 export function bboxParam(bounds: Bounds): string {
   return bounds.map((value) => Number(value.toFixed(6))).join(',')
+}
+
+export function mapViewportBounds(map: Pick<MapLibreMap, 'getBounds'>): Bounds {
+  const bounds = map.getBounds()
+  return viewportBounds(bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth())
+}
+
+export function mapViewportBbox(map: Pick<MapLibreMap, 'getBounds'>): string {
+  return bboxParam(mapViewportBounds(map))
+}
+
+export function mapGeoJsonFeature(
+  feature: MapGeoJSONFeature, ...fallbackKeys: string[]
+): GeoJsonFeature {
+  const properties = feature.properties ?? {}
+  const fallback = fallbackKeys.map(key => properties[key]).find(value => value != null)
+  return {
+    type: 'Feature',
+    id: String(feature.id ?? fallback ?? feature.layer.id),
+    geometry: feature.geometry as GeoJsonGeometry,
+    properties: { ...properties },
+  }
 }
 
 export function featureCollectionOf(feature: GeoJsonFeature | null): GeoJsonFeatureCollection {

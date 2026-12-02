@@ -16,7 +16,6 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
-from arq import Retry
 from geoalchemy2.elements import WKTElement
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
@@ -58,6 +57,7 @@ from scripts.generation_console import read_report, terminal_run_ids
 from worker.tasks import (
     GenerationTaskConfigurationError,
     GenerationTaskFailed,
+    TaskRetry,
     run_generation,
 )
 
@@ -479,7 +479,7 @@ def test_worker_assembly_failure_is_committed_without_stage_success(tmp_path: Pa
 def test_missing_production_runtime_persists_terminal_config_failure() -> None:
     run_id, job_id, _ = _setup()
 
-    # This is the actual unconfigured ARQ task context used in Compose, not a
+    # This is the actual unconfigured worker task context used in Compose, not a
     # fixture-provided runtime. Never leave accepted runs stuck in queued.
     with pytest.raises(GenerationTaskConfigurationError, match="generation_runtime_factory"):
         asyncio.run(run_generation({}, str(run_id)))
@@ -719,7 +719,7 @@ def test_worker_retries_stage_free_transient_attempts_with_db_backoff(
         )
 
     for number, delay in ((1, 30), (2, 60)):
-        with pytest.raises(Retry):
+        with pytest.raises(TaskRetry):
             attempt()
         run, job, rows = _persisted(run_id, job_id)
         assert run.status == job.status == "queued"
@@ -763,7 +763,7 @@ def test_worker_transient_assembly_failure_exhausts_attempt_budget(
     )
     service = GenerationJobService(state_store=store, runtime_factory=factory)
 
-    with pytest.raises(Retry):
+    with pytest.raises(TaskRetry):
         asyncio.run(run_generation({"generation_job_service": service}, str(run_id)))
     now[0] += timedelta(seconds=30)
     with pytest.raises(GenerationTaskFailed, match=str(run_id)):
@@ -814,7 +814,7 @@ def test_queued_retry_can_be_cancelled_without_starting_another_attempt(
     store = SqlAlchemyGenerationStateStore(session_factory=SessionFactory)
     service = GenerationJobService(state_store=store, runtime_factory=factory)
 
-    with pytest.raises(Retry):
+    with pytest.raises(TaskRetry):
         asyncio.run(run_generation({"generation_job_service": service}, str(run_id)))
     assert store.request_cancel(run_id=run_id)
     assert asyncio.run(

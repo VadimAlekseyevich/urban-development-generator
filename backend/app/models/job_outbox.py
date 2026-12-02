@@ -18,7 +18,7 @@ from backend.app.db.base import Base
 
 
 class JobOutbox(Base):
-    """DB-authoritative enqueue state for one background job."""
+    """Historical queue-delivery metadata retained for existing databases only."""
 
     __tablename__ = "job_outbox"
     __table_args__ = (
@@ -73,53 +73,3 @@ class JobOutbox(Base):
         server_default=func.now(),
         onupdate=func.now(),
     )
-
-    @property
-    def enqueue_key(self) -> str:
-        """Stable Redis/ARQ job identity used for repeat delivery."""
-
-        return f"job:{self.job_id}"
-
-    def is_due(self, *, at: datetime) -> bool:
-        """Return whether a pending message is eligible for another enqueue attempt."""
-
-        return self.status == "pending" and (
-            self.next_attempt_at is None or self.next_attempt_at <= at
-        )
-
-    def mark_dispatched(self, *, at: datetime) -> bool:
-        """Mark successful enqueue; repeated acknowledgement is a no-op."""
-
-        if self.status == "dispatched":
-            return False
-        if self.status != "pending":
-            raise ValueError(f"unsupported outbox status: {self.status!r}")
-        self.delivery_attempts += 1
-        self.last_attempt_at = at
-        self.next_attempt_at = None
-        self.last_error = None
-        self.status = "dispatched"
-        self.dispatched_at = at
-        return True
-
-    def record_delivery_failure(
-        self,
-        *,
-        error: str,
-        attempted_at: datetime,
-        retry_at: datetime,
-    ) -> None:
-        """Keep the message pending and schedule a bounded later retry."""
-
-        if self.status != "pending":
-            raise ValueError("cannot record delivery failure for a dispatched outbox message")
-        error_text = error.strip()
-        if not error_text:
-            raise ValueError("delivery error must be non-empty")
-        if retry_at <= attempted_at:
-            raise ValueError("retry_at must be later than attempted_at")
-        self.delivery_attempts += 1
-        self.last_attempt_at = attempted_at
-        self.next_attempt_at = retry_at
-        self.last_error = error_text[:2000]
-        self.dispatched_at = None

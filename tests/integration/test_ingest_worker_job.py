@@ -1,6 +1,8 @@
+import asyncio
 import io
 import json
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from alembic import command
@@ -22,11 +24,19 @@ from backend.app.db.source_layer_writer import SqlAlchemySourceLayerBatchWriter
 from backend.app.models.artifact import Artifact, ArtifactLifecycleState
 from backend.app.models.dataset import Dataset, DatasetVersion
 from backend.app.models.job import Job
+from backend.app.models.job_outbox import JobOutbox
 from backend.app.models.project import Project
 from backend.app.models.source_layer import SourceRoad
 from backend.app.services.ingest_pipeline import DatasetIngestPipeline
 from core.urban_generator.domain import ArtifactRef, ArtifactStat
 from core.urban_generator.domain.errors import TransientError
+from worker.main import (
+    WORKER_LOCK,
+    execute_job,
+    next_job,
+    recover_interrupted,
+    worker_healthy,
+)
 
 WORKING_SRID = 3857
 SessionFactory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
@@ -273,3 +283,61 @@ def test_transient_failure_retries_same_dataset_version(tmp_path) -> None:
         assert job.attempt_count == 2
         assert job.error_class is None
         assert job.error_code is None
+
+
+def test_postgres_queue_recovers_legacy_ingest_and_waits_for_backoff(tmp_path) -> None:
+    store = LocalArtifactStore(tmp_path / "storage")
+    job_id, version_id, _ = _create_ingest_state(store, source_bytes=_roads_geojson())
+    with SessionFactory.begin() as session:
+        # Old versions may already have handed off the task to Redis. This
+        # historical acknowledgement is deliberately irrelevant to the new queue.
+        session.add(JobOutbox(
+            job_id=job_id, queue_name="ingest",
+            payload={"task": "run_ingest", "job_id": str(job_id),
+                     "dataset_version_id": str(version_id)},
+            status="dispatched", dispatched_at=datetime.now(UTC),
+        ))
+    with SessionFactory() as session:
+        selected = next_job(session, now=datetime.now(UTC), deferred=set())
+        assert selected is not None and selected.id == job_id
+        assert next_job(session, now=datetime.now(UTC), deferred={job_id}) is None
+    repository = SqlAlchemyIngestJobRepository(session_factory=SessionFactory)
+    repository.claim(job_id=job_id, dataset_version_id=version_id)
+    recover_interrupted()
+    with SessionFactory() as session:
+        job = session.get(Job, job_id)
+        version = session.get(DatasetVersion, version_id)
+        assert job is not None and job.finished_at is not None
+        assert job.status == "failed" and job.attempt_count == 1
+        assert job.error_json is not None and job.error_json["retryable"] is True
+        assert version is not None and version.status == "failed"
+        assert next_job(
+            session, now=job.finished_at + timedelta(seconds=29), deferred=set()
+        ) is None
+        selected = next_job(
+            session, now=job.finished_at + timedelta(seconds=31), deferred=set()
+        )
+        assert selected is not None and selected.id == job_id
+    receipt = asyncio.run(execute_job({"ingest_job_service": _service(store)}, selected))
+    assert receipt["status"] == "succeeded"
+    with SessionFactory() as session:
+        job = session.get(Job, job_id)
+        assert job is not None and job.status == "succeeded" and job.attempt_count == 2
+        assert next_job(session, now=datetime.now(UTC), deferred=set()) is None
+
+
+def test_database_worker_lock_excludes_a_second_consumer() -> None:
+    query = text("SELECT pg_try_advisory_lock(:key)")
+    unlock = text("SELECT pg_advisory_unlock(:key)")
+    params = {"key": WORKER_LOCK}
+    with engine.connect() as owner, engine.connect() as other:
+        assert not worker_healthy(other)
+        assert owner.scalar(query, params) is True
+        try:
+            assert worker_healthy(other)
+            assert other.scalar(query, params) is False
+        finally:
+            assert owner.scalar(unlock, params) is True
+        assert not worker_healthy(other)
+        assert other.scalar(query, params) is True
+        assert other.scalar(unlock, params) is True

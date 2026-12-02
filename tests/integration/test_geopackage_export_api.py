@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
+from datetime import UTC, datetime
 
 import pyogrio
 import pytest
@@ -16,14 +18,13 @@ from sqlalchemy.orm import sessionmaker
 
 from backend.app.adapters import LocalArtifactStore
 from backend.app.api.dependencies import get_artifact_store
+from backend.app.application.export_jobs import ExportJobService
 from backend.app.application.geopackage_exports import (
     GEOPACKAGE_EXPORT_JOB_TYPE,
-    GeoPackageExportJobService,
-    GeoPackageExportRunStatus,
+    GeoPackageExportPipelineResult,
+    GeoPackageExportSpec,
 )
-from backend.app.db.geopackage_export_page_reader import (
-    SqlAlchemyGeoPackageExportPageReader,
-)
+from backend.app.db.export_page_reader import SqlAlchemyExportPageReader
 from backend.app.db.geopackage_export_repository import (
     SqlAlchemyGeoPackageExportRepository,
 )
@@ -37,6 +38,8 @@ from backend.app.models.job_outbox import JobOutbox
 from backend.app.models.project import Project
 from backend.app.models.source_layer import SourceBuilding, SourceRoad
 from backend.app.services.geopackage_export import StreamingGeoPackageExportPipeline
+from worker.main import execute_job, next_job
+from worker.tasks import run_geopackage_export
 
 WORKING_SRID = 3857
 _TO_WORKING = Transformer.from_crs(4326, WORKING_SRID, always_xy=True)
@@ -150,21 +153,24 @@ def _payload(version_id: uuid.UUID) -> dict[str, object]:
     }
 
 
-def _worker_service(store: LocalArtifactStore) -> GeoPackageExportJobService:
-    return GeoPackageExportJobService(
+def _worker_service(
+    store: LocalArtifactStore,
+) -> ExportJobService[GeoPackageExportSpec, GeoPackageExportPipelineResult]:
+    return ExportJobService(
+        format_name="GeoPackage",
         repository=SqlAlchemyGeoPackageExportRepository(
             session_factory=SessionFactory,
         ),
         pipeline=StreamingGeoPackageExportPipeline(
             store=store,
-            page_reader=SqlAlchemyGeoPackageExportPageReader(
+            page_reader=SqlAlchemyExportPageReader(
                 session_factory=SessionFactory,
             ),
         ),
     )
 
 
-def test_api_outbox_worker_multilayer_artifact_and_download_are_one_flow(
+def test_api_postgres_worker_multilayer_artifact_and_download_are_one_flow(
     tmp_path,
 ) -> None:
     project_id, version_id = _fixture()
@@ -198,11 +204,7 @@ def test_api_outbox_worker_multilayer_artifact_and_download_are_one_flow(
         assert export is not None
         assert export.layer_ids_json == ["source.buildings", "source.roads"]
         assert export.layer_feature_counts_json is None
-        assert outbox is not None and outbox.queue_name == "export"
-        assert outbox.payload == {
-            "task": "run_geopackage_export",
-            "job_id": str(job_id),
-        }
+        assert outbox is None
 
     duplicate_payload = _payload(version_id)
     duplicate_payload["layer_ids"] = ["source.buildings", "source.roads"]
@@ -217,9 +219,13 @@ def test_api_outbox_worker_multilayer_artifact_and_download_are_one_flow(
         )
         assert after == before
 
-    result = _worker_service(store).run(job_id=job_id)
-    assert result.status is GeoPackageExportRunStatus.SUCCEEDED
-    assert result.total_feature_count == 3
+    worker = {"geopackage_export_service": _worker_service(store)}
+    with SessionFactory() as session:
+        selected = next_job(session, now=datetime.now(UTC), deferred=set())
+        assert selected is not None and selected.id == job_id
+    result = asyncio.run(execute_job(worker, selected))
+    assert result["status"] == "succeeded"
+    assert result["total_feature_count"] == 3
 
     status_response = client.get(f"{url}/{job_id}")
     assert status_response.status_code == 200
@@ -268,8 +274,8 @@ def test_api_outbox_worker_multilayer_artifact_and_download_are_one_flow(
         assert artifact.owner_type == "job"
         assert artifact.owner_id == job_id
 
-    repeated = _worker_service(store).run(job_id=job_id)
-    assert repeated.status is GeoPackageExportRunStatus.ALREADY_SUCCEEDED
+    repeated = asyncio.run(run_geopackage_export(worker, str(job_id)))
+    assert repeated["status"] == "already_succeeded"
     assert client.get(
         f"/api/v1/projects/{foreign_project_id}/exports/geopackage/{job_id}"
     ).status_code == 404

@@ -1,7 +1,7 @@
 """Inspect schema or validate a persisted core Stage configuration offline.
 
 This is a typed configuration check, *not* a production generation execution
-path. It does not create projects, runs, stages, artifacts or Redis tasks.
+path. It does not create projects, runs, stages, artifacts or background jobs.
 
 Examples:
   uv run python -m scripts.validate_generation_config --schema

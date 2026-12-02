@@ -8,22 +8,24 @@ from dataclasses import dataclass
 import pytest
 
 from backend.app.adapters import LocalArtifactStore
+from backend.app.application.export_jobs import (
+    ExportClaim,
+    ExportClaimDisposition,
+    ExportJobContext,
+    ExportJobService,
+    ExportRunStatus,
+)
 from backend.app.application.geojson_exports import (
     GEOJSON_EXPORT_CONTENT_TYPE,
-    GeoJsonExportClaim,
-    GeoJsonExportClaimDisposition,
     GeoJsonExportError,
-    GeoJsonExportJobContext,
-    GeoJsonExportJobService,
     GeoJsonExportPipelineResult,
-    GeoJsonExportRunStatus,
     GeoJsonExportSpec,
 )
 from backend.app.application.vector_layers import VectorFeature, VectorPage
 from backend.app.services.geojson_export import StreamingGeoJsonExportPipeline
 from core.urban_generator.domain import ArtifactRef, ArtifactState
 from core.urban_generator.domain.errors import DataError, TransientError
-from worker.settings import WorkerSettings
+from worker.main import TASKS
 from worker.tasks import run_geojson_export
 
 PROJECT = uuid.UUID("11111111-1111-4111-8111-111111111111")
@@ -45,8 +47,8 @@ def _spec(**overrides: object) -> GeoJsonExportSpec:
     return GeoJsonExportSpec(**values)  # type: ignore[arg-type]
 
 
-def _context(spec: GeoJsonExportSpec | None = None) -> GeoJsonExportJobContext:
-    return GeoJsonExportJobContext(
+def _context(spec: GeoJsonExportSpec | None = None) -> ExportJobContext[GeoJsonExportSpec]:
+    return ExportJobContext(
         job_id=JOB,
         project_id=PROJECT,
         spec=spec or _spec(),
@@ -71,7 +73,7 @@ class FakePageReader:
     def get_page(
         self,
         *,
-        context: GeoJsonExportJobContext,
+        context: ExportJobContext[GeoJsonExportSpec],
         after: uuid.UUID | None,
         limit: int,
     ) -> VectorPage:
@@ -100,6 +102,10 @@ def test_export_spec_is_owner_exact_bounded_and_idempotent() -> None:
     first = _spec()
     second = _spec()
     assert first.idempotency_key == second.idempotency_key
+    # Existing immutable export requests must retain exactly the same key.
+    assert first.idempotency_key == (
+        "geojson:d2af0446a450cb125a40a0a89e0a870231bfbce90206bbfb4a44323bf44b6145"
+    )
     assert first.owner_id == DATASET
     assert _spec(max_features=9).idempotency_key != first.idempotency_key
 
@@ -117,6 +123,8 @@ def test_export_spec_is_owner_exact_bounded_and_idempotent() -> None:
         {"layer_id": "validation.violations", "dataset_version_id": None, "run_id": RUN},
         {"layer_id": "project.boundary", "dataset_version_id": None},
         {"bbox": (-181.0, 0.0, 1.0, 1.0)},
+        {"bbox": (False, 0, 1, 1)},
+        {"bbox": (0, 0, float("nan"), 1)},
         {"bbox": (0.0, 0.0, 0.0, 1.0)},
         {"max_features": 100001},
     ):
@@ -172,7 +180,7 @@ def test_pipeline_refuses_partial_artifact_when_feature_cap_is_exceeded(tmp_path
 
 @dataclass
 class FakeExecutionRepository:
-    claim_value: GeoJsonExportClaim
+    claim_value: ExportClaim[GeoJsonExportSpec]
     retryable: bool = False
     completed: list[GeoJsonExportPipelineResult] | None = None
     failures: list[Exception] | None = None
@@ -181,20 +189,20 @@ class FakeExecutionRepository:
         self.completed = []
         self.failures = []
 
-    def claim(self, *, job_id: uuid.UUID) -> GeoJsonExportClaim:
+    def claim(self, *, job_id: uuid.UUID) -> ExportClaim[GeoJsonExportSpec]:
         assert job_id == JOB
         return self.claim_value
 
     def complete(
         self,
         *,
-        context: GeoJsonExportJobContext,
+        context: ExportJobContext[GeoJsonExportSpec],
         result: GeoJsonExportPipelineResult,
     ) -> None:
         assert self.completed is not None
         self.completed.append(result)
 
-    def fail(self, *, context: GeoJsonExportJobContext, error) -> bool:
+    def fail(self, *, context: ExportJobContext[GeoJsonExportSpec], error) -> bool:
         assert self.failures is not None
         self.failures.append(error)
         return self.retryable
@@ -205,7 +213,7 @@ class FakePipeline:
         self.outcome = outcome
         self.calls = 0
 
-    def execute(self, context: GeoJsonExportJobContext) -> GeoJsonExportPipelineResult:
+    def execute(self, context: ExportJobContext[GeoJsonExportSpec]) -> GeoJsonExportPipelineResult:
         self.calls += 1
         if isinstance(self.outcome, Exception):
             raise self.outcome
@@ -225,31 +233,34 @@ def test_job_service_persists_success_and_transient_retry(tmp_path) -> None:
     )
     stat = store.promote(temporary)
     pipeline_result = GeoJsonExportPipelineResult(artifact=stat, feature_count=2)
-    claim = GeoJsonExportClaim(
-        disposition=GeoJsonExportClaimDisposition.STARTED,
+    claim = ExportClaim(
+        disposition=ExportClaimDisposition.STARTED,
         attempt_count=1,
         max_attempts=3,
         context=context,
     )
     repository = FakeExecutionRepository(claim)
-    success = GeoJsonExportJobService(
+    success = ExportJobService(
+        format_name="GeoJSON",
         repository=repository,
         pipeline=FakePipeline(pipeline_result),
     ).run(job_id=JOB)
-    assert success.status is GeoJsonExportRunStatus.SUCCEEDED
-    assert success.feature_count == 2
+    assert success.status is ExportRunStatus.SUCCEEDED
+    assert success.output is not None
+    assert success.output.feature_count == 2
     assert repository.completed == [pipeline_result]
 
     retry_repository = FakeExecutionRepository(claim, retryable=True)
-    failed = GeoJsonExportJobService(
+    failed = ExportJobService(
+        format_name="GeoJSON",
         repository=retry_repository,
         pipeline=FakePipeline(TransientError("storage unavailable")),
     ).run(job_id=JOB)
-    assert failed.status is GeoJsonExportRunStatus.FAILED
+    assert failed.status is ExportRunStatus.FAILED
     assert failed.retryable is True
     assert retry_repository.failures is not None
     assert isinstance(retry_repository.failures[0], TransientError)
 
 
 def test_worker_registers_geojson_export_task() -> None:
-    assert run_geojson_export in WorkerSettings.functions
+    assert run_geojson_export in TASKS.values()

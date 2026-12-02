@@ -22,62 +22,22 @@ Legacy datasets из ранней схемы мигрируют в `version = 1`
 
 `mode` ограничен значениями `EXPANSION` и `FROM_SCRATCH`. Успешный run (`status = succeeded`) должен иметь commit SHA. S11-T13 добавляет nullable `validation_json`: это JSONB-представление versioned canonical `ValidationReport` codec, а не отдельная violation-модель. Writer ограничивает report 10 000 results и требует совпадения problem-geometry SRID с snapshot `working_srid`. После перехода в успешное состояние scalar-поля run, включая `validation_json`, и набор ссылок на `DatasetVersion` неизменяемы; защита существует как в ORM, так и на уровне PostgreSQL trigger. Добавить или удалить dataset-version ref успешного запуска нельзя. DatasetVersion, уже используемую запуском, нельзя удалить через FK `RESTRICT`.
 
-UG-AI-076 / S12-T11 добавляет nullable `rerun_source_id` — ссылку на исходный успешный run с `ON DELETE RESTRICT`, self-reference guard и индексом. Поле фиксируется при создании клона и становится неизменяемым после успеха вместе с прочими scalar-полями. `SqlAlchemyExactRerunService` создаёт новую queued run/job/pending outbox в одной транзакции, не копируя stage rows, outputs или metrics. Прежде чем клонировать immutable mode/seed/working SRID/полную canonical JSON config/schema/code SHA и те же DatasetVersion refs, он требует готовые project-owned версии с SHA-256, корректный source `artifact_key`, referenced DB artifact данного DatasetVersion и совпадение его storage metadata и SHA-256 фактических bytes при потоковой проверке. Code SHA проходит обязательный внешний `CodeRevisionAvailability` check на исполнимую версию. Missing blob, устаревшая версия, legacy NULL checksum, content mismatch и недоступный commit отклоняются без частичной постановки. Проектная boundary должна существовать в той же metric CRS; исторический fingerprint её изменяемой геометрии в старом run не хранится, поэтому полноту исходного пространственного snapshot пока нельзя доказать (ADR-0008). Повторный запрос — новый run, не cross-run checkpoint reuse.
+Поле `rerun_source_id` хранит ссылку исторического запуска на исходный
+успешный эксперимент. В интерфейсе повтор после ошибки создаётся через штатный
+run API, а параметры успешных экспериментов доступны в экспорте provenance.
+История отдельного прототипа клонирования описана в [ADR-0008](adr/0008-verified-exact-rerun.md).
 
 Миграция legacy `GenerationRun` присваивает историческим строкам `mode = EXPANSION`, `config_schema_version = legacy-v0` и копирует `working_srid` из проекта. Старое `code_version` переносится в `commit_sha` только если уже является 40-символьным hex commit SHA; неизвестная или произвольная версия не подменяется фиктивным SHA.
 
-## ScenarioBatch (S12-T09)
+## Исторические группы запусков
 
-`ScenarioBatch` хранит `id`, `project_id`, `status`
-(`draft/queued/running/succeeded/failed/cancelled`), целочисленный
-`concurrency_limit` и timestamps. Отдельная таблица `scenario_batch_runs`
-ссылается на существующие `GenerationRun` и хранит позиции `0..9`;
-`run_id` уникален глобально, а `(batch_id, position)` — внутри группы.
-Это не второй тип запуска и не дублирование seed/config/dataset provenance.
-
-Группа формируется только из уникальных `queued` runs одного проекта.
-Переход `draft -> queued` атомарно требует **3–10 дочерних запусков** и
-`1 <= concurrency_limit <= число запусков`. PostgreSQL trigger запрещает
-менять membership или limit после queueing, а диапазон уникальных позиций
-обеспечивает upper bound даже при прямом SQL. Каждый child продолжает иметь
-свой DB-authoritative `Job`, status, attempts и error taxonomy.
-
-При generation claim worker блокирует parent batch row **до** блокировки
-child run, проверяет число уже `running` children и атомарно резервирует
-слот. При заполнении лимита child остаётся `queued`, attempt count не
-увеличивается, ARQ получает ограниченный deferral. Независимые runs не
-затрагиваются. После выполнения `SqlAlchemyScenarioBatchStore.refresh()`
-переcчитывает parent status из child states: пока остаются non-terminal
-children — `running` после первого старта, затем при all-terminal:
-`failed` если есть failure, иначе `cancelled` если есть cancellation,
-иначе `succeeded`. PostgreSQL проверяет terminal aggregate и его
-неизменяемость. Reconciliation можно повторить после worker crash.
-
-UG-AI-075 / S12-T10 добавляет `ScenarioMatrixSpec` и
-`SqlAlchemyScenarioBatchStore.create_matrix()`: явное декартово произведение
-**уникальных seed × полных именованных JSON-конфигураций**, ограниченное 3–10
-children. Варианты упорядочены по стабильному имени, seed — по возрастанию,
-JSON ключи — канонически; перестановка входного tuple не меняет семантическую
-последовательность. Seed ограничен знаковым PostgreSQL BIGINT (0..2^63-1),
-поскольку core допускает более широкий uint64. Частичные patch-конфигурации,
-NaN/Infinity, повторные имена/полные конфигурации и невалидный commit SHA
-отклоняются. Каждый child хранит **полный** config JSON, schema version,
-seed, code commit, выбранные ready DatasetVersion одного проекта и normal
-queued run status; variant label служит лишь для детерминированного порядка.
-
-Все children, generation Jobs, pending JobOutbox (`run_generation` с
-каноническим run UUID), membership и перевод batch `draft -> queued`
-фиксируются **в одной DB-транзакции**. Redis-отправка выполняется уже
-существующим outbox dispatcher отдельно после commit. Если не существует
-проекта, boundary не согласован с metric working SRID, dataset version
-недоступна/не готова/чужая или не проходит batch guard, не создаётся ни
-одного частичного child/job/outbox. Каждая повторная экспансия такого же
-spec создаёт отдельную группу с новыми UUID, но идентичными ordered
-семантическими inputs. Параллелизм по-прежнему ограничивает S12-T09 parent
-row admission, не новый scheduler. См. ADR-0006 и ADR-0007.
-
-HTTP API, distributed scheduler и cross-run reuse остаются
-последующими S12 work items. Verified input-only exact rerun описан выше и в ADR-0008.
+`scenario_batches` и `scenario_batch_runs` сохраняют состав и порядок старых
+групп запусков. Каждый входящий в группу запуск доступен как обычный
+`GenerationRun`. При выполнении ранее поставленного задания worker проверяет
+сохранённый лимит группы под блокировкой её строки. Новые эксперименты
+создаются как отдельные запуски и сравниваются в разделе «Анализ».
+История групп и матриц описана в [ADR-0006](adr/0006-scenario-batch-admission.md)
+и [ADR-0007](adr/0007-deterministic-scenario-matrix.md).
 
 ## RunStageResult
 
@@ -107,29 +67,20 @@ Lifecycle состоит из состояний `temporary`, `ready`, `referenc
 
 Ошибки сохраняются без разбора текста исключения: `error_class` соответствует стабильной core taxonomy (`domain`, `config`, `data`, `transient`, `permanent`, `cancelled`), `error_code` хранит машинный code, а `error_json` — message/details и признаки `retryable`/`cancelled`.
 
-## JobOutbox
+## Историческая таблица JobOutbox
 
-`JobOutbox` — DB-authoritative состояние доставки `Job` из PostgreSQL в Redis/ARQ. Для каждой job существует не более одной outbox-записи (`job_id` unique). Она хранит `queue_name`, JSON payload, состояние `pending/dispatched`, число delivery attempts, время последней попытки, `next_attempt_at`, последнюю ошибку и `dispatched_at`.
+В coursework очередь реализуется непосредственно на основе jobs. Новый worker
+выбирает готовую работу с учётом статуса, бюджета попыток и задержки повтора;
+сервисы владеют атомарными переходами состояния. Одна advisory lock на БД
+защищает от запуска второго локального worker. При аварийном завершении
+незавершённая генерация получает terminal failure/cancellation, а импорт и
+экспорт могут повториться в рамках бюджета.
 
-Dispatcher выбирает только due `pending` rows ограниченными batch-ами (не более 500) и использует `FOR UPDATE SKIP LOCKED`, чтобы несколько dispatcher processes не забирали один и тот же DB row одновременно. После ошибки Redis запись остаётся `pending` и получает будущий `next_attempt_at`; после подтверждённого enqueue она становится `dispatched`.
-
-Доставка имеет семантику at-least-once. Queue identity детерминирована как `job:<job_id>`. Если Redis принял сообщение, но процесс упал до commit состояния `dispatched`, следующий проход может повторить enqueue с тем же identity. PostgreSQL остаётся source of truth; Redis не определяет lifecycle `Job`. Это сознательно устраняет окно потери работы между независимыми DB и Redis транзакциями.
-
-UG-AI-072 / S12-T07 завершает путь доставки: `SqlAlchemyOutboxDispatcher.dispatch_due()`
-атомарно блокирует due rows существующим `FOR UPDATE SKIP LOCKED` и удерживает lock
-до bounded Redis enqueue и фиксации результата в той же транзакции. Default batch — 25,
-верхний bound — 500; отдельный процесс `python -m worker.outbox_dispatcher` сканирует
-pending rows при старте и в polling loop. При ошибке попытка сохраняется как pending с
-экспоненциальным backoff 30/60/120/240/300 секунд. Redis call ограничен timeout 5 секунд.
-`ArqJobEnqueuer` допускает только `run_generation` и `run_ingest` с валидным UUID payload,
-использует стабильный `_job_id=job:<job_id>` и считает ARQ duplicate-ID (null result)
-подтверждённым enqueue. Логические `default`/`generation`/`ingest` пока направляются в
-текущую единую physical ARQ queue `arq:queue`; выделенные очереди — S14-T01.
-
-Риск между Redis acceptance и DB commit остаётся сознательно at-least-once: restart повторяет
-тот же ключ, а worker независимо проверяет authoritative Job/Run claim. ADR-0004 фиксирует
-транзакционный trade-off; эта задача не добавляет новых producer-path или unsafe restart
-частично завершённой генерации.
+Таблица job_outbox и соответствующая ORM-модель оставлены без новых записей
+для совместимости с историей миграций и резервными копиями. Worker не читает
+эту таблицу, даже если в старой базе есть pending/dispatched записи.
+Подробнее: [WORKER_QUEUES.md](WORKER_QUEUES.md).
+Историческое описание: [Git](https://github.com/VadimAlekseyevich/urban-development-generator/blob/19174a51186fa3a3dff8745433498bc8f4ab6315/docs/DATA_MODEL.md).
 
 ## Generated entities
 

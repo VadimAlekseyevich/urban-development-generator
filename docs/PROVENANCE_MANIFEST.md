@@ -62,9 +62,7 @@ contains an unreferenced/misowned stage artifact, or has no valid persisted S11
 evaluation envelope. It makes no partial writes on error.
 
 This is **metadata provenance**, not a new physical integrity scan: checksums
-and publication metadata are read from PostgreSQL. `SqlAlchemyExactRerunService`
-continues to validate source blob availability/content and executable code
-revision before a rerun. The v1 manifest includes raw inputs persisted in the
+and publication metadata are read from PostgreSQL. The v1 manifest includes raw inputs persisted in the
 canonical S11 evaluation envelope; it does not fabricate unpersisted
 distribution/diagnostic metrics. S13-T10 now exposes these exact canonical bytes through the project-scoped synchronous JSON
 transport documented in `docs/PROVENANCE_EXPORT.md`. It deliberately does not create a second

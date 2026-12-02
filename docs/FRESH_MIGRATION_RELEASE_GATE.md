@@ -7,7 +7,7 @@ checks remain separate. The current product uses local artifact storage.
 ## Distinct independent CI lane
 
 The `release-migration-from-zero` GitHub Actions job provisions a separate
-PostgreSQL 16/PostGIS container and Redis container. It creates database
+PostgreSQL 16/PostGIS container. It creates database
 `urban_generator_release_gate` **from `template0`**; it does not use an
 existing app DB, tests' seeded DB, restored DB or production credentials.
 The first inspection confirms there are **no** application or Alembic tables.
@@ -22,9 +22,9 @@ The second inspection follows `alembic upgrade head` and proves:
   trigger.
 - The entire `tests/integration` suite executes against **this newly
   migrated database**. It includes actual upload→worker→ready PostGIS ingest,
-  run/job/stage persistence and retry/cancel, idempotent outbox dispatch,
+  run/job/stage persistence and retry/cancel, direct job selection and restart recovery,
   source and generated layer reads, export pathways, geospatial constraints,
-  scenario matrix and protected operational metrics.
+  historical batch admission and protected operational metrics.
 - A final Alembic/schema inspection asserts integration tests did not drift
   the revision. Three small JSON reports are uploaded as
   `fresh-release-migration-evidence` for 14 days. No database dump,
@@ -40,7 +40,7 @@ acceptance condition.
 
 ## Reproduction
 
-With local PostGIS 16 and Redis available, run in a disposable environment:
+With local PostGIS 16 available, run in a disposable environment:
 
 ```sh
 # Create an isolated DB from template0, then explicitly export DATABASE_URL

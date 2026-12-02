@@ -1,32 +1,6 @@
-x-worker-defaults: &worker-defaults
-  build:
-    context: .
-    dockerfile: docker/backend.Dockerfile
-    args:
-      GENERATION_BUILD_REVISION: ${GENERATION_BUILD_REVISION:-}
-  env_file: .env
-  volumes:
-    - ./storage:/app/storage
-  networks:
-    - urban_network
-  depends_on:
-    migrate:
-      condition: service_completed_successfully
-    redis:
-      condition: service_healthy
-  healthcheck:
-    test:
-      [
-        "CMD",
-        "/app/.venv/bin/python",
-        "-c",
-        "from redis import Redis; from backend.app.core.config import settings; c=Redis.from_url(settings.redis_url, socket_connect_timeout=1, socket_timeout=1); c.ping(); c.close()",
-      ]
-    interval: 15s
-    timeout: 15s
-    retries: 8
-    start_period: 60s
-  restart: unless-stopped
+x-backend-image: &backend-image
+  image: ${COMPOSE_PROJECT_NAME}-backend:local
+  pull_policy: never
 
 services:
   db:
@@ -45,17 +19,8 @@ services:
       timeout: 5s
       retries: 20
 
-  redis:
-    image: redis:7-alpine
-    networks:
-      - urban_network
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-
   migrate:
+    <<: *backend-image
     build:
       context: .
       dockerfile: docker/backend.Dockerfile
@@ -70,11 +35,7 @@ services:
         condition: service_healthy
 
   api:
-    build:
-      context: .
-      dockerfile: docker/backend.Dockerfile
-      args:
-        GENERATION_BUILD_REVISION: ${GENERATION_BUILD_REVISION:-}
+    <<: *backend-image
     env_file: .env
     environment:
       LOCAL_RYAZAN_DEMO_ENABLED: "true"
@@ -87,8 +48,6 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-      redis:
-        condition: service_healthy
     healthcheck:
       test:
         [
@@ -103,39 +62,32 @@ services:
       start_period: 10s
     restart: unless-stopped
 
-  worker-ingest:
-    <<: *worker-defaults
-    command: ["uv", "run", "--no-dev", "arq", "worker.settings.IngestWorkerSettings"]
-
-  worker-generation:
-    <<: *worker-defaults
-    command: ["uv", "run", "--no-dev", "arq", "worker.settings.GenerationWorkerSettings"]
-
-  worker-export:
-    <<: *worker-defaults
-    command: ["uv", "run", "--no-dev", "arq", "worker.settings.ExportWorkerSettings"]
-
-  worker-legacy:
-    <<: *worker-defaults
-    profiles: ["legacy-recovery"]
-    command: ["uv", "run", "--no-dev", "arq", "worker.settings.LegacyWorkerSettings"]
-
-  dispatcher:
-    build:
-      context: .
-      dockerfile: docker/backend.Dockerfile
-      args:
-        GENERATION_BUILD_REVISION: ${GENERATION_BUILD_REVISION:-}
+  worker:
+    <<: *backend-image
     env_file: .env
-    command: ["uv", "run", "--no-dev", "python", "-m", "worker.outbox_dispatcher"]
+    volumes:
+      - ./storage:/app/storage
     networks:
       - urban_network
     depends_on:
       migrate:
         condition: service_completed_successfully
-      redis:
-        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "/app/.venv/bin/python",
+          "-m",
+          "worker.main",
+          "--health",
+        ]
+      interval: 15s
+      timeout: 15s
+      retries: 8
+      start_period: 60s
     restart: unless-stopped
+    command: ["uv", "run", "--no-dev", "python", "-m", "worker.main"]
+    stop_grace_period: 60s
 
   frontend:
     build:

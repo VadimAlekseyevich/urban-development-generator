@@ -1,6 +1,6 @@
 import { resolveMapRunId } from './compareSelection'
 import { useLayerVisibility } from './layerVisibility'
-import { setSourceData } from './mapLayerAdapter'
+import { installCatalogGeoJson, setSourceData } from './mapLayerAdapter'
 import {
   useCallback,
   useEffect,
@@ -10,22 +10,22 @@ import {
   type ChangeEvent,
 } from 'react'
 import type {
-  ExpressionSpecification,
   Map as MapLibreMap,
   MapGeoJSONFeature,
   MapMouseEvent,
 } from 'maplibre-gl'
 
+import { fetchRunViewport, type LayerId } from './layerRegistry'
 import {
   EMPTY_FEATURE_COLLECTION,
-  bboxParam,
   printableProperty,
   textProperty,
   numberProperty,
-  viewportBounds,
   type GeoJsonFeature,
-  type GeoJsonFeatureCollection,
   type GeoJsonGeometry,
+  mapViewportBounds,
+  mapGeoJsonFeature,
+  type LayerRunSummary,
 } from './sourceLayers'
 
 const VIEWPORT_LIMIT = 1500
@@ -63,42 +63,10 @@ type ViewportLayerState = {
 
 type ViewportLayerStates = Record<ViewportLayerKey, ViewportLayerState>
 
-type InfrastructureRunSummary = {
-  id: string
-  project_id: string
-  status: string
-  mode: string
-  seed: number
-  working_srid: number
+type InfrastructureRunSummary = LayerRunSummary & {
   existing_facility_count: number
   generated_facility_count: number
-  created_at: string
-  finished_at: string | null
 }
-
-type InfrastructureResponse = GeoJsonFeatureCollection & {
-  project_id: string
-  run_id: string
-  query_bbox: [number, number, number, number]
-  geojson_crs: 'EPSG:4326'
-  working_srid: number
-  limit: number
-  truncated: boolean
-}
-
-type InfrastructureDemandResponse = GeoJsonFeatureCollection & {
-  project_id: string
-  run_id: string
-  query_bbox: [number, number, number, number]
-  geojson_crs: 'EPSG:4326'
-  working_srid: number
-  limit: number
-  truncated: boolean
-}
-
-type BoundedInfrastructureResponse =
-  | InfrastructureResponse
-  | InfrastructureDemandResponse
 
 type InfrastructureAgeCoverage = {
   demographic_group: string
@@ -150,35 +118,8 @@ type InfrastructurePanelProps = {
   map: MapLibreMap | null
   projectId: string | null
   pinnedRunId: string | null
+  onMapRunChange: (runId: string | null) => void
 }
-
-const GENERATED_CATEGORY_COLOR: ExpressionSpecification = [
-  'match',
-  ['get', 'category'],
-  'education',
-  '#15803d',
-  'healthcare',
-  '#dc2626',
-  'retail',
-  '#ca8a04',
-  'recreation',
-  '#16a34a',
-  '#7c3aed',
-]
-
-const DEMAND_FILL_COLOR: ExpressionSpecification = [
-  'interpolate',
-  ['linear'],
-  ['coalesce', ['to-number', ['get', 'final_unmet_demand']], 0],
-  0,
-  '#f8fafc',
-  1,
-  '#fde68a',
-  10,
-  '#fb923c',
-  50,
-  '#dc2626',
-]
 
 const VIEWPORT_LABELS: Record<ViewportLayerKey, string> = {
   existing: 'fixed facilities',
@@ -194,138 +135,10 @@ function emptyViewportLayerStates(): ViewportLayerStates {
   }
 }
 
-function originFilter(origin: Origin): ExpressionSpecification {
-  return ['==', ['get', 'origin'], origin] as ExpressionSpecification
-}
-
-function geometryFilter(
-  origin: Origin,
-  geometryType: 'Point' | 'LineString' | 'Polygon',
-): ExpressionSpecification {
-  return [
-    'all',
-    originFilter(origin),
-    ['==', ['geometry-type'], geometryType],
-  ] as ExpressionSpecification
-}
-
 function ensureLayers(map: MapLibreMap): void {
-  if (!map.getSource(DEMAND_SOURCE_ID)) {
-    map.addSource(DEMAND_SOURCE_ID, {
-      type: 'geojson',
-      data: EMPTY_FEATURE_COLLECTION,
-    })
-  }
-  if (!map.getSource(FACILITY_SOURCE_ID)) {
-    map.addSource(FACILITY_SOURCE_ID, {
-      type: 'geojson',
-      data: EMPTY_FEATURE_COLLECTION,
-    })
-  }
-
-  if (!map.getLayer(DEMAND_FILL_ID)) {
-    map.addLayer({
-      id: DEMAND_FILL_ID,
-      type: 'fill',
-      source: DEMAND_SOURCE_ID,
-      paint: {
-        'fill-color': DEMAND_FILL_COLOR,
-        'fill-opacity': 0.42,
-      },
-    })
-  }
-  if (!map.getLayer(DEMAND_LINE_ID)) {
-    map.addLayer({
-      id: DEMAND_LINE_ID,
-      type: 'line',
-      source: DEMAND_SOURCE_ID,
-      paint: {
-        'line-color': '#9a3412',
-        'line-width': 1.1,
-        'line-opacity': 0.72,
-      },
-    })
-  }
-
-  if (!map.getLayer(EXISTING_FILL_ID)) {
-    map.addLayer({
-      id: EXISTING_FILL_ID,
-      type: 'fill',
-      source: FACILITY_SOURCE_ID,
-      filter: geometryFilter('existing', 'Polygon'),
-      paint: {
-        'fill-color': '#64748b',
-        'fill-opacity': 0.28,
-      },
-    })
-  }
-  if (!map.getLayer(EXISTING_LINE_ID)) {
-    map.addLayer({
-      id: EXISTING_LINE_ID,
-      type: 'line',
-      source: FACILITY_SOURCE_ID,
-      filter: originFilter('existing'),
-      paint: {
-        'line-color': '#475569',
-        'line-width': 2,
-        'line-opacity': 0.9,
-      },
-    })
-  }
-  if (!map.getLayer(EXISTING_POINT_ID)) {
-    map.addLayer({
-      id: EXISTING_POINT_ID,
-      type: 'circle',
-      source: FACILITY_SOURCE_ID,
-      filter: geometryFilter('existing', 'Point'),
-      paint: {
-        'circle-color': '#475569',
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 4, 15, 7],
-        'circle-stroke-color': '#f8fafc',
-        'circle-stroke-width': 1.5,
-      },
-    })
-  }
-
-  if (!map.getLayer(GENERATED_FILL_ID)) {
-    map.addLayer({
-      id: GENERATED_FILL_ID,
-      type: 'fill',
-      source: FACILITY_SOURCE_ID,
-      filter: geometryFilter('generated', 'Polygon'),
-      paint: {
-        'fill-color': ['case', ['==', ['get', 'campus_part'], 'building'], '#166534', GENERATED_CATEGORY_COLOR],
-        'fill-opacity': ['case', ['==', ['get', 'campus_part'], 'building'], 0.95, 0.28],
-      },
-    })
-  }
-  if (!map.getLayer(GENERATED_LINE_ID)) {
-    map.addLayer({
-      id: GENERATED_LINE_ID,
-      type: 'line',
-      source: FACILITY_SOURCE_ID,
-      filter: originFilter('generated'),
-      paint: {
-        'line-color': ['case', ['==', ['get', 'campus_part'], 'building'], '#14532d', GENERATED_CATEGORY_COLOR],
-        'line-width': 2.2,
-        'line-opacity': 0.95,
-      },
-    })
-  }
-  if (!map.getLayer(GENERATED_POINT_ID)) {
-    map.addLayer({
-      id: GENERATED_POINT_ID,
-      type: 'circle',
-      source: FACILITY_SOURCE_ID,
-      filter: geometryFilter('generated', 'Point'),
-      paint: {
-        'circle-color': GENERATED_CATEGORY_COLOR,
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 5, 15, 8],
-        'circle-stroke-color': '#ffffff',
-        'circle-stroke-width': 2,
-      },
-    })
-  }
+  installCatalogGeoJson(map, 'generated.infrastructure_demand')
+  installCatalogGeoJson(map, 'run.existing_facilities')
+  installCatalogGeoJson(map, 'generated.facilities')
 }
 
 function schoolBuildingFeatures(features: GeoJsonFeature[]): GeoJsonFeature[] {
@@ -337,24 +150,8 @@ function schoolBuildingFeatures(features: GeoJsonFeature[]): GeoJsonFeature[] {
   })
 }
 
-function mapGeoJsonFeature(feature: MapGeoJSONFeature): GeoJsonFeature {
-  const properties = feature.properties ?? {}
-  const fallback =
-    properties.block_key ??
-    properties.candidate_id ??
-    properties.source_feature_id ??
-    properties.facility_class ??
-    feature.layer.id
-  return {
-    type: 'Feature',
-    id: String(feature.id ?? fallback),
-    geometry: feature.geometry as GeoJsonGeometry,
-    properties: { ...properties },
-  }
-}
-
 function mapFacilityFeature(feature: MapGeoJSONFeature): SelectedInfrastructure {
-  const mapped = mapGeoJsonFeature(feature)
+  const mapped = mapGeoJsonFeature(feature, 'block_key', 'candidate_id', 'source_feature_id', 'facility_class')
   const origin: Origin =
     mapped.properties.origin === 'existing' ? 'existing' : 'generated'
   return { origin, feature: mapped }
@@ -423,47 +220,6 @@ function scalarMetric(
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
-function syncRunQuery(runId: string): void {
-  const url = new URL(window.location.href)
-  if (runId) {
-    url.searchParams.set('infrastructure_run_id', runId)
-  } else {
-    url.searchParams.delete('infrastructure_run_id')
-  }
-  window.history.replaceState({}, '', url)
-}
-
-function chooseRun(
-  runs: InfrastructureRunSummary[],
-  requestedRunId: string,
-): { runId: string; notice: string | null } {
-  if (requestedRunId) {
-    const requested = runs.find((run) => run.id === requestedRunId)
-    if (requested) return { runId: requested.id, notice: null }
-  }
-
-  const preferred =
-    runs.find(
-      (run) =>
-        run.existing_facility_count > 0 ||
-        run.generated_facility_count > 0,
-    ) ??
-    runs[0] ??
-    null
-  if (!preferred) return { runId: '', notice: null }
-
-  return {
-    runId: preferred.id,
-    notice: requestedRunId
-      ? 'Requested run ' +
-        requestedRunId.slice(0, 8) +
-        ' is unavailable; selected ' +
-        preferred.id.slice(0, 8) +
-        '.'
-      : null,
-  }
-}
-
 function layerCount(
   state: ViewportLayerState,
   total: number | null = null,
@@ -482,20 +238,17 @@ export function InfrastructurePanel({
   map,
   projectId,
   pinnedRunId,
+  onMapRunChange,
 }: InfrastructurePanelProps) {
   const runsAbortRef = useRef<AbortController | null>(null)
   const viewportAbortRef = useRef<AbortController | null>(null)
   const metricsAbortRef = useRef<AbortController | null>(null)
 
   const [runs, setRuns] = useState<InfrastructureRunSummary[]>([])
-  const [localRunId, setRunId] = useState('')
-  const runId = resolveMapRunId(runs, localRunId, pinnedRunId)
+  const runId = resolveMapRunId(runs, pinnedRunId)
   const [runsStatus, setRunsStatus] = useState<LoadStatus>('idle')
   const [runsMessage, setRunsMessage] = useState(
     'Выберите проект с infrastructure run.',
-  )
-  const [runSelectionNotice, setRunSelectionNotice] = useState<string | null>(
-    null,
   )
   const [runsRefreshNonce, setRunsRefreshNonce] = useState(0)
 
@@ -533,7 +286,6 @@ export function InfrastructurePanel({
     viewportAbortRef.current?.abort()
     metricsAbortRef.current?.abort()
     setMetrics(null)
-    setRunSelectionNotice(null)
     setSelected(null)
     setSelectedDemand(null)
     setViewportLayers(emptyViewportLayerStates())
@@ -661,7 +413,7 @@ export function InfrastructurePanel({
           layers: [DEMAND_FILL_ID],
         })[0]
         if (demandHit) {
-          setSelectedDemand(mapGeoJsonFeature(demandHit))
+          setSelectedDemand(mapGeoJsonFeature(demandHit, 'block_key', 'candidate_id', 'source_feature_id', 'facility_class'))
           setSelected(null)
           return
         }
@@ -681,9 +433,7 @@ export function InfrastructurePanel({
     viewportAbortRef.current?.abort()
     metricsAbortRef.current?.abort()
     setRuns([])
-    setRunId('')
     setMetrics(null)
-    setRunSelectionNotice(null)
     setReadModelStatus('idle')
     setReadModelMessage('Read model будет проверен после выбора run.')
     setViewportStatus('idle')
@@ -727,14 +477,6 @@ export function InfrastructurePanel({
       .then((items) => {
         if (controller.signal.aborted) return
         setRuns(items)
-        const requested =
-          new URLSearchParams(window.location.search).get(
-            'infrastructure_run_id',
-          ) ?? ''
-        const selection = chooseRun(items, requested)
-        setRunId(selection.runId)
-        setRunSelectionNotice(selection.notice)
-        syncRunQuery(selection.runId)
         setRunsStatus('ready')
         setRunsMessage(
           items.length > 0
@@ -745,8 +487,6 @@ export function InfrastructurePanel({
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
         setRuns([])
-        setRunId('')
-        syncRunQuery('')
         setRunsStatus('error')
         setRunsMessage(errorMessage(error))
       })
@@ -844,77 +584,20 @@ export function InfrastructurePanel({
     viewportAbortRef.current?.abort()
     const controller = new AbortController()
     viewportAbortRef.current = controller
-    const bounds = map.getBounds()
-    const bbox = bboxParam(
-      viewportBounds(
-        bounds.getWest(),
-        bounds.getSouth(),
-        bounds.getEast(),
-        bounds.getNorth(),
-      ),
-    )
+    const bounds = mapViewportBounds(map)
     setViewportStatus('loading')
     setViewportMessage('Загружаю infrastructure viewport…')
 
-    const runBase =
-      apiBase +
-      '/projects/' +
-      encodeURIComponent(projectId) +
-      '/infrastructure-runs/' +
-      encodeURIComponent(runId)
-    const facilitiesBase =
-      runBase +
-      '/facilities/geojson?bbox=' +
-      encodeURIComponent(bbox) +
-      '&limit=' +
-      String(VIEWPORT_LIMIT)
-
-    const fetchOrigin = async (
-      origin: Origin,
-    ): Promise<InfrastructureResponse> => {
-      const response = await fetch(
-        facilitiesBase + '&origin=' + encodeURIComponent(origin),
-        { signal: controller.signal },
-      )
-      if (!response.ok) {
-        throw new Error(
-          'HTTP ' + response.status + ' ' + (await response.text()),
-        )
-      }
-      return (await response.json()) as InfrastructureResponse
-    }
-
-    const fetchDemand = async (): Promise<InfrastructureDemandResponse> => {
-      const response = await fetch(
-        runBase +
-          '/demand/geojson?bbox=' +
-          encodeURIComponent(bbox) +
-          '&limit=' +
-          String(VIEWPORT_LIMIT),
-        { signal: controller.signal },
-      )
-      if (!response.ok) {
-        throw new Error(
-          'HTTP ' + response.status + ' ' + (await response.text()),
-        )
-      }
-      return (await response.json()) as InfrastructureDemandResponse
-    }
-
-    const requests: Array<{
-      key: ViewportLayerKey
-      promise: Promise<BoundedInfrastructureResponse>
-    }> = []
-
-    if (existingVisible) {
-      requests.push({ key: 'existing', promise: fetchOrigin('existing') })
-    }
-    if (generatedVisible) {
-      requests.push({ key: 'generated', promise: fetchOrigin('generated') })
-    }
-    if (demandVisible && readModelReady) {
-      requests.push({ key: 'demand', promise: fetchDemand() })
-    }
+    const layers: [ViewportLayerKey, LayerId, boolean][] = [
+      ['existing', 'run.existing_facilities', existingVisible],
+      ['generated', 'generated.facilities', generatedVisible],
+      ['demand', 'generated.infrastructure_demand', demandVisible && readModelReady],
+    ]
+    const requests = layers.flatMap(([key, layer, visible]) => visible ? [{
+      key,
+      promise: fetchRunViewport(apiBase, projectId, runId, layer, bounds, VIEWPORT_LIMIT,
+        controller.signal),
+    }] : [])
 
     if (requests.length === 0) {
       setSourceData(map, FACILITY_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
@@ -958,7 +641,10 @@ export function InfrastructurePanel({
         error: null,
       }
       if (key === 'existing') {
-        existingFeatures = result.value.features
+        existingFeatures = result.value.features.map((feature) => {
+          const { attributes, ...properties } = feature.properties
+          return { ...feature, properties: { ...(attributes as Record<string, unknown>), ...properties } }
+        })
       } else if (key === 'generated') {
         generatedFeatures = result.value.features
       } else {
@@ -1023,32 +709,7 @@ export function InfrastructurePanel({
   }, [loadViewport, map, runId])
 
   function changeRun(event: ChangeEvent<HTMLSelectElement>): void {
-    const nextRunId = event.target.value
-    viewportAbortRef.current?.abort()
-    metricsAbortRef.current?.abort()
-    setRunId(nextRunId)
-    setRunSelectionNotice(null)
-    setMetrics(null)
-    setReadModelStatus(nextRunId ? 'loading' : 'idle')
-    setReadModelMessage(
-      nextRunId
-        ? 'Проверяю persisted infrastructure read model…'
-        : 'Read model будет проверен после выбора run.',
-    )
-    setViewportStatus(nextRunId ? 'loading' : 'idle')
-    setViewportMessage(
-      nextRunId
-        ? 'Очищаю предыдущий run и загружаю новый viewport…'
-        : 'Viewport будет загружен после выбора run.',
-    )
-    setViewportLayers(emptyViewportLayerStates())
-    setSelected(null)
-    setSelectedDemand(null)
-    if (map) {
-      setSourceData(map, FACILITY_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
-      setSourceData(map, DEMAND_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
-    }
-    syncRunQuery(nextRunId)
+    onMapRunChange(event.target.value || null)
   }
 
   const properties = selected?.feature.properties ?? {}
@@ -1087,11 +748,10 @@ export function InfrastructurePanel({
           <select
             value={runId}
             onChange={changeRun}
-            disabled={pinnedRunId !== null || runsStatus === 'loading' || runs.length === 0}
+            disabled={runsStatus === 'loading' || runs.length === 0}
           >
-            {pinnedRunId !== null && !runId && <option value="">Нет infrastructure результатов для run</option>}
-            {runs.length === 0 && <option value="">Нет infrastructure runs</option>}
-            {runs.map((run) => (
+            {!runId && <option value="">{pinnedRunId ? 'Нет результатов для выбранного запуска' : runs.length ? 'Выберите запуск для всей карты' : 'Нет запусков'}</option>}
+          {runs.map((run) => (
               <option value={run.id} key={run.id}>
                 {formatRun(run)}
               </option>
@@ -1116,12 +776,6 @@ export function InfrastructurePanel({
         <strong>Run list</strong>
         <span>{runsMessage}</span>
       </div>
-
-      {runSelectionNotice && (
-        <div className="infrastructure-selection-notice">
-          {runSelectionNotice}
-        </div>
-      )}
 
       {activeRun && (
         <dl className="infrastructure-run-meta">

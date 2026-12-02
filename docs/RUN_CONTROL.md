@@ -4,18 +4,17 @@
 
 The frontend sidebar contains a create/cancel/manual-retry/progress panel for the
 currently selected Project and explicitly selected ready input versions. The
-map's inspected DatasetVersion is independent from the 1–32 input selection. The database, not React, Redis,
-or HTTP polling, owns GenerationRun, Job, RunStageResult and JobOutbox state.
-The run-control API does not execute GIS code or enqueue jobs directly.
+map's inspected DatasetVersion is independent from the 1–32 input selection. The database, not React or HTTP polling,
+owns GenerationRun, Job and RunStageResult state.
+The run-control API does not execute GIS code; it commits jobs for the worker.
 
 - POST /api/v1/projects/{project_id}/runs creates one queued GenerationRun,
-  one matching generation_run Job (3 max worker attempts), and one pending
-  generation JobOutbox atomically. The input contains canonical mode, signed
+  one matching generation_run Job (3 max worker attempts) atomically. The input contains canonical mode, signed
   BIGINT-safe nonnegative seed, 1–32 distinct project-owned READY dataset
   version UUIDs, a full typed JSON config for all twelve stages with
   schema version `canonical-stage-configs-v5`, and a 40-hex lowercase executable
   code commit SHA. The worker's canonical resolver validates the config before
-  run/job/outbox creation; old or partial configs are rejected.
+  run/job creation; old or partial configs are rejected.
   The project must have a boundary in its metric working SRID. API checks
   SHA syntax and, when labelled, the executable backend build revision.
   No successful processing is implied by HTTP 201.
@@ -30,7 +29,7 @@ The run-control API does not execute GIS code or enqueue jobs directly.
   and remains running until the worker's cooperative boundary. Repeated
   cancellation is harmless; succeeded/failed/cancelled records are unchanged.
 - POST /.../runs/{run_id}/retry is a manual NEW run from a failed/cancelled
-  source, with an explicit rerun_source_id and fresh Job/Outbox. It preserves
+  source, with an explicit rerun_source_id and fresh Job. It preserves
   source mode/seed/config/version/code/dataset references, checks current
   boundary/SRID/READY project-owned datasets, and never resets the original
   run, alters error diagnostics or reuses output artifacts. A new retry validates
@@ -44,8 +43,7 @@ The run-control API does not execute GIS code or enqueue jobs directly.
 422 means invalid request shape/bounds or incompatible typed stage config;
 404 means missing project or run in
 that project; 409 means unavailable inputs or illegal lifecycle state.
-The existing JobOutbox dispatcher and worker remain the only queue handoff
-and execution path. No migration or second state model is introduced.
+The worker reads jobs directly from PostgreSQL. No migration or second state model is introduced.
 
 ## Polling / UI acceptance
 
@@ -60,7 +58,7 @@ it does not extrapolate a synthetic overall percent or treat a cancellation
 request as terminal completion.
 
 Acceptance: tests/integration/test_run_control_api.py checks committed
-run/job/outbox atomic creation, stable scoped reads, queued and running
+run/job atomic creation, stable scoped reads, queued and running
 cancellation, persisted stage display data, idempotent manual retry,
 original-run immutability, invalid inputs, foreign-project 404s and no
 partial creation on 409/422. Frontend quality gate includes TypeScript
@@ -72,10 +70,10 @@ is not a success fixture.
 ## Unconfigured generation worker: terminal failure, not a stuck queue
 
 When the deployed generation worker has **no production
-`generation_runtime_factory` in ARQ task context**, it now claims the
+`generation_runtime_factory` in task context**, it now claims the
 DB-authoritative queued run/job and records a **terminal non-retryable
 `config.error`** with `stage_name=assembly` and
-`component=generation_runtime_factory`, then fails the ARQ task.
+`component=generation_runtime_factory`, then fails the task.
 It never marks a Stage complete or fabricates a successful scenario. A
 duplicate delivery for an existing `succeeded`, `in_progress`, or
 `cancelled` run preserves its persisted state.
@@ -120,7 +118,7 @@ revision before building the stack.
 
 New create and new manual retry resolve canonical layer families from the
 selected ready versions, including bounded source-table probes for OSM.
-Before creating any run, Job or outbox they reject:
+Before creating any run or Job they reject:
 
 - fixed roads/buildings/facilities/zones in FROM_SCRATCH;
 - fixed zones or population baseline layers (not yet hydrated);

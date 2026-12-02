@@ -2,22 +2,18 @@ from __future__ import annotations
 
 import math
 import uuid
-from typing import cast
 
-from sqlalchemy import Table, func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.application.demography_layers import (
     DemographyAgeGroupMetric,
-    DemographyFeature,
     DemographyMetricsSummary,
     DemographyRunContext,
     DemographyRunSummary,
 )
-from backend.app.application.source_layers import GEOJSON_SRID, SourceLayerBbox
-from backend.app.db.geojson import json_object_or_empty, parse_geojson_geometry
+from backend.app.db.geojson import json_object_or_empty
 from backend.app.db.layer_queries import project_exists
-from backend.app.models.generated_entity import GeneratedBlock
 from backend.app.models.generation_run import GenerationRun
 
 
@@ -178,85 +174,3 @@ class SqlAlchemyDemographyLayerQueryRepository:
             jobs_estimate=_float(payload, "jobs_estimate"),
             age_groups=_age_groups(payload),
         )
-
-    def list_blocks(
-        self,
-        *,
-        run_id: uuid.UUID,
-        working_srid: int,
-        bbox: SourceLayerBbox,
-        limit: int,
-    ) -> list[DemographyFeature]:
-        table = cast(Table, GeneratedBlock.__table__)
-        wgs84_envelope = func.ST_MakeEnvelope(
-            bbox.west,
-            bbox.south,
-            bbox.east,
-            bbox.north,
-            GEOJSON_SRID,
-        )
-        working_envelope = func.ST_Transform(wgs84_envelope, working_srid)
-        geometry_geojson = func.ST_AsGeoJSON(
-            func.ST_Transform(table.c.geometry, GEOJSON_SRID),
-            9,
-        ).label("geometry_geojson")
-        statement = (
-            select(
-                table.c.id,
-                table.c.block_key,
-                table.c.zone_id,
-                table.c.area_m2,
-                table.c.attributes_json,
-                geometry_geojson,
-            )
-            .where(
-                table.c.run_id == run_id,
-                table.c.attributes_json.op("?")("demography"),
-                table.c.geometry.op("&&")(working_envelope),
-                func.ST_Intersects(table.c.geometry, working_envelope),
-            )
-            .order_by(table.c.id)
-            .limit(limit)
-        )
-        rows = self._session.execute(statement).mappings().all()
-        result: list[DemographyFeature] = []
-        for row in rows:
-            attributes = json_object_or_empty(row["attributes_json"])
-            payload = attributes.get("demography")
-            if not isinstance(payload, dict):
-                continue
-            demography = {str(key): value for key, value in payload.items()}
-            age_groups = _age_groups(demography)
-            zone_class = attributes.get("zone_class")
-            properties: dict[str, object] = {
-                "block_key": row["block_key"],
-                "zone_id": (
-                    str(row["zone_id"]) if row["zone_id"] is not None else None
-                ),
-                "zone_class": zone_class,
-                "area_m2": row["area_m2"],
-                "population": _int(demography, "population"),
-                "population_density_per_km2": _float(
-                    demography,
-                    "population_density_per_km2",
-                ),
-                "jobs_estimate": _float(demography, "jobs_estimate"),
-                "age_groups": [
-                    {
-                        "code": item.code,
-                        "min_age": item.min_age,
-                        "max_age": item.max_age,
-                        "residents": item.residents,
-                        "share": item.share,
-                    }
-                    for item in age_groups
-                ],
-            }
-            result.append(
-                DemographyFeature(
-                    id=row["id"],
-                    geometry=parse_geojson_geometry(row["geometry_geojson"]),
-                    properties=properties,
-                )
-            )
-        return result

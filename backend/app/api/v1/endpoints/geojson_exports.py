@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
-from typing import BinaryIO, NoReturn
+from typing import NoReturn
 
 from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import StreamingResponse
 
-from backend.app.api.dependencies import ArtifactStoreDep, GeoJsonExportServiceDep
+from backend.app.api.dependencies import ArtifactStoreDep, GeoJsonExportRepositoryDep
+from backend.app.api.export_download import export_download
 from backend.app.application.geojson_exports import (
     GEOJSON_EXPORT_CONTENT_TYPE,
     GeoJsonExportConflictError,
@@ -21,9 +21,6 @@ router = APIRouter(
     prefix="/projects/{project_id}/exports/geojson",
     tags=["exports"],
 )
-
-_DOWNLOAD_CHUNK_SIZE = 1024 * 1024
-
 
 def _raise_export_error(
     exc: GeoJsonExportError | GeoJsonExportNotFoundError | GeoJsonExportConflictError,
@@ -43,10 +40,10 @@ def _raise_export_error(
 def create_geojson_export(
     project_id: uuid.UUID,
     payload: GeoJsonExportCreate,
-    service: GeoJsonExportServiceDep,
+    repository: GeoJsonExportRepositoryDep,
 ) -> GeoJsonExportRead:
     try:
-        return GeoJsonExportRead.model_validate(service.create(
+        return GeoJsonExportRead.model_validate(repository.create(
             project_id=project_id,
             spec=GeoJsonExportSpec(
                 layer_id=payload.layer_id,
@@ -68,11 +65,11 @@ def create_geojson_export(
 def get_geojson_export(
     project_id: uuid.UUID,
     job_id: uuid.UUID,
-    service: GeoJsonExportServiceDep,
+    repository: GeoJsonExportRepositoryDep,
 ) -> GeoJsonExportRead:
     try:
         return GeoJsonExportRead.model_validate(
-            service.get(project_id=project_id, job_id=job_id)
+            repository.get(project_id=project_id, job_id=job_id)
         )
     except (GeoJsonExportNotFoundError, GeoJsonExportConflictError) as exc:
         _raise_export_error(exc)
@@ -82,37 +79,15 @@ def get_geojson_export(
 def download_geojson_export(
     project_id: uuid.UUID,
     job_id: uuid.UUID,
-    service: GeoJsonExportServiceDep,
+    repository: GeoJsonExportRepositoryDep,
     store: ArtifactStoreDep,
 ) -> StreamingResponse:
     try:
-        ref, filename, size_bytes = service.ready_artifact_ref(
+        artifact = repository.ready_artifact_ref(
             project_id=project_id,
             job_id=job_id,
         )
-        source = store.open(ref)
     except (GeoJsonExportNotFoundError, GeoJsonExportConflictError) as exc:
         _raise_export_error(exc)
-    except KeyError as exc:
-        raise HTTPException(
-            status_code=409,
-            detail="export artifact bytes are missing",
-        ) from exc
 
-    return StreamingResponse(
-        _stream_and_close(source),
-        media_type=GEOJSON_EXPORT_CONTENT_TYPE,
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "Content-Length": str(size_bytes),
-        },
-    )
-
-
-def _stream_and_close(source: BinaryIO) -> Iterator[bytes]:
-    with source:
-        while True:
-            chunk = source.read(_DOWNLOAD_CHUNK_SIZE)
-            if not chunk:
-                break
-            yield chunk
+    return export_download(store, artifact, content_type=GEOJSON_EXPORT_CONTENT_TYPE)
