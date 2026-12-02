@@ -1,8 +1,8 @@
 # Исполнение генерации
 
 Действующий runtime: [complete_generation_runtime.py](../backend/app/adapters/complete_generation_runtime.py).
-`GenerationWorkerSettings` устанавливает сервис генерации при запуске ARQ;
-совместимый legacy-worker обрабатывает ранее поставленные в очередь задания.
+`WorkerSettings` устанавливает сервис генерации при запуске ARQ и обрабатывает
+все виды фоновых заданий в общей очереди.
 
 Для каждого запуска из БД собираются неизменяемые входы и типизированная
 конфигурация `canonical-stage-configs-v5`. Production-реестр обязан содержать

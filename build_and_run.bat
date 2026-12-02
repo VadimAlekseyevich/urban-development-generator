@@ -57,20 +57,8 @@ if not exist ".env" (
 
 echo Build revision: %GENERATION_BUILD_REVISION%
 echo [3/4] Building images and starting services...
-rem Inspect the existing Redis queue before retiring the legacy worker.
-docker compose up -d --wait redis
-if errorlevel 1 goto :compose_failed
-set "LEGACY_PENDING="
-for /f "delims=" %%Q in ('docker compose exec -T redis redis-cli ZCARD arq:queue') do set "LEGACY_PENDING=%%Q"
-set "LEGACY_PROFILE=--profile legacy-recovery"
-if "%LEGACY_PENDING%"=="0" (
-    docker compose --profile legacy-recovery rm -s -f worker-legacy
-    if errorlevel 1 goto :compose_failed
-    set "LEGACY_PROFILE="
-) else (
-    echo Legacy queue is nonempty or could not be verified; retaining recovery worker.
-)
-docker compose %LEGACY_PROFILE% up --build -d --wait --wait-timeout 300 --remove-orphans
+rem Keep Redis/DB/storage intact; remove old worker containers before starting the new worker.
+docker compose up --build -d --wait --wait-timeout 300 --remove-orphans
 if errorlevel 1 goto :compose_failed
 
 echo [4/4] Application is ready.
@@ -89,9 +77,9 @@ exit /b 0
 echo ==== Service status ====
 docker compose ps -a
 echo ==== Worker health checks ====
-for /f "delims=" %%C in ('docker compose ps -aq worker-ingest worker-generation worker-export') do docker inspect --format "{{json .State.Health}}" %%C
+for /f "delims=" %%C in ('docker compose ps -aq worker') do docker inspect --format "{{json .State.Health}}" %%C
 echo ==== Recent service logs ====
-docker compose logs --tail 40 worker-ingest worker-generation worker-export dispatcher api migrate
+docker compose logs --tail 40 worker dispatcher api migrate
 
 :failed
 echo Startup failed. See the error above.

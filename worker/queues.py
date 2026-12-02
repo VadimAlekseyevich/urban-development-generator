@@ -1,35 +1,20 @@
-"""Authoritative logical outbox routing and separate ARQ work queues.
-
-A logical "default" in a historical pending outbox row maps by allowlisted
-task type; new producers must emit one of the explicit logical queues. Redis
-queue names are transport details, never persisted in JobOutbox.queue_name.
-"""
-
-from __future__ import annotations
+"""Validate persisted logical routes, then deliver to a single ARQ queue."""
 
 from typing import Final
 
-INGEST_QUEUE: Final = "ingest"
-GENERATION_QUEUE: Final = "generation"
-EXPORT_QUEUE: Final = "export"
-LEGACY_QUEUE: Final = "arq:queue"
+from arq.connections import ArqRedis
 
-REDIS_QUEUES: Final[dict[str, str]] = {
-    INGEST_QUEUE: "arq:queue:ingest",
-    GENERATION_QUEUE: "arq:queue:generation",
-    EXPORT_QUEUE: "arq:queue:export",
-}
-
+WORK_QUEUE: Final = "arq:queue"
+OLD_QUEUES: Final = ("arq:queue:ingest", "arq:queue:generation", "arq:queue:export")
 TASK_QUEUES: Final[dict[str, str]] = {
-    "run_ingest": INGEST_QUEUE,
-    "run_generation": GENERATION_QUEUE,
-    "run_geojson_export": EXPORT_QUEUE,
-    "run_geopackage_export": EXPORT_QUEUE,
+    "run_ingest": "ingest",
+    "run_generation": "generation",
+    "run_geojson_export": "export",
+    "run_geopackage_export": "export",
 }
+
 
 def queue_for_task(*, task: str, logical_queue: str) -> str:
-    """Fail closed on task/queue drift; support legacy default outbox rows."""
-
     expected = TASK_QUEUES.get(task)
     if expected is None:
         raise ValueError("unsupported outbox task")
@@ -38,4 +23,22 @@ def queue_for_task(*, task: str, logical_queue: str) -> str:
             f"outbox task {task} must use {expected!r} logical queue "
             f"(got {logical_queue!r})"
         )
-    return REDIS_QUEUES[expected]
+    return WORK_QUEUE
+
+
+async def consolidate_queues(redis: ArqRedis) -> None:
+    """Atomically move old queue members, retaining ARQ IDs and retry scores.
+
+    The deployment must stop old consumers/producers first. Redis job payloads,
+    in-progress keys, result keys and DB outbox identities are not rewritten.
+    Repeating the operation is safe, including after a worker restart.
+    """
+    await redis.eval(
+        """
+        local count = redis.call('ZUNIONSTORE', KEYS[1], #KEYS,
+                                 unpack(KEYS), 'AGGREGATE', 'MIN')
+        redis.call('DEL', unpack(KEYS, 2))
+        return count
+        """,
+        1 + len(OLD_QUEUES), WORK_QUEUE, *OLD_QUEUES,
+    )

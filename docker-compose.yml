@@ -103,22 +103,10 @@ services:
       start_period: 10s
     restart: unless-stopped
 
-  worker-ingest:
+  worker:
     <<: *worker-defaults
-    command: ["uv", "run", "--no-dev", "arq", "worker.settings.IngestWorkerSettings"]
-
-  worker-generation:
-    <<: *worker-defaults
-    command: ["uv", "run", "--no-dev", "arq", "worker.settings.GenerationWorkerSettings"]
-
-  worker-export:
-    <<: *worker-defaults
-    command: ["uv", "run", "--no-dev", "arq", "worker.settings.ExportWorkerSettings"]
-
-  worker-legacy:
-    <<: *worker-defaults
-    profiles: ["legacy-recovery"]
-    command: ["uv", "run", "--no-dev", "arq", "worker.settings.LegacyWorkerSettings"]
+    command: ["uv", "run", "--no-dev", "arq", "worker.settings.WorkerSettings"]
+    stop_grace_period: 60s
 
   dispatcher:
     build:
