@@ -42,11 +42,21 @@
 
 ### Windows
 
-Запустите Docker Desktop, затем откройте `build_and_run.bat` из корня репозитория. Скрипт сохраняет существующий `.env`, передаёт ревизию Git при сборке и открывает интерфейс после готовности Compose. Для остановки без удаления данных выполните `docker compose stop`.
+Запустите Docker Desktop. Если локальной ветки `simplify/coursework` ещё нет,
+создайте её из корня репозитория:
 
-Обычный запуск `build_and_run.bat` автоматически обновляет ветку `simplify/coursework` из GitHub
-только через fast-forward, показывает SHA сборки и использует кэш зависимостей Docker.
-Для разработки без обновления исходников: `build_and_run.bat --no-update`.
+```bat
+git fetch origin simplify/coursework
+git switch -c simplify/coursework FETCH_HEAD
+```
+
+Для уже созданной ветки достаточно `git switch simplify/coursework`. Затем
+откройте `build_and_run_coursework.bat` из корня репозитория. Он проверяет имя
+ветки и запускает общий `build_and_run.bat`, который обновляет
+`simplify/coursework` через fast-forward, сохраняет `.env`, передаёт SHA
+ревизии при сборке и открывает интерфейс после готовности Compose.
+Для запуска без обновления используйте `build_and_run_coursework.bat --no-update`.
+Для остановки без удаления данных выполните `docker compose stop`.
 
 Compose собирает один общий образ для миграций, API, worker и диспетчера.
 Обычный стек содержит один последовательный worker для импорта, генерации,
