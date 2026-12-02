@@ -9,7 +9,6 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
 from backend.app.application.source_layers import GEOJSON_SRID, SourceLayerBbox
-
 from backend.app.models.generation_run import GenerationRun
 from backend.app.models.project import Project
 

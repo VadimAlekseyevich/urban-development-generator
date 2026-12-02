@@ -69,10 +69,8 @@ authoritative; do not turn validation report indices into invented UUIDs.
   vertex equality at nonzero tolerance. Geometry may extend beyond bbox:
   the query intersects the viewport, it does not clip geometries.
 - This is a bounded **feature count** API, not a complete export, unlimited
-  geometry byte-size guarantee, MVT, or raster format. Bounded binary MVT
-  delivery is separately specified in S13-T03 (`docs/MVT_TILE_API.md`);
-  published-only immutable tile caching is separately implemented in
-  S13-T04 (see `docs/MVT_TILE_API.md`).
+  geometry byte-size guarantee or raster format. The coursework branch
+  retires the unused MVT transport; this GeoJSON contract is unchanged.
 
 `next_after` is a plain UUID rather than a signed encoded token: it does
 not authorize access and cannot bypass project/owner scope checks; a random

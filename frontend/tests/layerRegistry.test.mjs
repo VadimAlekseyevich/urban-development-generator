@@ -10,7 +10,6 @@ import {
   layerDefinition,
   layerInstancesForContext,
   legacyBboxUrl,
-  mvtTileUrl,
   rasterMetadataUrl,
 } from '../src/layerRegistry.ts'
 import { MAP_LAYER_STYLES, SOURCE_MAP_LEGEND } from '../src/layerStyles.ts'
@@ -111,25 +110,17 @@ test('legacy bbox routes retain owner and existing-facility discriminator', () =
   assert.throws(() => legacyBboxUrl('/api/v1', entry('project.boundary'), bounds), /Not a bbox/)
 })
 
-test('generic bbox and MVT share exact owner identity and reject non-UUID layers', () => {
+test('generic bbox preserves exact owner identity and rejects non-UUID layers', () => {
   const road = entry('generated.roads')
   const bboxUrl = new URL(boundedVectorUrl('http://localhost/api/v1', road, bounds, 10))
   assert.equal(bboxUrl.pathname, `/api/v1/projects/${projectId}/vector-layers/generated.roads/geojson`)
   assert.equal(bboxUrl.searchParams.get('run_id'), runId)
   assert.equal(bboxUrl.searchParams.has('dataset_version_id'), false)
   assert.equal(bboxUrl.searchParams.get('presentation_srid'), '4326')
-  const sourceTile = new URL(mvtTileUrl('http://localhost/api/v1', entry('source.roads'), 8, 120, 80))
-  assert.equal(sourceTile.pathname,
-    `/api/v1/projects/${projectId}/vector-layers/source.roads/tiles/8/120/80.mvt`)
-  assert.equal(sourceTile.searchParams.get('dataset_version_id'), datasetVersionId)
-  assert.equal(sourceTile.searchParams.get('feature_limit'), '500')
-  assert.ok(mvtTileUrl('/api/v1', road, '{z}', '{x}', '{y}')
-    .includes(`?run_id=${runId}&feature_limit=500`))
-  assert.throws(() => mvtTileUrl('/api/v1', road, 17, 0, 0), /zoom/)
-  assert.throws(() => mvtTileUrl('/api/v1', road, 8, 256, 0), /XYZ/)
-  assert.throws(() => mvtTileUrl('/api/v1', road, 8, 0, 0, 1001), /feature limit/)
+  const sourceUrl = new URL(boundedVectorUrl('http://localhost/api/v1', entry('source.roads'), bounds))
+  assert.equal(sourceUrl.searchParams.get('dataset_version_id'), datasetVersionId)
+  assert.equal(sourceUrl.searchParams.has('run_id'), false)
   for (const unsupported of ['project.boundary', 'analysis.suitability', 'validation.violations']) {
-    assert.throws(() => mvtTileUrl('/api/v1', entry(unsupported), 0, 0, 0), /UUID vector/)
     assert.throws(() => boundedVectorUrl('/api/v1', entry(unsupported), bounds), /UUID vector/)
   }
 })

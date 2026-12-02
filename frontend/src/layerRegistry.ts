@@ -202,28 +202,3 @@ export function boundedVectorUrl(
   if (after) params.set('after', normalizedUuid(after, 'after') ?? '')
   return `${apiBase.replace(/\/$/, '')}/projects/${encodeURIComponent(instance.owner.projectId!)}/vector-layers/${encodeURIComponent(instance.definition.id)}/geojson?${ownerQuery(instance)}&${params.toString()}`
 }
-export function mvtTileUrl(
-  apiBase: string, instance: LayerInstance,
-  z: number | '{z}', x: number | '{x}', y: number | '{y}',
-  featureLimit = 500,
-): string {
-  requireTableVector(instance)
-  if (!Number.isInteger(featureLimit) || featureLimit < 1 || featureLimit > 1000) {
-    throw new Error('Invalid MVT feature limit')
-  }
-  if (typeof z === 'number' && (!Number.isInteger(z) || z < 0 || z > 16)) {
-    throw new Error('Invalid MVT zoom')
-  }
-  if (typeof z === 'number' && typeof x === 'number' && typeof y === 'number'
-    && (!Number.isInteger(x) || !Number.isInteger(y)
-      || x < 0 || y < 0 || x >= 2 ** z || y >= 2 ** z)) {
-    throw new Error('Invalid MVT XYZ')
-  }
-  if (typeof z === 'number' && (typeof x !== 'number' || typeof y !== 'number')) {
-    throw new Error('Numeric MVT zoom requires numeric x/y')
-  }
-  if (typeof z !== 'number' && (x !== '{x}' || y !== '{y}')) {
-    throw new Error('XYZ tile template must use all placeholders')
-  }
-  return `${apiBase.replace(/\/$/, '')}/projects/${encodeURIComponent(instance.owner.projectId!)}/vector-layers/${encodeURIComponent(instance.definition.id)}/tiles/${z}/${x}/${y}.mvt?${ownerQuery(instance)}&feature_limit=${featureLimit}`
-}
