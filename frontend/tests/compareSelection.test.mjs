@@ -28,8 +28,8 @@ test('comparison retains explicit baseline/order and forbids duplicates and >10 
 
 test('pin never silently substitutes another generated run', () => {
   const available = [{ id: 'first' }, { id: 'second' }]
-  assert.equal(resolveMapRunId(available, null), '')
-  assert.equal(resolveMapRunId(available, 'second'), 'second')
-  assert.equal(resolveMapRunId(available, 'missing'), '')
-  assert.equal(resolveMapRunId([], 'first'), '')
+  assert.equal(resolveMapRunId(available, 'first', null), 'first')
+  assert.equal(resolveMapRunId(available, 'first', 'second'), 'second')
+  assert.equal(resolveMapRunId(available, 'first', 'missing'), '')
+  assert.equal(resolveMapRunId([], 'first', 'first'), '')
 })

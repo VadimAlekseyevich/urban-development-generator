@@ -195,10 +195,26 @@ invalid scope/viewport/policy. Source and successful-run state is never
 mutated. Existing per-layer APIs remain unchanged. See
 `docs/BOUNDED_VECTOR_API.md`.
 
-## Map transport
+## Bounded binary MVT tiles (S13-T03)
 
-The coursework branch uses bounded GeoJSON and raster previews. The unused
-MVT HTTP endpoint has been retired; publication guards remain in the database.
+`GET /projects/{project_id}/vector-layers/{layer_id}/tiles/{z}/{x}/{y}.mvt`
+requires exactly one canonical `dataset_version_id` or `run_id` scope,
+with `z=0..16`, in-range XYZ and `feature_limit=1..1000` (default 500).
+Output is `application/vnd.mapbox-vector-tile`: a named canonical MVT layer,
+stable source feature UUID string properties, a <=N+1 source candidate
+header and explicit truncation flag. SQL uses owner+id filtering,
+GiST envelope prefilter and exact intersection before bounded geometry
+encoding into EPSG:3857 tiles. Empty tiles are zero bytes, MVT responses
+are capped at 1 MiB (413) with a transaction-local 5s statement timeout.
+Unknown/foreign owners: 404; unpublished derived run models: 409;
+invalid bounds/owner/canonical non-tabular layer: 422. Since S13-T04,
+ready dataset-version and succeeded-run tiles receive a strong SHA-256
+`ETag` and `Cache-Control: private, max-age=31536000, immutable`; an
+exact/weak matching `If-None-Match` (or `*`) receives 304 without a body.
+Active/unpublished inputs get `private, no-store` and no ETag. Run-existing
+facilities additionally require every linked source version to be ready.
+The ready lifecycle, published project CRS and dataset project identity are
+protected by migration `0023_published_tile_inputs`. See `docs/MVT_TILE_API.md`.
 
 ## Asynchronous vector export APIs (S13-T07/T08)
 

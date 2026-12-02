@@ -443,7 +443,7 @@ jobs:
         if: failure()
         run: |
           docker compose ps || true
-          docker compose logs --tail=120 api dispatcher worker || true
+          docker compose logs --tail=120 api dispatcher worker-ingest worker-generation worker-export || true
       - name: Stop isolated stack
         if: always()
         run: docker compose down -v
@@ -465,13 +465,18 @@ jobs:
       - name: Wait for frontend
         run: |
           timeout 180 bash -c 'until curl -fsS http://127.0.0.1:5173/ >/dev/null; do sleep 3; done'
-      - name: Verify worker and dispatcher survive startup
+      - name: Verify all queue workers survive startup
         run: |
           sleep 12
           docker compose ps
-          test "$(docker compose ps -a --services | wc -l)" -eq 7
-          docker compose logs --tail=35 worker dispatcher
-          for service in worker dispatcher; do
+          test -z "$(docker compose --profile legacy-recovery ps -a -q worker-legacy)"
+          test "$(docker compose ps -a --services | wc -l)" -eq 9
+          backend_image=$(docker inspect -f '{{.Image}}' "$(docker compose ps -aq migrate)")
+          for service in api dispatcher worker-ingest worker-generation worker-export; do
+            test "$(docker inspect -f '{{.Image}}' "$(docker compose ps -q "$service")")" = "$backend_image"
+          done
+          docker compose logs --tail=35 worker-ingest worker-generation worker-export dispatcher
+          for service in worker-ingest worker-generation worker-export dispatcher; do
             cid=$(docker compose ps -q "$service")
             test -n "$cid"
             state=$(docker inspect -f '{{.State.Status}}' "$cid")
@@ -486,8 +491,8 @@ jobs:
         if: failure()
         run: |
           docker compose ps -a
-          docker compose logs --tail 60 worker dispatcher api migrate
-          for cid in $(docker compose ps -aq worker); do
+          docker compose logs --tail 60 worker-ingest worker-generation worker-export dispatcher api migrate
+          for cid in $(docker compose ps -aq worker-ingest worker-generation worker-export); do
             docker inspect -f '{{json .State.Health}}' "$cid"
           done
       - name: Inspect stack

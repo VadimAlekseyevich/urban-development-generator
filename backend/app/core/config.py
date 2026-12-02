@@ -19,6 +19,9 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+psycopg://urban:urban@localhost:5432/urban_generator"
     redis_url: str = "redis://localhost:6379/0"
+    worker_ingest_max_jobs: int = Field(default=2, ge=1, le=32)
+    worker_generation_max_jobs: int = Field(default=1, ge=1, le=32)
+    worker_export_max_jobs: int = Field(default=1, ge=1, le=32)
     max_active_jobs_per_project: int = Field(default=16, ge=1, le=128)
     max_active_generation_jobs_per_project: int = Field(default=10, ge=1, le=128)
     max_active_ingest_jobs_per_project: int = Field(default=4, ge=1, le=128)

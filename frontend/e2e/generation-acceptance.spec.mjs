@@ -202,7 +202,7 @@ test('real uploads → ingest worker → ' + scenario + ' → all stages → GIS
     await page.locator('[data-map-panel="buildings"] > summary').click()
     const buildingPanel = page.locator('.buildings-panel')
     await expect(buildingPanel.locator('select')).toHaveValue(run.id)
-    await expect(buildingPanel.locator('select')).toBeEnabled()
+    await expect(buildingPanel.locator('select')).toBeDisabled()
     await expect(buildingPanel.locator('.load-state')).toContainText(/В viewport: [1-9]/)
     // Opening a persisted result directly must restore its development mode
     // and reload the building geometry without a second generation.

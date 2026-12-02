@@ -72,7 +72,6 @@ type DemographyPanelProps = {
   map: MapLibreMap | null
   projectId: string | null
   pinnedRunId: string | null
-  onMapRunChange: (runId: string | null) => void
 }
 
 function metricProperty(mode: MetricMode): string {
@@ -158,10 +157,10 @@ export function DemographyPanel({
   map,
   projectId,
   pinnedRunId,
-  onMapRunChange,
 }: DemographyPanelProps) {
   const [runs, setRuns] = useState<DemographyRunSummary[]>([])
-  const runId = resolveMapRunId(runs, pinnedRunId)
+  const [localRunId, setRunId] = useState('')
+  const runId = resolveMapRunId(runs, localRunId, pinnedRunId)
   const viewportAbortRef = useRef<AbortController | null>(null)
   const [metrics, setMetrics] = useState<DemographyMetrics | null>(null)
   const [metricMode, setMetricMode] = useState<MetricMode>('density')
@@ -229,6 +228,7 @@ export function DemographyPanel({
 
   useEffect(() => {
     setRuns([])
+    setRunId('')
     setMetrics(null)
     setSelected(null)
     setFeatureCount(0)
@@ -265,8 +265,7 @@ export function DemographyPanel({
           setMessage('Для проекта ещё нет сохранённых demography metrics.')
           return
         }
-        setStatus('ready')
-        setMessage('Выберите запуск для всей карты.')
+        setRunId(items[0].id)
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
@@ -366,7 +365,8 @@ export function DemographyPanel({
   }, [loadViewport, map, runId, visible])
 
   function onRunChange(event: ChangeEvent<HTMLSelectElement>): void {
-    onMapRunChange(event.target.value || null)
+    setRunId(event.target.value)
+    setSelected(null)
   }
 
   function onMetricChange(event: ChangeEvent<HTMLSelectElement>): void {
@@ -388,9 +388,10 @@ export function DemographyPanel({
         <select
           value={runId}
           onChange={onRunChange}
-          disabled={runs.length === 0}
+          disabled={pinnedRunId !== null || runs.length === 0}
         >
-          {!runId && <option value="">{pinnedRunId ? 'Нет результатов для выбранного запуска' : runs.length ? 'Выберите запуск для всей карты' : 'Нет запусков'}</option>}
+          {pinnedRunId !== null && !runId && <option value="">Нет demography результатов для run</option>}
+          {runs.length === 0 && <option value="">Нет demography runs</option>}
           {runs.map((run) => (
             <option key={run.id} value={run.id}>
               {run.id.slice(0, 8)} · {run.population} people · {run.status}

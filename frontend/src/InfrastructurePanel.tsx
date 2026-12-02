@@ -118,7 +118,6 @@ type InfrastructurePanelProps = {
   map: MapLibreMap | null
   projectId: string | null
   pinnedRunId: string | null
-  onMapRunChange: (runId: string | null) => void
 }
 
 const VIEWPORT_LABELS: Record<ViewportLayerKey, string> = {
@@ -220,6 +219,47 @@ function scalarMetric(
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
+function syncRunQuery(runId: string): void {
+  const url = new URL(window.location.href)
+  if (runId) {
+    url.searchParams.set('infrastructure_run_id', runId)
+  } else {
+    url.searchParams.delete('infrastructure_run_id')
+  }
+  window.history.replaceState({}, '', url)
+}
+
+function chooseRun(
+  runs: InfrastructureRunSummary[],
+  requestedRunId: string,
+): { runId: string; notice: string | null } {
+  if (requestedRunId) {
+    const requested = runs.find((run) => run.id === requestedRunId)
+    if (requested) return { runId: requested.id, notice: null }
+  }
+
+  const preferred =
+    runs.find(
+      (run) =>
+        run.existing_facility_count > 0 ||
+        run.generated_facility_count > 0,
+    ) ??
+    runs[0] ??
+    null
+  if (!preferred) return { runId: '', notice: null }
+
+  return {
+    runId: preferred.id,
+    notice: requestedRunId
+      ? 'Requested run ' +
+        requestedRunId.slice(0, 8) +
+        ' is unavailable; selected ' +
+        preferred.id.slice(0, 8) +
+        '.'
+      : null,
+  }
+}
+
 function layerCount(
   state: ViewportLayerState,
   total: number | null = null,
@@ -238,17 +278,20 @@ export function InfrastructurePanel({
   map,
   projectId,
   pinnedRunId,
-  onMapRunChange,
 }: InfrastructurePanelProps) {
   const runsAbortRef = useRef<AbortController | null>(null)
   const viewportAbortRef = useRef<AbortController | null>(null)
   const metricsAbortRef = useRef<AbortController | null>(null)
 
   const [runs, setRuns] = useState<InfrastructureRunSummary[]>([])
-  const runId = resolveMapRunId(runs, pinnedRunId)
+  const [localRunId, setRunId] = useState('')
+  const runId = resolveMapRunId(runs, localRunId, pinnedRunId)
   const [runsStatus, setRunsStatus] = useState<LoadStatus>('idle')
   const [runsMessage, setRunsMessage] = useState(
     'Выберите проект с infrastructure run.',
+  )
+  const [runSelectionNotice, setRunSelectionNotice] = useState<string | null>(
+    null,
   )
   const [runsRefreshNonce, setRunsRefreshNonce] = useState(0)
 
@@ -286,6 +329,7 @@ export function InfrastructurePanel({
     viewportAbortRef.current?.abort()
     metricsAbortRef.current?.abort()
     setMetrics(null)
+    setRunSelectionNotice(null)
     setSelected(null)
     setSelectedDemand(null)
     setViewportLayers(emptyViewportLayerStates())
@@ -433,7 +477,9 @@ export function InfrastructurePanel({
     viewportAbortRef.current?.abort()
     metricsAbortRef.current?.abort()
     setRuns([])
+    setRunId('')
     setMetrics(null)
+    setRunSelectionNotice(null)
     setReadModelStatus('idle')
     setReadModelMessage('Read model будет проверен после выбора run.')
     setViewportStatus('idle')
@@ -477,6 +523,14 @@ export function InfrastructurePanel({
       .then((items) => {
         if (controller.signal.aborted) return
         setRuns(items)
+        const requested =
+          new URLSearchParams(window.location.search).get(
+            'infrastructure_run_id',
+          ) ?? ''
+        const selection = chooseRun(items, requested)
+        setRunId(selection.runId)
+        setRunSelectionNotice(selection.notice)
+        syncRunQuery(selection.runId)
         setRunsStatus('ready')
         setRunsMessage(
           items.length > 0
@@ -487,6 +541,8 @@ export function InfrastructurePanel({
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
         setRuns([])
+        setRunId('')
+        syncRunQuery('')
         setRunsStatus('error')
         setRunsMessage(errorMessage(error))
       })
@@ -755,7 +811,32 @@ export function InfrastructurePanel({
   }, [loadViewport, map, runId])
 
   function changeRun(event: ChangeEvent<HTMLSelectElement>): void {
-    onMapRunChange(event.target.value || null)
+    const nextRunId = event.target.value
+    viewportAbortRef.current?.abort()
+    metricsAbortRef.current?.abort()
+    setRunId(nextRunId)
+    setRunSelectionNotice(null)
+    setMetrics(null)
+    setReadModelStatus(nextRunId ? 'loading' : 'idle')
+    setReadModelMessage(
+      nextRunId
+        ? 'Проверяю persisted infrastructure read model…'
+        : 'Read model будет проверен после выбора run.',
+    )
+    setViewportStatus(nextRunId ? 'loading' : 'idle')
+    setViewportMessage(
+      nextRunId
+        ? 'Очищаю предыдущий run и загружаю новый viewport…'
+        : 'Viewport будет загружен после выбора run.',
+    )
+    setViewportLayers(emptyViewportLayerStates())
+    setSelected(null)
+    setSelectedDemand(null)
+    if (map) {
+      setSourceData(map, FACILITY_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
+      setSourceData(map, DEMAND_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
+    }
+    syncRunQuery(nextRunId)
   }
 
   const properties = selected?.feature.properties ?? {}
@@ -794,10 +875,11 @@ export function InfrastructurePanel({
           <select
             value={runId}
             onChange={changeRun}
-            disabled={runsStatus === 'loading' || runs.length === 0}
+            disabled={pinnedRunId !== null || runsStatus === 'loading' || runs.length === 0}
           >
-            {!runId && <option value="">{pinnedRunId ? 'Нет результатов для выбранного запуска' : runs.length ? 'Выберите запуск для всей карты' : 'Нет запусков'}</option>}
-          {runs.map((run) => (
+            {pinnedRunId !== null && !runId && <option value="">Нет infrastructure результатов для run</option>}
+            {runs.length === 0 && <option value="">Нет infrastructure runs</option>}
+            {runs.map((run) => (
               <option value={run.id} key={run.id}>
                 {formatRun(run)}
               </option>
@@ -822,6 +904,12 @@ export function InfrastructurePanel({
         <strong>Run list</strong>
         <span>{runsMessage}</span>
       </div>
+
+      {runSelectionNotice && (
+        <div className="infrastructure-selection-notice">
+          {runSelectionNotice}
+        </div>
+      )}
 
       {activeRun && (
         <dl className="infrastructure-run-meta">

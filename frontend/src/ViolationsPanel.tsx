@@ -54,7 +54,6 @@ type ViolationsPanelProps = {
   map: MapLibreMap | null
   projectId: string | null
   pinnedRunId: string | null
-  onMapRunChange: (runId: string | null) => void
 }
 
 function ensureViolationLayers(map: MapLibreMap): void {
@@ -116,14 +115,14 @@ export function ViolationsPanel({
   map,
   projectId,
   pinnedRunId,
-  onMapRunChange,
 }: ViolationsPanelProps) {
   const runsAbortRef = useRef<AbortController | null>(null)
   const detailsAbortRef = useRef<AbortController | null>(null)
   const viewportAbortRef = useRef<AbortController | null>(null)
   const [runs, setRuns] = useState<ValidationRunSummary[]>([])
   const [runsTruncated, setRunsTruncated] = useState(false)
-  const selectedRunId = resolveMapRunId(runs, pinnedRunId)
+  const [localRunId, setSelectedRunId] = useState('')
+  const selectedRunId = resolveMapRunId(runs, localRunId, pinnedRunId)
   const [violations, setViolations] = useState<ViolationDetail[]>([])
   const [detailTotal, setDetailTotal] = useState(0)
   const [detailTruncated, setDetailTruncated] = useState(false)
@@ -179,6 +178,7 @@ export function ViolationsPanel({
     runsAbortRef.current?.abort()
     setRuns([])
     setRunsTruncated(false)
+    setSelectedRunId('')
     setViolations([])
     setSelected(null)
     if (!projectId) {
@@ -196,6 +196,15 @@ export function ViolationsPanel({
         if (controller.signal.aborted) return
         setRuns(response.runs)
         setRunsTruncated(response.truncated)
+        const requested =
+          new URLSearchParams(window.location.search).get(
+            'validation_run_id',
+          ) ?? ''
+        const next =
+          response.runs.find((run) => run.id === requested)?.id ??
+          response.runs[0]?.id ??
+          ''
+        setSelectedRunId(next)
         setLoadStatus('ready')
         setLoadMessage(
           response.runs.length
@@ -328,7 +337,12 @@ export function ViolationsPanel({
   }, [map])
 
   function changeRun(event: ChangeEvent<HTMLSelectElement>): void {
-    onMapRunChange(event.target.value || null)
+    const runId = event.target.value
+    setSelectedRunId(runId)
+    const url = new URL(window.location.href)
+    if (runId) url.searchParams.set('validation_run_id', runId)
+    else url.searchParams.delete('validation_run_id')
+    window.history.replaceState({}, '', url)
   }
 
   return (
@@ -346,9 +360,14 @@ export function ViolationsPanel({
         <select
           value={selectedRunId}
           onChange={changeRun}
-          disabled={!projectId || runs.length === 0}
+          disabled={pinnedRunId !== null || !projectId || runs.length === 0}
         >
-          {!selectedRunId && <option value="">{pinnedRunId ? 'Нет результатов для выбранного запуска' : runs.length ? 'Выберите запуск для всей карты' : 'Нет запусков'}</option>}
+          {pinnedRunId !== null && !selectedRunId && (
+            <option value="">Нет validation результатов для run</option>
+          )}
+          {runs.length === 0 && (
+            <option value="">Нет persisted validation runs</option>
+          )}
           {runs.map((run) => (
             <option value={run.id} key={run.id}>
               {formatRun(run)}

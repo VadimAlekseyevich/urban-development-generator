@@ -52,7 +52,6 @@ type BlockParcelsPanelProps = {
   map: MapLibreMap | null
   projectId: string | null
   pinnedRunId: string | null
-  onMapRunChange: (runId: string | null) => void
 }
 
 function ensureLayers(map: MapLibreMap): void {
@@ -132,11 +131,11 @@ export function BlockParcelsPanel({
   map,
   projectId,
   pinnedRunId,
-  onMapRunChange,
 }: BlockParcelsPanelProps) {
   const abortRef = useRef<AbortController | null>(null)
   const [runs, setRuns] = useState<BlockParcelRunSummary[]>([])
-  const selectedRunId = resolveMapRunId(runs, pinnedRunId)
+  const [localRunId, setSelectedRunId] = useState('')
+  const selectedRunId = resolveMapRunId(runs, localRunId, pinnedRunId)
   const [blocksVisible, setBlocksVisible] = useLayerVisibility('generated.blocks')
   const [parcelsVisible, setParcelsVisible] = useLayerVisibility('generated.parcels')
   const [blockCount, setBlockCount] = useState(0)
@@ -208,6 +207,7 @@ export function BlockParcelsPanel({
   useEffect(() => {
     if (!projectId) {
       setRuns([])
+      setSelectedRunId('')
       setSelected(null)
       setBlockCount(0)
       setParcelCount(0)
@@ -235,10 +235,25 @@ export function BlockParcelsPanel({
       .then((nextRuns) => {
         if (controller.signal.aborted) return
         setRuns(nextRuns)
+        const requested =
+          new URLSearchParams(window.location.search).get('block_run_id') ?? ''
+        setSelectedRunId((current) => {
+          if (nextRuns.some((run) => run.id === requested)) return requested
+          if (nextRuns.some((run) => run.id === current)) return current
+          return (
+            nextRuns.find(
+              (run) =>
+                run.generated_block_count > 0 || run.generated_parcel_count > 0,
+            )?.id ??
+            nextRuns[0]?.id ??
+            ''
+          )
+        })
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
         setRuns([])
+        setSelectedRunId('')
         setSelected(null)
         setLoadStatus('error')
         setLoadMessage(error instanceof Error ? error.message : String(error))
@@ -359,7 +374,13 @@ export function BlockParcelsPanel({
   }, [loadViewport, map])
 
   function changeRun(event: ChangeEvent<HTMLSelectElement>): void {
-    onMapRunChange(event.target.value || null)
+    const runId = event.target.value
+    setSelectedRunId(runId)
+    setSelected(null)
+    const url = new URL(window.location.href)
+    if (runId) url.searchParams.set('block_run_id', runId)
+    else url.searchParams.delete('block_run_id')
+    window.history.replaceState({}, '', url)
   }
 
   const flags = selected ? validationFlags(selected) : []
@@ -380,9 +401,10 @@ export function BlockParcelsPanel({
         <select
           value={selectedRunId}
           onChange={changeRun}
-          disabled={!projectId || runs.length === 0}
+          disabled={pinnedRunId !== null || !projectId || runs.length === 0}
         >
-          {!selectedRunId && <option value="">{pinnedRunId ? 'Нет результатов для выбранного запуска' : runs.length ? 'Выберите запуск для всей карты' : 'Нет запусков'}</option>}
+          {pinnedRunId !== null && !selectedRunId && <option value="">Нет block/parcel результатов для выбранного run</option>}
+          {runs.length === 0 && <option value="">Нет persisted block/parcel runs</option>}
           {runs.map((run) => (
             <option value={run.id} key={run.id}>
               {formatRun(run)}
