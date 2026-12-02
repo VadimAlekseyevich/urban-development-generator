@@ -854,12 +854,12 @@ def test_actual_postgis_inputs_execute_and_publish_spatial_chain(
     from core.urban_generator.stages.persist_manifest import PersistManifestStageConfig
     from core.urban_generator.stages.suitability import PreparedSuitabilityStageConfig
     from core.urban_generator.suitability import LanduseClassWeight, LanduseClassWeights
-    from worker import settings as worker_settings
+    from worker import main as worker_main
     from worker.tasks import GenerationTaskFailed, run_generation
 
     command.upgrade(Config("alembic.ini"), "head")
     store = LocalArtifactStore(tmp_path / "artifacts")
-    monkeypatch.setattr(worker_settings, "get_runtime_artifact_store", lambda: store)
+    monkeypatch.setattr(worker_main, "get_runtime_artifact_store", lambda: store)
 
     def session_factory():
         return Session(engine, expire_on_commit=False)
@@ -1037,8 +1037,7 @@ def test_actual_postgis_inputs_execute_and_publish_spatial_chain(
             session.commit()
 
         async def invoke():
-            ctx = {}
-            await worker_settings.configure_generation(ctx)
+            ctx = worker_main.build_worker_context()
             return await run_generation(ctx, str(run_id))
 
         if reject_hard:

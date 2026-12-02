@@ -56,9 +56,9 @@ from core.urban_generator.infrastructure import InfrastructureCandidateGeometryE
 from core.urban_generator.stages import StageRegistry, StageSkipReason
 from core.urban_generator.stages.registry import StageAny
 from worker.tasks import (
-    TaskRetry,
     GenerationTaskConfigurationError,
     GenerationTaskFailed,
+    TaskRetry,
     run_generation,
 )
 

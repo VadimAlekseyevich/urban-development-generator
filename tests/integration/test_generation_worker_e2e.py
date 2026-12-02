@@ -55,9 +55,9 @@ from core.urban_generator.stages import StageRegistry
 from core.urban_generator.stages.registry import StageAny
 from scripts.generation_console import read_report, terminal_run_ids
 from worker.tasks import (
-    TaskRetry,
     GenerationTaskConfigurationError,
     GenerationTaskFailed,
+    TaskRetry,
     run_generation,
 )
 

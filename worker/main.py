@@ -200,17 +200,21 @@ def worker_healthy(connection: Connection) -> bool:
     ), {"key": WORKER_LOCK}))
 
 
+def build_worker_context() -> dict[str, Any]:
+    return {
+        "generation_job_service": build_complete_generation_service(
+            artifact_store=get_runtime_artifact_store(),
+        ),
+    }
+
+
 def run_worker(stop: Event) -> None:
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as lock:
         if not lock.scalar(text("SELECT pg_try_advisory_lock(:key)"), {"key": WORKER_LOCK}):
             raise RuntimeError("another worker already owns the PostgreSQL queue")
         try:
             recover_interrupted()
-            ctx = {
-                "generation_job_service": build_complete_generation_service(
-                    artifact_store=get_runtime_artifact_store(),
-                ),
-            }
+            ctx = build_worker_context()
             logger.info("PostgreSQL worker ready")
             deferred: dict[uuid.UUID, float] = {}
             next_gc = monotonic() + 3600
