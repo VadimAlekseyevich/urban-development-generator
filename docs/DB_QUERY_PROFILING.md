@@ -34,7 +34,7 @@ Six scenarios are covered:
 | --- | --- | --- |
 | `source_roads_narrow` | `SqlAlchemySourceLayerQueryRepository.list_features` | Narrow WGS84 viewport, one immutable version |
 | `source_roads_wide` | Same | Wider viewport, `LIMIT 101` |
-| `generated_roads_narrow` | `SqlAlchemyRoadLayerQueryRepository.list_generated_roads` | Narrow viewport, one run |
+| `generated_roads_narrow` | `SqlAlchemyVectorLayerRepository.list_owned_features` | Narrow viewport, one run |
 | `generated_roads_wide` | Same | Wide viewport, `LIMIT 101` |
 | `active_job_admission` | `enforce_project_job_capacity` | Saturated mixed project job statuses |
 | `latest_project_runs` | `SqlAlchemyRunControlService.list` | Project history, newest 50 + lookahead |

@@ -18,10 +18,10 @@ from sqlalchemy.orm import Session
 
 from backend.app.application.source_layers import SourceLayerBbox, SourceLayerName
 from backend.app.db.job_admission import JobCapacityExceeded, enforce_project_job_capacity
-from backend.app.db.road_layer_query_repository import SqlAlchemyRoadLayerQueryRepository
 from backend.app.db.run_control import SqlAlchemyRunControlService
 from backend.app.db.session import engine
 from backend.app.db.source_layer_query_repository import SqlAlchemySourceLayerQueryRepository
+from backend.app.db.vector_layer_query_repository import SqlAlchemyVectorLayerRepository
 
 # Geometry lies on a 50 m grid in EPSG:3857. A narrow WGS84 viewport
 # intersects only a small fraction of the populated features.
@@ -221,7 +221,7 @@ def profile_queries(*, rows: int) -> dict[str, object]:
             session = Session(bind=connection, autoflush=False, expire_on_commit=False)
             try:
                 source = SqlAlchemySourceLayerQueryRepository(session)
-                roads = SqlAlchemyRoadLayerQueryRepository(session)
+                vectors = SqlAlchemyVectorLayerRepository(session)
 
                 def add(name: str, table: str, callback: Callable[[], object]) -> None:
                     sql, binds, outcome = _capture_select(
@@ -252,8 +252,8 @@ def profile_queries(*, rows: int) -> dict[str, object]:
                     ("generated_roads_wide", _WIDE),
                 )
                 for name, bounds in generated_profiles:
-                    add(name, "generated_roads", lambda bounds=bounds: roads.list_generated_roads(
-                        run_id=ids["run_id"], working_srid=3857,
+                    add(name, "generated_roads", lambda bounds=bounds: vectors.list_owned_features(
+                        layer_id="generated.roads", owner_id=ids["run_id"], working_srid=3857,
                         bbox=bounds, limit=101,
                     ))
 
