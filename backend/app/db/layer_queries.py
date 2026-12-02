@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy import Select, Table, func, select
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session
-from sqlalchemy.sql.elements import ColumnElement
+from sqlalchemy.sql.elements import ColumnElement, SQLColumnExpression
 
 from backend.app.application.source_layers import GEOJSON_SRID, SourceLayerBbox
 from backend.app.models.generation_run import GenerationRun
@@ -33,7 +33,7 @@ def run_context_row(
 
 
 def run_summary_statement(
-    project_id: uuid.UUID, *extra: ColumnElement[Any],
+    project_id: uuid.UUID, *extra: SQLColumnExpression[Any],
 ) -> Select[Any]:
     return (
         select(
