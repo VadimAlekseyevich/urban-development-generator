@@ -7,17 +7,17 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from geoalchemy2.shape import from_shape
-from sqlalchemy import Table, delete, func, insert, select
+from sqlalchemy import Table, delete, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from backend.app.db.generated_rows import count_rows, insert_rows, lock_run_context
 from backend.app.db.session import SessionLocal
 from backend.app.models.generated_entity import (
     GeneratedBlock,
     GeneratedParcel,
     GeneratedZone,
 )
-from backend.app.models.generation_run import GenerationRun
 from core.urban_generator.blocks import (
     BlockZoneAssociationResult,
     BlockZoneAssociationStatus,
@@ -90,7 +90,9 @@ class SqlAlchemyGeneratedBlockParcelWriter:
         try:
             with self._session_factory() as session:
                 with session.begin():
-                    status, working_srid = self._load_run_context(session, run_id)
+                    status, working_srid = lock_run_context(
+                        session, run_id, GeneratedBlockParcelPersistenceError,
+                    )
                     if status == "succeeded":
                         raise GeneratedBlockParcelImmutableError(
                             "generated blocks/parcels of a successful generation run are immutable"
@@ -126,15 +128,11 @@ class SqlAlchemyGeneratedBlockParcelWriter:
                         block_db_ids=block_db_ids,
                     )
 
-                    deleted_parcel_rows = self._count_rows(
-                        session,
-                        self._parcel_table,
-                        run_id,
+                    deleted_parcel_rows = count_rows(
+                        session, self._parcel_table, self._parcel_table.c.run_id == run_id,
                     )
-                    deleted_block_rows = self._count_rows(
-                        session,
-                        self._block_table,
-                        run_id,
+                    deleted_block_rows = count_rows(
+                        session, self._block_table, self._block_table.c.run_id == run_id,
                     )
                     session.execute(
                         delete(self._parcel_table).where(
@@ -147,15 +145,11 @@ class SqlAlchemyGeneratedBlockParcelWriter:
                         )
                     )
 
-                    inserted_block_rows, block_insert_statements = self._insert_chunks(
-                        session,
-                        self._block_table,
-                        block_rows,
+                    inserted_block_rows, block_insert_statements = insert_rows(
+                        session, self._block_table, block_rows, self._max_insert_rows,
                     )
-                    inserted_parcel_rows, parcel_insert_statements = self._insert_chunks(
-                        session,
-                        self._parcel_table,
-                        parcel_rows,
+                    inserted_parcel_rows, parcel_insert_statements = insert_rows(
+                        session, self._parcel_table, parcel_rows, self._max_insert_rows,
                     )
 
             return GeneratedBlockParcelWriteResult(
@@ -175,19 +169,6 @@ class SqlAlchemyGeneratedBlockParcelWriter:
             raise GeneratedBlockParcelPersistenceError(
                 f"unable to persist generated blocks/parcels for run {run_id}"
             ) from exc
-
-    @staticmethod
-    def _load_run_context(session: Session, run_id: uuid.UUID) -> tuple[str, int]:
-        row = session.execute(
-            select(GenerationRun.status, GenerationRun.working_srid)
-            .where(GenerationRun.id == run_id)
-            .with_for_update()
-        ).one_or_none()
-        if row is None:
-            raise GeneratedBlockParcelPersistenceError(
-                f"generation run not found: {run_id}"
-            )
-        return str(row.status), int(row.working_srid)
 
     @staticmethod
     def _validate_crs(
@@ -469,29 +450,3 @@ class SqlAlchemyGeneratedBlockParcelWriter:
     @staticmethod
     def _stable_entity_id(run_id: uuid.UUID, entity_kind: str, core_key: str) -> uuid.UUID:
         return uuid.uuid5(run_id, f"generated-{entity_kind}:{core_key}")
-
-    @staticmethod
-    def _count_rows(session: Session, table: Table, run_id: uuid.UUID) -> int:
-        return int(
-            session.scalar(
-                select(func.count()).select_from(table).where(table.c.run_id == run_id)
-            )
-            or 0
-        )
-
-    def _insert_chunks(
-        self,
-        session: Session,
-        table: Table,
-        rows: list[dict[str, Any]],
-    ) -> tuple[int, int]:
-        inserted_rows = 0
-        insert_statements = 0
-        for start in range(0, len(rows), self._max_insert_rows):
-            chunk = rows[start : start + self._max_insert_rows]
-            if not chunk:
-                continue
-            session.execute(insert(table), chunk)
-            inserted_rows += len(chunk)
-            insert_statements += 1
-        return inserted_rows, insert_statements

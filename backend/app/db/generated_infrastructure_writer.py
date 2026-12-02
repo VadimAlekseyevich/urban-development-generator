@@ -9,16 +9,16 @@ from geoalchemy2.shape import from_shape
 from pyproj import Transformer
 from shapely.geometry import mapping
 from shapely.ops import transform
-from sqlalchemy import Table, delete, func, insert, select
+from sqlalchemy import Table, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from backend.app.db.generated_rows import lock_run_context, replace_rows
 from backend.app.db.session import SessionLocal
 from backend.app.models.generated_entity import (
     GeneratedBuilding,
     GeneratedInfrastructure,
 )
-from backend.app.models.generation_run import GenerationRun
 from core.urban_generator.domain import DataError
 from core.urban_generator.infrastructure import (
     MAX_INFRASTRUCTURE_PLACEMENT_FACILITIES,
@@ -114,7 +114,9 @@ class SqlAlchemyGeneratedInfrastructureWriter:
         try:
             with self._session_factory() as session:
                 with session.begin():
-                    status, working_srid = self._load_run_context(session, run_id)
+                    status, working_srid = lock_run_context(
+                        session, run_id, GeneratedInfrastructurePersistenceError,
+                    )
                     if status == "succeeded":
                         raise GeneratedInfrastructureImmutableError(
                             "generated infrastructure of a successful generation "
@@ -150,25 +152,10 @@ class SqlAlchemyGeneratedInfrastructureWriter:
                         self._table.c.infrastructure_type_code
                         == infrastructure_type.code,
                     )
-                    deleted_rows = int(
-                        session.scalar(
-                            select(func.count())
-                            .select_from(self._table)
-                            .where(*scope)
-                        )
-                        or 0
+                    deleted_rows, inserted_rows, insert_statements = replace_rows(
+                        session, self._table, rows, self._max_insert_rows,
+                        *scope,
                     )
-                    session.execute(delete(self._table).where(*scope))
-
-                    inserted_rows = 0
-                    insert_statements = 0
-                    for start in range(0, len(rows), self._max_insert_rows):
-                        chunk = rows[start : start + self._max_insert_rows]
-                        if not chunk:
-                            continue
-                        session.execute(insert(self._table), chunk)
-                        inserted_rows += len(chunk)
-                        insert_statements += 1
 
             return GeneratedInfrastructureWriteResult(
                 run_id=run_id,
@@ -186,22 +173,6 @@ class SqlAlchemyGeneratedInfrastructureWriter:
                 "unable to persist generated infrastructure for "
                 f"run {run_id} and type {infrastructure_type.code!r}"
             ) from exc
-
-    @staticmethod
-    def _load_run_context(
-        session: Session,
-        run_id: uuid.UUID,
-    ) -> tuple[str, int]:
-        row = session.execute(
-            select(GenerationRun.status, GenerationRun.working_srid)
-            .where(GenerationRun.id == run_id)
-            .with_for_update()
-        ).one_or_none()
-        if row is None:
-            raise GeneratedInfrastructurePersistenceError(
-                f"generation run not found: {run_id}"
-            )
-        return str(row.status), int(row.working_srid)
 
     @staticmethod
     def _validate_alignment(
