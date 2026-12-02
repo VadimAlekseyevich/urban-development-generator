@@ -465,7 +465,7 @@ def test_demand_limit_counts_only_blocks_with_published_demand() -> None:
                     run_id=run_id,
                     block_key=f"no-demand:{value}",
                     area_m2=1600.0,
-                    association_status="UNASSOCIATED",
+                    association_status="NO_OVERLAP",
                     attributes_json={},
                     geometry=_site(-0.11, 51.51),
                 ))
