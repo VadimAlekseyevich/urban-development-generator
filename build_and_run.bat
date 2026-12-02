@@ -58,7 +58,7 @@ if not exist ".env" (
 echo Build revision: %GENERATION_BUILD_REVISION%
 echo [3/4] Building images and starting services...
 rem Stop all old queue producers/consumers, including orphan services from main.
-rem Compose ps is project-scoped and includes orphans; DB/Redis volumes stay intact.
+rem Compose ps is project-scoped and includes orphans; DB/storage stay intact.
 for /f "tokens=1,2" %%C in ('docker compose ps -a --orphans --format "{{.ID}} {{.Service}}"') do (
     for %%S in (dispatcher worker worker-ingest worker-generation worker-export worker-legacy worker-analysis) do (
         if /i "%%D"=="%%S" (
@@ -67,7 +67,7 @@ for /f "tokens=1,2" %%C in ('docker compose ps -a --orphans --format "{{.ID}} {{
         )
     )
 )
-rem Keep Redis/DB/storage intact; remove old worker containers before starting the new worker.
+rem Keep DB/storage intact; remove old worker containers before starting the new worker.
 docker compose up --build -d --wait --wait-timeout 300 --remove-orphans
 if errorlevel 1 goto :compose_failed
 

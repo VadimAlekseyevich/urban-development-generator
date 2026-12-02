@@ -108,14 +108,14 @@ def test_active_generation_limit_returns_429_without_partial_job() -> None:
     project, version = _project()
     accepted = _create(project, version)
     assert accepted.status_code == 201, accepted.text
-    assert _counts() == (1, 1, 1)
+    assert _counts() == (1, 1, 0)
 
     saturated = _create(project, version)
     assert saturated.status_code == 429, saturated.text
     assert saturated.headers["retry-after"] == "30"
     assert saturated.json()["scope"] == "generation"
     assert saturated.json()["limit"] == 1
-    assert _counts() == (1, 1, 1)
+    assert _counts() == (1, 1, 0)
 
     cancelled = client.post(
         f"/api/v1/projects/{project}/runs/{accepted.json()['id']}/cancel"
@@ -123,7 +123,7 @@ def test_active_generation_limit_returns_429_without_partial_job() -> None:
     assert cancelled.status_code == 200
     assert cancelled.json()["status"] == "cancelled"
     assert _create(project, version).status_code == 201
-    assert _counts() == (2, 2, 2)
+    assert _counts() == (2, 2, 0)
 
 
 def test_capacity_does_not_leak_across_project_boundaries() -> None:
@@ -132,7 +132,7 @@ def test_capacity_does_not_leak_across_project_boundaries() -> None:
     assert _create(left, left_version).status_code == 201
     assert _create(right, right_version).status_code == 201
     assert _create(left, left_version).status_code == 429
-    assert _counts() == (2, 2, 2)
+    assert _counts() == (2, 2, 0)
 
 
 def test_aggregate_and_category_capacity_count_both_export_formats() -> None:
@@ -189,7 +189,7 @@ def test_ingest_limit_preserves_idempotent_replay_and_rejects_new_artifact() -> 
     first = post(artifact_ids[0])
     assert first.status_code == 201, first.text
     assert post(artifact_ids[0]).status_code == 201
-    assert _counts()[1:] == (1, 1)
+    assert _counts()[1:] == (1, 0)
 
     second = post(artifact_ids[1])
     assert second.status_code == 429, second.text
@@ -198,7 +198,7 @@ def test_ingest_limit_preserves_idempotent_replay_and_rejects_new_artifact() -> 
     with Session(engine) as session:
         assert session.scalar(select(func.count()).select_from(DatasetVersion)) == 2
     # One pre-existing fixture version plus the first accepted ingest.
-    assert _counts()[1:] == (1, 1)
+    assert _counts()[1:] == (1, 0)
 
 
 def test_invalid_admission_bounds_cannot_be_silently_disabled() -> None:

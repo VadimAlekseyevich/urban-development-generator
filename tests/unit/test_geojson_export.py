@@ -25,7 +25,7 @@ from backend.app.application.vector_layers import VectorFeature, VectorPage
 from backend.app.services.geojson_export import StreamingGeoJsonExportPipeline
 from core.urban_generator.domain import ArtifactRef, ArtifactState
 from core.urban_generator.domain.errors import DataError, TransientError
-from worker.settings import WorkerSettings
+from worker.main import TASKS
 from worker.tasks import run_geojson_export
 
 PROJECT = uuid.UUID("11111111-1111-4111-8111-111111111111")
@@ -263,4 +263,4 @@ def test_job_service_persists_success_and_transient_retry(tmp_path) -> None:
 
 
 def test_worker_registers_geojson_export_task() -> None:
-    assert run_geojson_export in WorkerSettings.functions
+    assert run_geojson_export in TASKS.values()

@@ -8,7 +8,6 @@ from io import BytesIO
 from typing import BinaryIO
 
 import pytest
-from arq import Retry
 
 from backend.app.application.checkpoints import (
     CheckpointIdentity,
@@ -57,6 +56,7 @@ from core.urban_generator.infrastructure import InfrastructureCandidateGeometryE
 from core.urban_generator.stages import StageRegistry, StageSkipReason
 from core.urban_generator.stages.registry import StageAny
 from worker.tasks import (
+    TaskRetry,
     GenerationTaskConfigurationError,
     GenerationTaskFailed,
     run_generation,
@@ -631,5 +631,5 @@ def test_retryable_assembly_failure_requests_bounded_worker_retry() -> None:
     assert isinstance(store.failure_error, TransientError)
     assert store.run_failed and store.records == {}
 
-    with pytest.raises(Retry):
+    with pytest.raises(TaskRetry):
         asyncio.run(run_generation({"generation_job_service": service}, str(RUN_ID)))

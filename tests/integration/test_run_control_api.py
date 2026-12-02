@@ -113,7 +113,7 @@ def test_create_cancel_queued_and_idempotent_retry_are_atomic() -> None:
     assert run["job"]["attempt_count"] == 0
     assert run["job"]["max_attempts"] == 3
     assert run["stages"] == []
-    assert _counts() == (1, 1, 1)
+    assert _counts() == (1, 1, 0)
 
     run_id = uuid.UUID(run["id"])
     with Session(engine) as session:
@@ -123,11 +123,9 @@ def test_create_cancel_queued_and_idempotent_retry_are_atomic() -> None:
         assert [v.id for v in stored.dataset_versions] == [version_id]
         job = session.scalar(select(Job).where(Job.run_id == run_id))
         assert job is not None
-        outbox = session.scalar(select(JobOutbox).where(JobOutbox.job_id == job.id))
-        assert outbox is not None
-        assert outbox.status == "pending"
-        assert outbox.queue_name == "generation"
-        assert outbox.payload == {"task": "run_generation", "run_id": str(run_id)}
+        assert job.status == "queued"
+        assert job.idempotency_key == f"run:{run_id}"
+        assert session.scalar(select(JobOutbox).where(JobOutbox.job_id == job.id)) is None
 
     response = client.get(f"/api/v1/projects/{project_id}/runs")
     assert response.status_code == 200
@@ -143,7 +141,7 @@ def test_create_cancel_queued_and_idempotent_retry_are_atomic() -> None:
     repeated = client.post(f"/api/v1/projects/{project_id}/runs/{run_id}/cancel")
     assert repeated.status_code == 200
     assert repeated.json()["status"] == "cancelled"
-    assert _counts() == (1, 1, 1)
+    assert _counts() == (1, 1, 0)
 
     retried = client.post(f"/api/v1/projects/{project_id}/runs/{run_id}/retry")
     assert retried.status_code == 201, retried.text
@@ -152,11 +150,11 @@ def test_create_cancel_queued_and_idempotent_retry_are_atomic() -> None:
     assert retried.json()["rerun_source_id"] == str(run_id)
     assert retried.json()["status"] == "queued"
     assert retried.json()["job"]["attempt_count"] == 0
-    assert _counts() == (2, 2, 2)
+    assert _counts() == (2, 2, 0)
     again = client.post(f"/api/v1/projects/{project_id}/runs/{run_id}/retry")
     assert again.status_code == 201
     assert again.json()["id"] == retry_id
-    assert _counts() == (2, 2, 2)
+    assert _counts() == (2, 2, 0)
     with Session(engine) as session:
         old = session.get(GenerationRun, run_id)
         new = session.get(GenerationRun, uuid.UUID(retry_id))
@@ -212,7 +210,7 @@ def test_running_cancel_sets_one_way_signal_and_reads_persisted_stage_progress()
         run = session.get(GenerationRun, run_id)
         assert run is not None and run.status == "running"
         assert session.scalar(
-            select(JobOutbox).join(Job, Job.id == JobOutbox.job_id).where(Job.run_id == run_id)
+            select(Job).where(Job.run_id == run_id, Job.status == "running")
         ) is not None
 
 
@@ -250,7 +248,7 @@ def test_invalid_create_and_project_scoping_do_not_create_partial_jobs() -> None
     ).status_code == 409
     assert client.get(f"/api/v1/projects/{uuid.uuid4()}/runs").status_code == 404
     assert client.get(f"/api/v1/projects/{project_id}/runs?limit=101").status_code == 422
-    assert _counts() == (before[0] + 1, before[1] + 1, before[2] + 1)
+    assert _counts() == (before[0] + 1, before[1] + 1, before[2])
 
 
 @pytest.mark.parametrize("change", ["legacy", "missing_stage", "unknown_option", "wrong_version"])
@@ -359,7 +357,7 @@ def test_m4_created_runs_compare_only_persisted_inputs_without_mutation() -> Non
     assert first.status_code == second.status_code == 201
     ids = (uuid.UUID(first.json()["id"]), uuid.UUID(second.json()["id"]))
 
-    # Simulate canonical worker publication after the API's atomic job/outbox
+    # Simulate canonical worker publication after the API's atomic job
     # creation. This acceptance checks persistence/HTTP wiring, not GIS execution.
     with Session(engine) as session:
         with session.begin():
@@ -447,7 +445,7 @@ def test_from_scratch_accepts_nonurban_input() -> None:
         json={**_payload(version_id), "mode": "FROM_SCRATCH"},
     )
     assert response.status_code == 201, response.text
-    assert _counts() == (1, 1, 1)
+    assert _counts() == (1, 1, 0)
 
 
 def test_retry_rechecks_input_compatibility() -> None:
@@ -467,4 +465,4 @@ def test_retry_rechecks_input_compatibility() -> None:
     response = client.post(f"/api/v1/projects/{project_id}/runs/{run_id}/retry")
     assert response.status_code == 409, response.text
     assert "exactly one ready DEM" in response.json()["detail"]
-    assert _counts() == (1, 1, 1)
+    assert _counts() == (1, 1, 0)

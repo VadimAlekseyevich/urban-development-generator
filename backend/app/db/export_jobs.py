@@ -25,7 +25,6 @@ from backend.app.models.generation_run import GenerationRun
 from backend.app.models.geojson_export import GeoJsonExport
 from backend.app.models.geopackage_export import GeoPackageExport
 from backend.app.models.job import Job
-from backend.app.models.job_outbox import JobOutbox
 from backend.app.models.project import Project
 from core.urban_generator.domain import ArtifactRef, ArtifactStat, ArtifactState
 from core.urban_generator.domain.errors import UrbanGeneratorError
@@ -41,10 +40,6 @@ def create_export_job(
     )
     session.add(job)
     session.flush()
-    session.add(JobOutbox(
-        job_id=job.id, queue_name="export",
-        payload={"task": f"run_{job_type}", "job_id": str(job.id)}, status="pending",
-    ))
     return job
 
 

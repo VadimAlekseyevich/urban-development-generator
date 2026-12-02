@@ -18,7 +18,6 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
 
     database_url: str = "postgresql+psycopg://urban:urban@localhost:5432/urban_generator"
-    redis_url: str = "redis://localhost:6379/0"
     max_active_jobs_per_project: int = Field(default=16, ge=1, le=128)
     max_active_generation_jobs_per_project: int = Field(default=10, ge=1, le=128)
     max_active_ingest_jobs_per_project: int = Field(default=4, ge=1, le=128)
@@ -33,7 +32,7 @@ class Settings(BaseSettings):
     max_upload_size_mb: int = Field(default=1024, ge=1, le=10240)
     cors_origins: str = "http://localhost:5173"
 
-    @field_validator("database_url", "redis_url", "api_v1_prefix")
+    @field_validator("database_url", "api_v1_prefix")
     @classmethod
     def validate_non_empty(cls, value: str) -> str:
         value = value.strip()

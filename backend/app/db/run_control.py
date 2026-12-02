@@ -1,7 +1,7 @@
 """Bounded run control and progress reads; PostgreSQL remains authoritative.
 
 The API never submits directly to Redis: all new work uses the existing
-GenerationRun -> Job -> JobOutbox transaction. Manual retry is a NEW run
+GenerationRun -> Job transaction. Manual retry is a NEW run
 with the source input snapshot; it never resets a failed/cancelled record.
 """
 
@@ -37,7 +37,6 @@ from backend.app.db.session import SessionLocal
 from backend.app.models.dataset import Dataset, DatasetVersion
 from backend.app.models.generation_run import GenerationRun
 from backend.app.models.job import Job
-from backend.app.models.job_outbox import JobOutbox
 from backend.app.models.project import Project
 from backend.app.models.run_stage_result import RunStageResult
 from backend.app.schemas.run_control import (
@@ -87,7 +86,7 @@ def _check_input_compatibility(
     session: Session, *, mode: str, versions: list[DatasetVersion],
     bindings: tuple[ResolvedConfigBinding, ...],
 ) -> None:
-    """Reject known impossible inputs before creating any run/job/outbox.
+    """Reject known impossible inputs before creating any run/job.
 
     This is a structural preflight, not a coverage or topology proof.
     Full source reads, checksum verification and algorithms stay in the worker.
@@ -205,15 +204,6 @@ class SqlAlchemyRunControlService:
         )
         session.add(job)
         session.flush()
-        session.add(
-            JobOutbox(
-                job_id=job.id,
-                queue_name="generation",
-                payload={"task": "run_generation", "run_id": str(run.id)},
-                status="pending",
-            )
-        )
-        session.flush()
 
     def create(
         self,
@@ -279,7 +269,7 @@ class SqlAlchemyRunControlService:
         """Idempotent manual retry for a terminal failed/cancelled source.
 
         A source row lock serializes concurrent requests. A distinct linked run
-        receives a fresh job and outbox; original diagnostics remain unchanged.
+        receives a fresh job; original diagnostics remain unchanged.
         """
         with self._session_factory() as session:
             with session.begin():

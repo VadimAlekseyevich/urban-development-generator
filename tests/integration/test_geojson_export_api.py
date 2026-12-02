@@ -165,11 +165,7 @@ def test_api_outbox_worker_artifact_and_download_are_one_idempotent_flow(tmp_pat
         )
         assert job is not None and job.job_type == GEOJSON_EXPORT_JOB_TYPE
         assert export is not None and export.max_features == 10
-        assert outbox is not None and outbox.queue_name == "export"
-        assert outbox.payload == {
-            "task": "run_geojson_export",
-            "job_id": str(job_id),
-        }
+        assert outbox is None
 
     duplicate = client.post(url, json=_payload(version_id))
     assert duplicate.status_code == 202

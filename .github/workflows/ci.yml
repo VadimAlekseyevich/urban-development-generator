@@ -25,18 +25,8 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
-      redis:
-        image: redis:7-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 20
     env:
       DATABASE_URL: postgresql+psycopg://urban:urban@localhost:5432/urban_generator
-      REDIS_URL: redis://localhost:6379/0
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -263,18 +253,8 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
-      redis:
-        image: redis:7-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 20
     env:
       DATABASE_URL: postgresql+psycopg://urban:urban@127.0.0.1:5432/urban_generator_release_gate
-      REDIS_URL: redis://127.0.0.1:6379/0
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -404,9 +384,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Prepare environment
         run: cp .env.example .env
-      - name: Verify local database and Redis ports are not published
+      - name: Verify PostgreSQL is private and no Redis service exists
         run: |
-          docker compose config --format json | python -c 'import json, sys; s=json.load(sys.stdin)["services"]; assert not s["db"].get("ports"); assert not s["redis"].get("ports")'
+          docker compose config --format json | python -c 'import json, sys; s=json.load(sys.stdin)["services"]; assert not s["db"].get("ports"); assert "redis" not in s and "dispatcher" not in s'
       - name: Build and start complete stack (same readiness gate as Windows launcher)
         run: docker compose up -d --build --wait --wait-timeout 300
       - name: Wait for API readiness
@@ -419,7 +399,7 @@ jobs:
         run: |
           sleep 12
           docker compose ps
-          test "$(docker compose ps -a --services | wc -l)" -eq 6
+          test "$(docker compose ps -a --services | wc -l)" -eq 5
           backend_image=$(docker inspect -f '{{.Image}}' "$(docker compose ps -aq migrate)")
           for service in api worker; do
             test "$(docker inspect -f '{{.Image}}' "$(docker compose ps -q "$service")")" = "$backend_image"

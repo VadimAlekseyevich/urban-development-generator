@@ -19,16 +19,6 @@ services:
       timeout: 5s
       retries: 20
 
-  redis:
-    image: redis:7-alpine
-    networks:
-      - urban_network
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-
   migrate:
     <<: *backend-image
     build:
@@ -58,8 +48,6 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-      redis:
-        condition: service_healthy
     healthcheck:
       test:
         [
@@ -84,22 +72,21 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-      redis:
-        condition: service_healthy
     healthcheck:
       test:
         [
           "CMD",
           "/app/.venv/bin/python",
-          "-c",
-          "from redis import Redis; from backend.app.core.config import settings; c=Redis.from_url(settings.redis_url, socket_connect_timeout=1, socket_timeout=1); c.ping(); c.close()",
+          "-m",
+          "worker.main",
+          "--health",
         ]
       interval: 15s
       timeout: 15s
       retries: 8
       start_period: 60s
     restart: unless-stopped
-    command: ["uv", "run", "--no-dev", "arq", "worker.settings.WorkerSettings"]
+    command: ["uv", "run", "--no-dev", "python", "-m", "worker.main"]
     stop_grace_period: 60s
 
   frontend:

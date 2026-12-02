@@ -1,6 +1,6 @@
 # ADR 0004 — Restartable DB-authoritative outbox dispatch
 
-> **Status: Accepted (historical deployment; coursework runs delivery inside the worker)**
+> **Status: Superseded in coursework by the direct PostgreSQL job queue. Historical ADR.**
 >
 > Date: 2026-09-27
 

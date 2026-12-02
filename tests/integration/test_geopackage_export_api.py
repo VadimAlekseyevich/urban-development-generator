@@ -202,11 +202,7 @@ def test_api_outbox_worker_multilayer_artifact_and_download_are_one_flow(
         assert export is not None
         assert export.layer_ids_json == ["source.buildings", "source.roads"]
         assert export.layer_feature_counts_json is None
-        assert outbox is not None and outbox.queue_name == "export"
-        assert outbox.payload == {
-            "task": "run_geopackage_export",
-            "job_id": str(job_id),
-        }
+        assert outbox is None
 
     duplicate_payload = _payload(version_id)
     duplicate_payload["layer_ids"] = ["source.buildings", "source.roads"]

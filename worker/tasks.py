@@ -4,8 +4,6 @@ from datetime import timedelta
 from functools import lru_cache
 from typing import Any, cast
 
-from arq import Retry
-
 from backend.app.adapters import get_runtime_artifact_store
 from backend.app.application.export_jobs import ExportJobService, ExportRunResult, ExportRunStatus
 from backend.app.application.generation import (
@@ -37,6 +35,14 @@ from backend.app.services.ingest_pipeline import DatasetIngestPipeline
 from core.urban_generator.domain.errors import ConfigError, TransientError
 
 _MAX_RETRY_DELAY_SECONDS = 300
+
+
+class TaskRetry(Exception):
+    """Retry a task after the persisted attempt's backoff."""
+
+    def __init__(self, *, defer: int) -> None:
+        self.delay_seconds = defer
+        super().__init__(f"retry after {defer} seconds")
 
 
 class IngestTaskFailed(RuntimeError):
@@ -78,11 +84,11 @@ async def run_ingest(
             dataset_version_id=parsed_version_id,
         )
     except TransientError as exc:
-        raise Retry(defer=_retry_delay_seconds(1)) from exc
+        raise TaskRetry(defer=_retry_delay_seconds(1)) from exc
 
     if result.status is IngestJobRunStatus.FAILED:
         if result.retryable:
-            raise Retry(defer=_retry_delay_seconds(result.attempt_count))
+            raise TaskRetry(defer=_retry_delay_seconds(result.attempt_count))
         raise IngestTaskFailed(
             f"ingest job {job_id} failed permanently on attempt {result.attempt_count}"
         )
@@ -109,7 +115,7 @@ async def _run_export[Spec, Output](
     result = await asyncio.to_thread(service.run, job_id=uuid.UUID(job_id))
     if result.status is ExportRunStatus.FAILED:
         if result.retryable:
-            raise Retry(defer=_retry_delay_seconds(result.attempt_count))
+            raise TaskRetry(defer=_retry_delay_seconds(result.attempt_count))
         raise ExportTaskFailed(
             f"{format_name} export {job_id} failed permanently on attempt {result.attempt_count}"
         )
@@ -208,7 +214,7 @@ async def run_generation(ctx: dict[str, Any], run_id: str) -> dict[str, object]:
                     _fail_unconfigured_generation, parsed_id
                 )
             except GenerationRetryScheduled as exc:
-                raise Retry(defer=exc.delay_seconds) from exc
+                raise TaskRetry(defer=exc.delay_seconds) from exc
             if disposition is not GenerationClaimDisposition.STARTED:
                 # A replay of an already completed, running or cancelled job
                 # must not overwrite its existing persisted state.
@@ -229,7 +235,7 @@ async def run_generation(ctx: dict[str, Any], run_id: str) -> dict[str, object]:
     try:
         result = await asyncio.to_thread(service.run, run_id=parsed_id)
     except GenerationRetryScheduled as exc:
-        raise Retry(defer=exc.delay_seconds) from exc
+        raise TaskRetry(defer=exc.delay_seconds) from exc
     except GenerationExecutionError as exc:
         raise GenerationTaskFailed(f"generation run {parsed_id} failed") from exc
 

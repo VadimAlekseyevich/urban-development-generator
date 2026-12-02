@@ -1,4 +1,4 @@
-"""No mocked persistence: real upload -> version/job/outbox -> ingest -> PostGIS."""
+"""No mocked persistence: real upload -> version/job -> ingest -> PostGIS."""
 
 from __future__ import annotations
 
@@ -106,17 +106,10 @@ def test_real_artifact_to_ready_dataset_version_and_outbox(tmp_path: Path) -> No
     assert unknown.status_code == 404
 
     with Session(engine) as session:
-        outbox = session.scalar(
-            select(JobOutbox).where(JobOutbox.job_id == uuid.UUID(job_id))
-        )
-        assert outbox is not None
-        assert outbox.queue_name == "ingest"
-        assert outbox.status == "pending"
-        assert outbox.payload == {
-            "task": "run_ingest",
-            "job_id": job_id,
-            "dataset_version_id": version_id,
-        }
+        job = session.get(Job, uuid.UUID(job_id))
+        assert job is not None and job.status == "queued"
+        assert job.idempotency_key == f"dataset-version:{version_id}"
+        assert session.scalar(select(JobOutbox).where(JobOutbox.job_id == job.id)) is None
         version = session.get(DatasetVersion, uuid.UUID(version_id))
         assert version is not None and version.status == "uploaded"
         assert version.checksum_sha256 == uploaded.json()["checksum"].removeprefix("sha256:")

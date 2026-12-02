@@ -34,7 +34,7 @@
 - `worker/` — выполнение тяжёлых GIS-задач вне HTTP-процесса;
 - `frontend/` — React + TypeScript + MapLibre GL JS.
 
-Хранилище — PostgreSQL + PostGIS. Redis используется как брокер/хранилище состояния фоновых задач.
+Хранилище и очередь заданий — PostgreSQL + PostGIS. Отдельный брокер не требуется.
 
 ## Быстрый старт
 
@@ -58,13 +58,13 @@ git switch -c simplify/coursework FETCH_HEAD
 Для запуска без обновления используйте `build_and_run_coursework.bat --no-update`.
 Для остановки без удаления данных выполните `docker compose stop`.
 
-Compose собирает один общий образ для миграций, API и worker (всего шесть сервисов).
+Compose собирает один общий образ для миграций, API и worker (всего пять сервисов).
 Обычный стек содержит один последовательный worker для импорта, генерации,
-экспорта и ежечасной очистки потерянных артефактов. Доставка DB outbox в Redis
-выполняется внутри worker, без отдельного контейнера dispatcher.
+экспорта и ежечасной очистки потерянных артефактов. Worker читает задания
+из таблицы jobs напрямую; Redis, ARQ и dispatcher не нужны.
 Перед переходом между ветками дождитесь завершения активных заданий.
-BAT удаляет устаревшие контейнеры, но не тома; worker переносит старые
-очереди Redis в общую очередь без удаления payload и отложенных заданий.
+BAT удаляет устаревшие контейнеры, но не тома; ожидающие задания прежней
+версии находятся по сохранённым строкам jobs, не по Redis.
 На Linux/macOS используйте последовательность остановки старых worker/dispatcher
 ниже, затем запуск с `--remove-orphans`.
 Подробнее: [фоновые задания](docs/WORKER_QUEUES.md).
@@ -96,8 +96,8 @@ done && docker compose up --build --remove-orphans
 - Swagger: `http://localhost:8000/docs`
 - Frontend: `http://localhost:5173`
 
-PostgreSQL и Redis доступны только внутри сети Docker (`db:5432`, `redis:6379`).
-Порты 5432 и 6379 на Windows не занимаются. Для диагностики БД:
+PostgreSQL доступен только внутри сети Docker (`db:5432`).
+Порт 5432 на Windows не занимается. Для диагностики БД:
 
 ```bash
 docker compose exec db psql -U urban -d urban_generator
