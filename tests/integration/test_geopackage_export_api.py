@@ -21,9 +21,7 @@ from backend.app.application.geopackage_exports import (
     GeoPackageExportJobService,
     GeoPackageExportRunStatus,
 )
-from backend.app.db.geopackage_export_page_reader import (
-    SqlAlchemyGeoPackageExportPageReader,
-)
+from backend.app.db.export_page_reader import SqlAlchemyExportPageReader
 from backend.app.db.geopackage_export_repository import (
     SqlAlchemyGeoPackageExportRepository,
 )
@@ -157,7 +155,7 @@ def _worker_service(store: LocalArtifactStore) -> GeoPackageExportJobService:
         ),
         pipeline=StreamingGeoPackageExportPipeline(
             store=store,
-            page_reader=SqlAlchemyGeoPackageExportPageReader(
+            page_reader=SqlAlchemyExportPageReader(
                 session_factory=SessionFactory,
             ),
         ),

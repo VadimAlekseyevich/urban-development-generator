@@ -25,10 +25,9 @@ from backend.app.application.geopackage_exports import (
 from backend.app.application.ingest import IngestJobRunStatus, IngestJobService
 from backend.app.core.config import settings
 from backend.app.db.artifact_gc import SqlAlchemyArtifactGc
+from backend.app.db.export_page_reader import SqlAlchemyExportPageReader
 from backend.app.db.generation_state import SqlAlchemyGenerationStateStore
-from backend.app.db.geojson_export_page_reader import SqlAlchemyGeoJsonExportPageReader
 from backend.app.db.geojson_export_repository import SqlAlchemyGeoJsonExportRepository
-from backend.app.db.geopackage_export_page_reader import SqlAlchemyGeoPackageExportPageReader
 from backend.app.db.geopackage_export_repository import SqlAlchemyGeoPackageExportRepository
 from backend.app.db.ingest_job_repository import SqlAlchemyIngestJobRepository
 from backend.app.services.geojson_export import StreamingGeoJsonExportPipeline
@@ -109,7 +108,7 @@ def _build_geojson_export_job_service() -> GeoJsonExportJobService:
         repository=SqlAlchemyGeoJsonExportRepository(),
         pipeline=StreamingGeoJsonExportPipeline(
             store=store,
-            page_reader=SqlAlchemyGeoJsonExportPageReader(),
+            page_reader=SqlAlchemyExportPageReader(),
         ),
     )
 
@@ -157,7 +156,7 @@ def _build_geopackage_export_job_service() -> GeoPackageExportJobService:
         repository=SqlAlchemyGeoPackageExportRepository(),
         pipeline=StreamingGeoPackageExportPipeline(
             store=store,
-            page_reader=SqlAlchemyGeoPackageExportPageReader(),
+            page_reader=SqlAlchemyExportPageReader(),
         ),
     )
 

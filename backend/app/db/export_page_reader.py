@@ -5,6 +5,7 @@ from collections.abc import Callable
 
 from sqlalchemy.orm import Session
 
+from backend.app.application.geojson_exports import GeoJsonExportJobContext
 from backend.app.application.geopackage_exports import GeoPackageExportJobContext
 from backend.app.application.layer_catalog import CANONICAL_LAYER_DEFINITIONS, LayerOwnerScope
 from backend.app.application.vector_layers import VectorLayerQueryService, VectorPage
@@ -16,8 +17,8 @@ _DEFINITION_BY_ID = {
 }
 
 
-class SqlAlchemyGeoPackageExportPageReader:
-    """Open one bounded DB session per layer keyset page."""
+class SqlAlchemyExportPageReader:
+    """Read one bounded keyset page per DB session for either export format."""
 
     def __init__(
         self,
@@ -29,22 +30,32 @@ class SqlAlchemyGeoPackageExportPageReader:
     def get_page(
         self,
         *,
-        context: GeoPackageExportJobContext,
-        layer_id: str,
+        context: GeoJsonExportJobContext | GeoPackageExportJobContext,
         after: uuid.UUID | None,
         limit: int,
+        layer_id: str | None = None,
     ) -> VectorPage:
-        definition = _DEFINITION_BY_ID[layer_id]
-        dataset_version_id = (
-            context.spec.dataset_version_id
-            if definition.owner_scope is LayerOwnerScope.DATASET_VERSION
-            else None
-        )
-        run_id = (
-            context.spec.run_id
-            if definition.owner_scope is LayerOwnerScope.RUN
-            else None
-        )
+        if isinstance(context, GeoJsonExportJobContext):
+            if layer_id is not None:
+                raise ValueError("GeoJSON export already specifies its layer")
+            layer_id = context.spec.layer_id
+            dataset_version_id = context.spec.dataset_version_id
+            run_id = context.spec.run_id
+        else:
+            if layer_id is None:
+                raise ValueError("GeoPackage export requires a layer")
+            definition = _DEFINITION_BY_ID[layer_id]
+            dataset_version_id = (
+                context.spec.dataset_version_id
+                if definition.owner_scope is LayerOwnerScope.DATASET_VERSION
+                else None
+            )
+            run_id = (
+                context.spec.run_id
+                if definition.owner_scope is LayerOwnerScope.RUN
+                else None
+            )
+
         with self._session_factory() as session:
             return VectorLayerQueryService(
                 SqlAlchemyVectorLayerRepository(session)

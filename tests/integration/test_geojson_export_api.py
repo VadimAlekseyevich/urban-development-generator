@@ -19,7 +19,7 @@ from backend.app.application.geojson_exports import (
     GeoJsonExportJobService,
     GeoJsonExportRunStatus,
 )
-from backend.app.db.geojson_export_page_reader import SqlAlchemyGeoJsonExportPageReader
+from backend.app.db.export_page_reader import SqlAlchemyExportPageReader
 from backend.app.db.geojson_export_repository import SqlAlchemyGeoJsonExportRepository
 from backend.app.db.session import engine
 from backend.app.main import app
@@ -123,7 +123,7 @@ def _worker_service(store: LocalArtifactStore) -> GeoJsonExportJobService:
         repository=SqlAlchemyGeoJsonExportRepository(session_factory=SessionFactory),
         pipeline=StreamingGeoJsonExportPipeline(
             store=store,
-            page_reader=SqlAlchemyGeoJsonExportPageReader(
+            page_reader=SqlAlchemyExportPageReader(
                 session_factory=SessionFactory,
             ),
         ),
