@@ -463,7 +463,7 @@ jobs:
         if: failure()
         run: |
           docker compose ps || true
-          docker compose logs --tail=120 api dispatcher worker || true
+          docker compose logs --tail=120 api worker || true
       - name: Stop isolated stack
         if: always()
         run: docker compose down -v
@@ -485,32 +485,26 @@ jobs:
       - name: Wait for frontend
         run: |
           timeout 180 bash -c 'until curl -fsS http://127.0.0.1:5173/ >/dev/null; do sleep 3; done'
-      - name: Verify worker and dispatcher survive startup
+      - name: Verify worker survives startup
         run: |
           sleep 12
           docker compose ps
-          test "$(docker compose ps -a --services | wc -l)" -eq 7
+          test "$(docker compose ps -a --services | wc -l)" -eq 6
           backend_image=$(docker inspect -f '{{.Image}}' "$(docker compose ps -aq migrate)")
-          for service in api worker dispatcher; do
+          for service in api worker; do
             test "$(docker inspect -f '{{.Image}}' "$(docker compose ps -q "$service")")" = "$backend_image"
           done
-          docker compose logs --tail=35 worker dispatcher
-          for service in worker dispatcher; do
-            cid=$(docker compose ps -q "$service")
-            test -n "$cid"
-            state=$(docker inspect -f '{{.State.Status}}' "$cid")
-            restarts=$(docker inspect -f '{{.RestartCount}}' "$cid")
-            test "$state" = running
-            test "$restarts" -eq 0
-            if [ "$service" != dispatcher ]; then
-              test "$(docker inspect -f '{{.State.Health.Status}}' "$cid")" = healthy
-            fi
-          done
+          docker compose logs --tail=35 worker
+          cid=$(docker compose ps -q worker)
+          test -n "$cid"
+          test "$(docker inspect -f '{{.State.Status}}' "$cid")" = running
+          test "$(docker inspect -f '{{.RestartCount}}' "$cid")" -eq 0
+          test "$(docker inspect -f '{{.State.Health.Status}}' "$cid")" = healthy
       - name: Startup diagnostics
         if: failure()
         run: |
           docker compose ps -a
-          docker compose logs --tail 60 worker dispatcher api migrate
+          docker compose logs --tail 60 worker api migrate
           for cid in $(docker compose ps -aq worker); do
             docker inspect -f '{{json .State.Health}}' "$cid"
           done

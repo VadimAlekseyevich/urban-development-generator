@@ -1,9 +1,11 @@
 """Single local worker and persisted logical-route regression gates."""
 
+import asyncio
+
 import pytest
 
 from worker.queues import TASK_QUEUES, WORK_QUEUE, queue_for_task
-from worker.settings import WorkerSettings
+from worker.settings import WorkerSettings, shutdown, startup
 
 
 def test_all_supported_tasks_share_one_queue_and_worker() -> None:
@@ -41,3 +43,36 @@ def test_all_supported_tasks_share_one_queue_and_worker() -> None:
 def test_misrouted_or_unknown_tasks_fail_closed(task: str, logical: str) -> None:
     with pytest.raises(ValueError):
         queue_for_task(task=task, logical_queue=logical)
+
+def test_worker_owns_outbox_polling_lifecycle(monkeypatch) -> None:
+    import worker.settings as worker_settings
+
+    async def exercise() -> None:
+        running = asyncio.Event()
+        stopped = asyncio.Event()
+
+        async def noop(_):
+            pass
+
+        class Dispatcher:
+            def __init__(self, *, enqueuer):
+                pass
+
+            async def run_forever(self, *, stop):
+                running.set()
+                try:
+                    await stop.wait()
+                finally:
+                    stopped.set()
+
+        monkeypatch.setattr(worker_settings, "consolidate_queues", noop)
+        monkeypatch.setattr(worker_settings, "configure_generation", noop)
+        monkeypatch.setattr(worker_settings, "SqlAlchemyOutboxDispatcher", Dispatcher)
+        ctx = {"redis": object()}
+        await startup(ctx)
+        await asyncio.wait_for(running.wait(), timeout=1)
+        await shutdown(ctx)
+        assert stopped.is_set()
+        assert "outbox_task" not in ctx
+
+    asyncio.run(exercise())

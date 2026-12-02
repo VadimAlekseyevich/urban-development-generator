@@ -19,7 +19,7 @@ api:
 	uv run uvicorn backend.app.main:app --reload --host 0.0.0.0 --port 8000
 
 worker:
-	docker compose up --build worker dispatcher
+	docker compose up --build worker
 
 migrate:
 	uv run alembic upgrade head

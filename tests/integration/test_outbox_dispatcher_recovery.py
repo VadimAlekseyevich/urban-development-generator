@@ -205,3 +205,36 @@ def test_dispatcher_polls_pending_rows_and_stops_cooperatively() -> None:
 
     asyncio.run(exercise())
     assert len(queue.attempts) == 1
+
+def test_dispatcher_recovers_poll_failure_without_process_restart(monkeypatch) -> None:
+    (outbox_id, _), = _create_outbox()
+    queue = DuplicateAwareQueue()
+
+    async def exercise() -> None:
+        stop = asyncio.Event()
+        dispatcher = _dispatcher(queue)
+        original = dispatcher.dispatch_due
+        calls = 0
+
+        async def flaky(*, limit: int):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise ConnectionError("temporary database outage")
+            return await original(limit=limit)
+
+        monkeypatch.setattr(dispatcher, "dispatch_due", flaky)
+        task = asyncio.create_task(dispatcher.run_forever(stop=stop, poll_seconds=0.01))
+        try:
+            for _ in range(50):
+                if _outbox(outbox_id).status == "dispatched":
+                    break
+                await asyncio.sleep(0.01)
+            assert _outbox(outbox_id).status == "dispatched"
+            assert calls >= 2
+        finally:
+            stop.set()
+            await asyncio.wait_for(task, timeout=2)
+
+    asyncio.run(exercise())
+    assert len(queue.attempts) == 1

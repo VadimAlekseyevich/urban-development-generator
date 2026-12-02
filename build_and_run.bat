@@ -57,9 +57,16 @@ if not exist ".env" (
 
 echo Build revision: %GENERATION_BUILD_REVISION%
 echo [3/4] Building images and starting services...
-rem Stop the old producer before orphan worker removal and Redis queue consolidation.
-docker compose stop dispatcher
-if errorlevel 1 goto :compose_failed
+rem Stop all old queue producers/consumers, including orphan services from main.
+rem Compose ps is project-scoped and includes orphans; DB/Redis volumes stay intact.
+for /f "tokens=1,2" %%C in ('docker compose ps -a --orphans --format "{{.ID}} {{.Service}}"') do (
+    for %%S in (dispatcher worker worker-ingest worker-generation worker-export worker-legacy worker-analysis) do (
+        if /i "%%D"=="%%S" (
+            docker stop %%C >nul
+            if errorlevel 1 goto :compose_failed
+        )
+    )
+)
 rem Keep Redis/DB/storage intact; remove old worker containers before starting the new worker.
 docker compose up --build -d --wait --wait-timeout 300 --remove-orphans
 if errorlevel 1 goto :compose_failed
@@ -82,7 +89,7 @@ docker compose ps -a
 echo ==== Worker health checks ====
 for /f "delims=" %%C in ('docker compose ps -aq worker') do docker inspect --format "{{json .State.Health}}" %%C
 echo ==== Recent service logs ====
-docker compose logs --tail 40 worker dispatcher api migrate
+docker compose logs --tail 40 worker api migrate
 
 :failed
 echo Startup failed. See the error above.

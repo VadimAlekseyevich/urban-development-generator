@@ -58,15 +58,15 @@ git switch -c simplify/coursework FETCH_HEAD
 Для запуска без обновления используйте `build_and_run_coursework.bat --no-update`.
 Для остановки без удаления данных выполните `docker compose stop`.
 
-Compose собирает один общий образ для миграций, API, worker и диспетчера.
+Compose собирает один общий образ для миграций, API и worker (всего шесть сервисов).
 Обычный стек содержит один последовательный worker для импорта, генерации,
-экспорта и ежечасной очистки потерянных артефактов. Это снижает количество
-контейнеров и ограничивает одновременную нагрузку на локальный компьютер.
+экспорта и ежечасной очистки потерянных артефактов. Доставка DB outbox в Redis
+выполняется внутри worker, без отдельного контейнера dispatcher.
 Перед переходом между ветками дождитесь завершения активных заданий.
 BAT удаляет устаревшие контейнеры, но не тома; worker переносит старые
 очереди Redis в общую очередь без удаления payload и отложенных заданий.
-На Linux/macOS сначала выполните `docker compose stop dispatcher`, затем
-`docker compose up --build --remove-orphans`.
+На Linux/macOS используйте последовательность остановки старых worker/dispatcher
+ниже, затем запуск с `--remove-orphans`.
 Подробнее: [фоновые задания](docs/WORKER_QUEUES.md).
 
 Окно BAT остаётся открытым: оно показывает последний завершённый запуск (если есть), затем автоматически выводит каждый новый завершённый, ошибочный или отменённый запуск. Скопируйте блок между `GENERATION REPORT BEGIN` и `GENERATION REPORT END`: в нём сохранённые метрики, параметры, версии датасетов, числа объектов, типы зданий и инфраструктуры, диагностика стадий и сводка нарушений. Отсутствующие данные обозначаются null; для неуспешных запусков результаты могут быть частичными. Геометрии и полные списки нарушений не выводятся. Ctrl+C останавливает только монитор, не контейнеры; приложение остаётся доступно.
@@ -83,8 +83,11 @@ BAT удаляет устаревшие контейнеры, но не тома
 ```bash
 [ -f .env ] || cp .env.example .env
 export GENERATION_BUILD_REVISION=$(git rev-parse HEAD)
-docker compose stop dispatcher
-docker compose up --build --remove-orphans
+docker compose ps -a --orphans --format '{{.ID}} {{.Service}}' | while read -r id service; do
+  case "$service" in dispatcher|worker|worker-ingest|worker-generation|worker-export|worker-legacy|worker-analysis)
+    docker stop "$id" || exit 1 ;;
+  esac
+done && docker compose up --build --remove-orphans
 ```
 
 После запуска:

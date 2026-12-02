@@ -1,6 +1,6 @@
 # ADR 0004 — Restartable DB-authoritative outbox dispatch
 
-> **Status: Accepted**
+> **Status: Accepted (historical deployment; coursework runs delivery inside the worker)**
 >
 > Date: 2026-09-27
 

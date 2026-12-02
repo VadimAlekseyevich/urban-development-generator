@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -19,6 +20,7 @@ from backend.app.services.job_dispatcher import (
 DEFAULT_DISPATCH_BATCH_SIZE = 25
 DEFAULT_DISPATCH_POLL_SECONDS = 5.0
 _MAX_RETRY_DELAY_SECONDS = 300
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,8 +99,14 @@ class SqlAlchemyOutboxDispatcher:
         if not 1 <= limit <= MAX_DISPATCH_BATCH_SIZE:
             raise ValueError(f"limit must be between 1 and {MAX_DISPATCH_BATCH_SIZE}")
         while not stop.is_set():
-            batch = await self.dispatch_due(limit=limit)
-            if batch.claimed == limit:
+            try:
+                batch = await self.dispatch_due(limit=limit)
+            except Exception:
+                # The DB transaction rolled back. Retry from durable pending rows
+                # rather than silently losing delivery inside the live worker.
+                logger.exception("Outbox dispatch failed; retrying")
+                batch = None
+            if batch is not None and batch.claimed == limit:
                 # A full batch may mean more due work; bound each DB transaction
                 # while draining a backlog without an unnecessary polling delay.
                 await asyncio.sleep(0)

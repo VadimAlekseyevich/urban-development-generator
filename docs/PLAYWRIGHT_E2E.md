@@ -4,7 +4,7 @@ The **Browser E2E (Playwright)** GitHub Actions job runs two independent Chromiu
 
 The existing comparison journey still runs Chromium against the
 real Docker Compose frontend, API, PostgreSQL/PostGIS, artifact storage,
-dispatcher and worker services. The scenario follows:
+worker service (including outbox delivery). The scenario follows:
 
 1. Create a project in React with an explicit metric working SRID.
 2. Send `tests/fixtures/ingest/roads.geojson` as a **binary multipart upload**,
@@ -15,7 +15,7 @@ dispatcher and worker services. The scenario follows:
 4. Reload the bookmarked map URL, read the real PostGIS source road through
    FastAPI, and click its rendered MapLibre feature in Chromium.
 5. Create a real queued generation Run and verify its authoritative Job
-   returned by the API; the dispatcher/worker may advance or fail this
+   returned by the API; the worker may advance or fail this
    separate job according to its normal rules.
 6. Compare the two synthetic, previously evaluated immutable runs through
    the real compare API and download the actual canonical metrics CSV.
@@ -81,7 +81,7 @@ sets a WGS84 boundary, uploads original vector bytes and a metric GeoTIFF,
 submits actual ingest jobs and waits for ready versions. A normal run
 submission uses the four returned version IDs, actual checkout SHA and
 the small deterministic v5 smoke config with an additional positive slope
-factor. The real dispatcher and generation worker must finish all twelve
+factor. The real generation worker with embedded delivery must finish all twelve
 stages; the test checks nonempty GIS endpoints, metrics and the downloadable
 provenance manifest including the normalized DEM reference. A terminal
 failure or timeout is a test failure, not a skipped or seeded success.

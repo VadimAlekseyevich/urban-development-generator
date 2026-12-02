@@ -1,7 +1,4 @@
-"""Dedicated restartable outbox-to-ARQ delivery process.
-
-Run with: uv run python -m worker.outbox_dispatcher
-"""
+"""Validated delivery of persisted outbox messages to the worker queue."""
 
 from __future__ import annotations
 
@@ -9,10 +6,6 @@ import asyncio
 import uuid
 from typing import Protocol
 
-from arq.connections import RedisSettings, create_pool
-
-from backend.app.core.config import settings
-from backend.app.db.outbox_dispatcher import SqlAlchemyOutboxDispatcher
 from backend.app.services.job_dispatcher import JobQueueMessage
 from worker.queues import queue_for_task
 
@@ -85,17 +78,3 @@ def _uuid_str(value: object, *, field: str) -> str:
         return str(uuid.UUID(value))
     except ValueError as exc:
         raise ValueError(f"{field} must be a UUID string") from exc
-
-
-async def main() -> None:
-    redis = await create_pool(RedisSettings.from_dsn(settings.redis_url))
-    try:
-        await SqlAlchemyOutboxDispatcher(
-            enqueuer=ArqJobEnqueuer(redis),
-        ).run_forever(stop=asyncio.Event())
-    finally:
-        await redis.aclose()
-
-
-if __name__ == "__main__":
-    asyncio.run(main())
