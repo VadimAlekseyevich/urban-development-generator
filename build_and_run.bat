@@ -57,6 +57,9 @@ if not exist ".env" (
 
 echo Build revision: %GENERATION_BUILD_REVISION%
 echo [3/4] Building images and starting services...
+rem Stop the old producer before orphan worker removal and Redis queue consolidation.
+docker compose stop dispatcher
+if errorlevel 1 goto :compose_failed
 rem Keep Redis/DB/storage intact; remove old worker containers before starting the new worker.
 docker compose up --build -d --wait --wait-timeout 300 --remove-orphans
 if errorlevel 1 goto :compose_failed
