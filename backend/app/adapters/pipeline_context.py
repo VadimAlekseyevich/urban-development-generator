@@ -8,7 +8,7 @@ from typing import Protocol, cast
 
 from geoalchemy2.elements import WKBElement, WKTElement
 from geoalchemy2.shape import to_shape
-from sqlalchemy import Table, select
+from sqlalchemy import Table, func, select
 from sqlalchemy.orm import Session
 
 from backend.app.models.dataset import Dataset, DatasetVersion
@@ -113,6 +113,74 @@ def dataset_snapshot_kinds(
     return kinds
 
 
+def load_run_project(
+    session: Session, run_id: uuid.UUID, *, error: type[ValueError], not_found: str,
+) -> tuple[GenerationRun, Project]:
+    row = session.execute(
+        select(GenerationRun, Project)
+        .join(Project, Project.id == GenerationRun.project_id)
+        .where(GenerationRun.id == run_id)
+    ).one_or_none()
+    if row is None:
+        raise error(not_found)
+    return row[0], row[1]
+
+
+def require_snapshot_project(
+    session: Session, snapshot: TerritorySnapshot, *, error: type[ValueError],
+    not_found: str, mismatch: str,
+) -> tuple[GenerationRun, Project]:
+    run, project = load_run_project(
+        session, snapshot.snapshot_id, error=error, not_found=not_found,
+    )
+    srid = snapshot.settings.working_srid
+    if (
+        run.project_id != snapshot.project.project_id
+        or run.working_srid != srid or project.working_srid != srid
+        or project.boundary is None or project.boundary.srid != srid
+        or SqlAlchemyPipelineContextAdapter._boundary_source_ref(project)
+        != snapshot.boundary.source_ref
+    ):
+        raise error(mismatch)
+    return run, project
+
+
+def ready_vector_versions(
+    session: Session, *, run: GenerationRun, kind: str, table: Table,
+) -> set[tuple[uuid.UUID, int]]:
+    return set(session.execute(
+        select(DatasetVersion.id, DatasetVersion.version)
+        .join(Dataset, Dataset.id == DatasetVersion.dataset_id)
+        .join(
+            generation_run_dataset_versions,
+            generation_run_dataset_versions.c.dataset_version_id == DatasetVersion.id,
+        )
+        .where(
+            generation_run_dataset_versions.c.run_id == run.id,
+            Dataset.project_id == run.project_id,
+            DatasetVersion.status == "ready",
+            (Dataset.kind == kind) | (
+                (Dataset.kind == "osm") & select(table.c.id).where(
+                    table.c.dataset_version_id == DatasetVersion.id,
+                ).exists()
+            ),
+        )
+    ).tuples().all())
+
+
+def require_source_geometry_srid(
+    session: Session, *, table: Table, version_id: uuid.UUID, srid: int,
+    error: type[ValueError], message: str,
+) -> None:
+    if session.scalar(
+        select(table.c.id).where(
+            table.c.dataset_version_id == version_id,
+            func.ST_SRID(table.c.geometry) != srid,
+        ).limit(1)
+    ) is not None:
+        raise error(message)
+
+
 class SqlAlchemyPipelineContextAdapter:
     """Read persisted run inputs and return infrastructure-neutral core context."""
 
@@ -181,16 +249,10 @@ class SqlAlchemyPipelineContextAdapter:
         self,
         run_id: uuid.UUID,
     ) -> tuple[GenerationRun, Project]:
-        row = self._session.execute(
-            select(GenerationRun, Project)
-            .join(Project, Project.id == GenerationRun.project_id)
-            .where(GenerationRun.id == run_id)
-        ).one_or_none()
-        if row is None:
-            raise PipelineContextAssemblyError(
-                f"generation run does not exist: {run_id}"
-            )
-        return row[0], row[1]
+        return load_run_project(
+            self._session, run_id, error=PipelineContextAssemblyError,
+            not_found=f"generation run does not exist: {run_id}",
+        )
 
     @staticmethod
     def _validate_run_project(
