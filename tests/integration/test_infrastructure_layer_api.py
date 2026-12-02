@@ -225,6 +225,7 @@ def _seed(*, read_model: bool = True) -> tuple[uuid.UUID, uuid.UUID]:
             if read_model:
                 session.add(
                     GeneratedBlock(
+                        id=uuid.UUID(int=100),
                         run_id=run.id,
                         block_key="block:london",
                         area_m2=1600.0,
@@ -452,3 +453,33 @@ def test_infrastructure_read_model_not_ready_is_distinct_from_missing_run() -> N
         params={"bbox": "-0.2,51.45,0.0,51.6"},
     )
     assert demand_response.status_code == 409
+
+
+def test_demand_limit_counts_only_blocks_with_published_demand() -> None:
+    project_id, run_id = _seed()
+    with Session(engine) as session:
+        with session.begin():
+            for value in (1, 2):
+                session.add(GeneratedBlock(
+                    id=uuid.UUID(int=value),
+                    run_id=run_id,
+                    block_key=f"no-demand:{value}",
+                    area_m2=1600.0,
+                    association_status="UNASSOCIATED",
+                    attributes_json={},
+                    geometry=_site(-0.11, 51.51),
+                ))
+    client = TestClient(app)
+    params = {"bbox": "-0.2,51.45,0.0,51.6", "limit": 1}
+    legacy = client.get(
+        f"/api/v1/projects/{project_id}/infrastructure-runs/{run_id}/demand/geojson",
+        params=params,
+    )
+    generic = client.get(
+        f"/api/v1/projects/{project_id}/vector-layers/generated.infrastructure_demand/geojson",
+        params={**params, "run_id": str(run_id)},
+    )
+    assert legacy.status_code == generic.status_code == 200
+    assert len(legacy.json()["features"]) == 1
+    assert legacy.json()["features"] == generic.json()["features"]
+    assert legacy.json()["truncated"] is generic.json()["truncated"] is False

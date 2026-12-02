@@ -164,6 +164,12 @@ def test_source_geojson_keyset_is_bounded_project_version_scoped_and_render_only
     assert len(whole_data["features"]) == 3
     assert whole_data["truncated"] is False
     assert whole_data["next_after"] is None
+    legacy = client.get(
+        f"/api/v1/projects/{project}/dataset-versions/{version}/source-layers/roads/geojson",
+        params={"bbox": BBOX, "limit": 5},
+    )
+    assert legacy.status_code == 200, legacy.text
+    assert legacy.json()["features"] == whole_data["features"]
     ids = [item["id"] for item in whole_data["features"]]
     assert ids == sorted(ids)
     assert {
@@ -247,6 +253,12 @@ def test_run_keyset_uses_exact_run_owner_and_derived_read_model_status() -> None
     assert generated.json()["features"][0]["properties"]["road_class"] == "local"
     assert generated.json()["run_id"] == str(run)
     assert generated.json()["dataset_version_id"] is None
+    legacy = client.get(
+        f"/api/v1/projects/{project}/road-runs/{run}/roads/geojson",
+        params={"bbox": BBOX},
+    )
+    assert legacy.status_code == 200, legacy.text
+    assert legacy.json()["features"] == generated.json()["features"]
     assert client.get(
         _url(foreign_project, "generated.roads"), params=road_params,
     ).status_code == 404

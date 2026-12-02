@@ -120,3 +120,13 @@ properties for run projections, and HTTP 404/409/422 failures.
 
 No migration, generated read-model rewrite, frontend switch-over, stage\nDAG change or asynchronous export is part of UG-AI-082. Subsequent S13
 tasks extend the same owner-qualified catalog rather than replacing it.
+
+## Shared spatial query implementation
+
+The coursework branch uses one static table registry and one PostGIS query for
+all 15 UUID-backed map layers. Existing specialist HTTP routes remain
+compatibility wrappers with their previous response shapes and owner checks.
+Demography keeps strict metric validation; the existing-facility inspector
+keeps its flattened source attributes. Derived layers filter missing JSON
+read models before applying the feature limit. Validation report indices and
+raster previews remain separate because their data models are different.
