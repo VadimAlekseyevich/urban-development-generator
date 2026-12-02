@@ -6,9 +6,9 @@ import type { Map as MapLibreMap } from 'maplibre-gl'
 
 import {
   EMPTY_FEATURE_COLLECTION,
-  bboxParam,
-  viewportBounds,
-  type GeoJsonFeatureCollection,
+  mapViewportBbox,
+  type LayerRunSummary,
+  type RunLayerResponse,
 } from './sourceLayers'
 
 const VIEWPORT_LIMIT = 1500
@@ -23,16 +23,8 @@ const ROAD_LEGEND = [
 
 type LoadStatus = 'idle' | 'loading' | 'ready' | 'error'
 
-type RoadRunSummary = {
-  id: string
-  project_id: string
-  status: string
-  mode: string
-  seed: number
-  working_srid: number
+type RoadRunSummary = LayerRunSummary & {
   generated_road_count: number
-  created_at: string
-  finished_at: string | null
 }
 
 type RoadGraphDiagnostics = {
@@ -46,16 +38,6 @@ type RoadGraphDiagnostics = {
   total_length_m: number
   class_counts: Record<string, number>
   origin_counts: Record<string, number>
-}
-
-type GeneratedRoadResponse = GeoJsonFeatureCollection & {
-  project_id: string
-  run_id: string
-  query_bbox: [number, number, number, number]
-  geojson_crs: 'EPSG:4326'
-  working_srid: number
-  limit: number
-  truncated: boolean
 }
 
 type RoadsPanelProps = {
@@ -205,15 +187,7 @@ export function RoadsPanel({
     const controller = new AbortController()
     abortRef.current = controller
 
-    const bounds = map.getBounds()
-    const bbox = bboxParam(
-      viewportBounds(
-        bounds.getWest(),
-        bounds.getSouth(),
-        bounds.getEast(),
-        bounds.getNorth(),
-      ),
-    )
+    const bbox = mapViewportBbox(map)
     setLoadStatus('loading')
     setLoadMessage('Загружаю road network для текущего viewport…')
 
@@ -232,7 +206,7 @@ export function RoadsPanel({
             `generated roads: HTTP ${response.status} ${await response.text()}`,
           )
         }
-        const generated = (await response.json()) as GeneratedRoadResponse
+        const generated = (await response.json()) as RunLayerResponse
         if (controller.signal.aborted) return
         setSourceData(map, GENERATED_SOURCE_ID, generated)
         nextGeneratedCount = generated.features.length

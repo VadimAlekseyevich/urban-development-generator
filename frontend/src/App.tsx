@@ -10,7 +10,6 @@ import {
 import maplibregl, {
   type GeoJSONSource,
   type Map as MapLibreMap,
-  type MapGeoJSONFeature,
   type MapMouseEvent,
 } from 'maplibre-gl'
 
@@ -54,16 +53,16 @@ import {
   isUuid,
   mergeBounds,
   printableProperty,
-  viewportBounds,
   type Bounds,
   type GeoJsonFeature,
   type GeoJsonFeatureCollection,
-  type GeoJsonGeometry,
   type Position,
   type ProjectBoundaryResponse,
   type SourceLayerApiName,
   type SourceLayerKey,
   type SourceLayerResponse,
+  mapViewportBounds,
+  mapGeoJsonFeature,
 } from './sourceLayers'
 import {
   LAYER_REGISTRY,
@@ -132,17 +131,6 @@ function setSourceData(
 ): void {
   const source = map.getSource(SOURCE_IDS[layer]) as GeoJSONSource | undefined
   source?.setData(data)
-}
-
-function mapFeature(feature: MapGeoJSONFeature): GeoJsonFeature {
-  const properties = feature.properties ?? {}
-  const fallbackId = properties.source_feature_id ?? properties.name ?? feature.layer.id
-  return {
-    type: 'Feature',
-    id: String(feature.id ?? fallbackId),
-    geometry: feature.geometry as GeoJsonGeometry,
-    properties: { ...properties },
-  }
 }
 
 function fitMap(map: MapLibreMap, bounds: Bounds): void {
@@ -357,7 +345,7 @@ function App() {
       }
       const layer = MAP_PICK_LAYERS[feature.layer.id]
       if (layer) {
-        const mapped = mapFeature(feature)
+        const mapped = mapGeoJsonFeature(feature, 'source_feature_id', 'name')
         const source = MAP_LAYER_TO_SOURCE[feature.layer.id]
         setSelected({ layer, feature: mapped,
           title: source ? featureTitle(source, mapped) : objectTitle(layer, mapped.properties) })
@@ -442,10 +430,7 @@ function App() {
     const controller = new AbortController()
     viewportAbortRef.current = controller
 
-    const mapBounds = map.getBounds()
-    const bounds = viewportBounds(
-      mapBounds.getWest(), mapBounds.getSouth(), mapBounds.getEast(), mapBounds.getNorth(),
-    )
+    const bounds = mapViewportBounds(map)
     const catalog = layerInstancesForContext({
       projectId: context.projectId, datasetVersionId: context.datasetVersionId,
       sourceVersions: context.sourceVersions,

@@ -11,20 +11,19 @@ import {
 } from 'react'
 import type {
   Map as MapLibreMap,
-  MapGeoJSONFeature,
   MapMouseEvent,
 } from 'maplibre-gl'
 
 import {
   EMPTY_FEATURE_COLLECTION,
-  bboxParam,
   printableProperty,
   textProperty,
   numberProperty,
-  viewportBounds,
   type GeoJsonFeature,
-  type GeoJsonFeatureCollection,
-  type GeoJsonGeometry,
+  mapViewportBbox,
+  mapGeoJsonFeature,
+  type LayerRunSummary,
+  type RunLayerResponse,
 } from './sourceLayers'
 
 const VIEWPORT_LIMIT = 1500
@@ -38,27 +37,9 @@ const PARCEL_LINE_ID = 'parcels-ui-line'
 type LoadStatus = 'idle' | 'loading' | 'ready' | 'error'
 type FeatureKind = 'block' | 'parcel'
 
-type BlockParcelRunSummary = {
-  id: string
-  project_id: string
-  status: string
-  mode: string
-  seed: number
-  working_srid: number
+type BlockParcelRunSummary = LayerRunSummary & {
   generated_block_count: number
   generated_parcel_count: number
-  created_at: string
-  finished_at: string | null
-}
-
-type BlockParcelResponse = GeoJsonFeatureCollection & {
-  project_id: string
-  run_id: string
-  query_bbox: [number, number, number, number]
-  geojson_crs: 'EPSG:4326'
-  working_srid: number
-  limit: number
-  truncated: boolean
 }
 
 type SelectedFeature = {
@@ -83,20 +64,6 @@ function formatRun(run: BlockParcelRunSummary): string {
     `${run.id.slice(0, 8)} · ${run.status} · ` +
     `${run.generated_block_count} blocks · ${run.generated_parcel_count} parcels`
   )
-}
-
-function mapFeature(feature: MapGeoJSONFeature): GeoJsonFeature {
-  const properties = feature.properties ?? {}
-  const fallback =
-    properties.parcel_key ??
-    properties.block_key ??
-    feature.layer.id
-  return {
-    type: 'Feature',
-    id: String(feature.id ?? fallback),
-    geometry: feature.geometry as GeoJsonGeometry,
-    properties: { ...properties },
-  }
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -228,7 +195,7 @@ export function BlockParcelsPanel({
       const kind: FeatureKind = feature.layer.id.startsWith('parcels-ui')
         ? 'parcel'
         : 'block'
-      setSelected({ kind, feature: mapFeature(feature) })
+      setSelected({ kind, feature: mapGeoJsonFeature(feature, 'parcel_key', 'block_key') })
     }
 
     map.on('click', handleClick)
@@ -309,15 +276,7 @@ export function BlockParcelsPanel({
     const controller = new AbortController()
     abortRef.current = controller
 
-    const bounds = map.getBounds()
-    const bbox = bboxParam(
-      viewportBounds(
-        bounds.getWest(),
-        bounds.getSouth(),
-        bounds.getEast(),
-        bounds.getNorth(),
-      ),
-    )
+    const bbox = mapViewportBbox(map)
 
     if (!blocksVisible && !parcelsVisible) {
       setSourceData(map, BLOCK_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
@@ -350,7 +309,7 @@ export function BlockParcelsPanel({
             `blocks: HTTP ${response.status} ${await response.text()}`,
           )
         }
-        const blocks = (await response.json()) as BlockParcelResponse
+        const blocks = (await response.json()) as RunLayerResponse
         if (controller.signal.aborted) return
         setSourceData(map, BLOCK_SOURCE_ID, blocks)
         nextBlockCount = blocks.features.length
@@ -371,7 +330,7 @@ export function BlockParcelsPanel({
             `parcels: HTTP ${response.status} ${await response.text()}`,
           )
         }
-        const parcels = (await response.json()) as BlockParcelResponse
+        const parcels = (await response.json()) as RunLayerResponse
         if (controller.signal.aborted) return
         setSourceData(map, PARCEL_SOURCE_ID, parcels)
         nextParcelCount = parcels.features.length

@@ -6,9 +6,9 @@ import type { Map as MapLibreMap } from 'maplibre-gl'
 
 import {
   EMPTY_FEATURE_COLLECTION,
-  bboxParam,
-  viewportBounds,
-  type GeoJsonFeatureCollection,
+  mapViewportBbox,
+  type LayerRunSummary,
+  type RunLayerResponse,
 } from './sourceLayers'
 
 const VIEWPORT_LIMIT = 1500
@@ -25,26 +25,8 @@ const ZONE_LEGEND = [
 
 type LoadStatus = 'idle' | 'loading' | 'ready' | 'error'
 
-type ZoningRunSummary = {
-  id: string
-  project_id: string
-  status: string
-  mode: string
-  seed: number
-  working_srid: number
+type ZoningRunSummary = LayerRunSummary & {
   zone_count: number
-  created_at: string
-  finished_at: string | null
-}
-
-type GeneratedZoneResponse = GeoJsonFeatureCollection & {
-  project_id: string
-  run_id: string
-  query_bbox: [number, number, number, number]
-  geojson_crs: 'EPSG:4326'
-  working_srid: number
-  limit: number
-  truncated: boolean
 }
 
 type ZoningPanelProps = {
@@ -153,15 +135,7 @@ export function ZoningPanel({
     const controller = new AbortController()
     abortRef.current = controller
 
-    const bounds = map.getBounds()
-    const bbox = bboxParam(
-      viewportBounds(
-        bounds.getWest(),
-        bounds.getSouth(),
-        bounds.getEast(),
-        bounds.getNorth(),
-      ),
-    )
+    const bbox = mapViewportBbox(map)
 
     setLoadStatus('loading')
     setLoadMessage('Загружаю zoning для текущего viewport…')
@@ -181,7 +155,7 @@ export function ZoningPanel({
             `generated zones: HTTP ${response.status} ${await response.text()}`,
           )
         }
-        const generated = (await response.json()) as GeneratedZoneResponse
+        const generated = (await response.json()) as RunLayerResponse
         if (controller.signal.aborted) return
         setSourceData(map, GENERATED_SOURCE_ID, generated)
         nextGeneratedCount = generated.features.length

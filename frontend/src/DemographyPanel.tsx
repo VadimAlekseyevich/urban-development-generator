@@ -18,10 +18,9 @@ import type {
 
 import {
   EMPTY_FEATURE_COLLECTION,
-  bboxParam,
   numberProperty,
-  viewportBounds,
   type GeoJsonFeatureCollection,
+  mapViewportBbox,
 } from './sourceLayers'
 
 const VIEWPORT_LIMIT = 1500
@@ -318,15 +317,7 @@ export function DemographyPanel({
     viewportAbortRef.current?.abort()
     const controller = new AbortController()
     viewportAbortRef.current = controller
-    const bounds = map.getBounds()
-    const bbox = bboxParam(
-      viewportBounds(
-        bounds.getWest(),
-        bounds.getSouth(),
-        bounds.getEast(),
-        bounds.getNorth(),
-      ),
-    )
+    const bbox = mapViewportBbox(map)
     const url =
       apiBase +
       '/projects/' +

@@ -11,20 +11,20 @@ import {
 } from 'react'
 import type {
   Map as MapLibreMap,
-  MapGeoJSONFeature,
   MapMouseEvent,
 } from 'maplibre-gl'
 
 import {
   EMPTY_FEATURE_COLLECTION,
-  bboxParam,
   printableProperty,
   textProperty,
   numberProperty,
-  viewportBounds,
   type GeoJsonFeature,
   type GeoJsonFeatureCollection,
-  type GeoJsonGeometry,
+  mapViewportBbox,
+  mapGeoJsonFeature,
+  type LayerRunSummary,
+  type RunLayerResponse,
 } from './sourceLayers'
 
 const VIEWPORT_LIMIT = 1500
@@ -34,26 +34,8 @@ const BUILDING_LINE_ID = 'generated-buildings-ui-line'
 
 type LoadStatus = 'idle' | 'loading' | 'ready' | 'error'
 
-type BuildingRunSummary = {
-  id: string
-  project_id: string
-  status: string
-  mode: string
-  seed: number
-  working_srid: number
+type BuildingRunSummary = LayerRunSummary & {
   generated_building_count: number
-  created_at: string
-  finished_at: string | null
-}
-
-type BuildingResponse = GeoJsonFeatureCollection & {
-  project_id: string
-  run_id: string
-  query_bbox: [number, number, number, number]
-  geojson_crs: 'EPSG:4326'
-  working_srid: number
-  limit: number
-  truncated: boolean
 }
 
 type BuildingsPanelProps = {
@@ -72,17 +54,6 @@ function formatRun(run: BuildingRunSummary): string {
     `${run.id.slice(0, 8)} · ${run.status} · ` +
     `${run.generated_building_count} buildings`
   )
-}
-
-function mapFeature(feature: MapGeoJSONFeature): GeoJsonFeature {
-  const properties = feature.properties ?? {}
-  const fallback = properties.building_key ?? feature.layer.id
-  return {
-    type: 'Feature',
-    id: String(feature.id ?? fallback),
-    geometry: feature.geometry as GeoJsonGeometry,
-    properties: { ...properties },
-  }
 }
 
 function formatArea(value: number | null): string {
@@ -139,7 +110,7 @@ export function BuildingsPanel({
       const feature = map.queryRenderedFeatures(event.point, {
         layers: [BUILDING_FILL_ID, BUILDING_LINE_ID],
       })[0]
-      setSelected(feature ? mapFeature(feature) : null)
+      setSelected(feature ? mapGeoJsonFeature(feature, 'building_key') : null)
     }
     map.on('click', handleClick)
     return () => {
@@ -209,15 +180,7 @@ export function BuildingsPanel({
 
     const controller = new AbortController()
     abortRef.current = controller
-    const bounds = map.getBounds()
-    const bbox = bboxParam(
-      viewportBounds(
-        bounds.getWest(),
-        bounds.getSouth(),
-        bounds.getEast(),
-        bounds.getNorth(),
-      ),
-    )
+    const bbox = mapViewportBbox(map)
     setLoadStatus('loading')
     setLoadMessage('Загружаю здания для текущего viewport…')
 
@@ -230,7 +193,7 @@ export function BuildingsPanel({
       if (!response.ok) {
         throw new Error(`buildings: HTTP ${response.status} ${await response.text()}`)
       }
-      const payload = (await response.json()) as BuildingResponse
+      const payload = (await response.json()) as RunLayerResponse
       if (controller.signal.aborted) return
       const collection: GeoJsonFeatureCollection = {
         type: 'FeatureCollection',

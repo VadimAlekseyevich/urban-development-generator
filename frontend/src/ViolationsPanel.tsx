@@ -23,7 +23,7 @@ import {
 } from './validationApi'
 import {
   EMPTY_FEATURE_COLLECTION,
-  viewportBounds,
+  mapViewportBounds,
 } from './sourceLayers'
 
 const SOURCE_ID = 'validation-violations'
@@ -263,13 +263,7 @@ export function ViolationsPanel({
     viewportAbortRef.current?.abort()
     const controller = new AbortController()
     viewportAbortRef.current = controller
-    const bounds = map.getBounds()
-    const viewport = viewportBounds(
-      bounds.getWest(),
-      bounds.getSouth(),
-      bounds.getEast(),
-      bounds.getNorth(),
-    )
+    const viewport = mapViewportBounds(map)
     try {
       const response = await fetchViolationGeoJSON(
         apiBase,

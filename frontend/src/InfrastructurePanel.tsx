@@ -17,14 +17,15 @@ import type {
 
 import {
   EMPTY_FEATURE_COLLECTION,
-  bboxParam,
   printableProperty,
   textProperty,
   numberProperty,
-  viewportBounds,
   type GeoJsonFeature,
-  type GeoJsonFeatureCollection,
   type GeoJsonGeometry,
+  mapViewportBbox,
+  mapGeoJsonFeature,
+  type LayerRunSummary,
+  type RunLayerResponse,
 } from './sourceLayers'
 
 const VIEWPORT_LIMIT = 1500
@@ -62,42 +63,10 @@ type ViewportLayerState = {
 
 type ViewportLayerStates = Record<ViewportLayerKey, ViewportLayerState>
 
-type InfrastructureRunSummary = {
-  id: string
-  project_id: string
-  status: string
-  mode: string
-  seed: number
-  working_srid: number
+type InfrastructureRunSummary = LayerRunSummary & {
   existing_facility_count: number
   generated_facility_count: number
-  created_at: string
-  finished_at: string | null
 }
-
-type InfrastructureResponse = GeoJsonFeatureCollection & {
-  project_id: string
-  run_id: string
-  query_bbox: [number, number, number, number]
-  geojson_crs: 'EPSG:4326'
-  working_srid: number
-  limit: number
-  truncated: boolean
-}
-
-type InfrastructureDemandResponse = GeoJsonFeatureCollection & {
-  project_id: string
-  run_id: string
-  query_bbox: [number, number, number, number]
-  geojson_crs: 'EPSG:4326'
-  working_srid: number
-  limit: number
-  truncated: boolean
-}
-
-type BoundedInfrastructureResponse =
-  | InfrastructureResponse
-  | InfrastructureDemandResponse
 
 type InfrastructureAgeCoverage = {
   demographic_group: string
@@ -180,24 +149,8 @@ function schoolBuildingFeatures(features: GeoJsonFeature[]): GeoJsonFeature[] {
   })
 }
 
-function mapGeoJsonFeature(feature: MapGeoJSONFeature): GeoJsonFeature {
-  const properties = feature.properties ?? {}
-  const fallback =
-    properties.block_key ??
-    properties.candidate_id ??
-    properties.source_feature_id ??
-    properties.facility_class ??
-    feature.layer.id
-  return {
-    type: 'Feature',
-    id: String(feature.id ?? fallback),
-    geometry: feature.geometry as GeoJsonGeometry,
-    properties: { ...properties },
-  }
-}
-
 function mapFacilityFeature(feature: MapGeoJSONFeature): SelectedInfrastructure {
-  const mapped = mapGeoJsonFeature(feature)
+  const mapped = mapGeoJsonFeature(feature, 'block_key', 'candidate_id', 'source_feature_id', 'facility_class')
   const origin: Origin =
     mapped.properties.origin === 'existing' ? 'existing' : 'generated'
   return { origin, feature: mapped }
@@ -504,7 +457,7 @@ export function InfrastructurePanel({
           layers: [DEMAND_FILL_ID],
         })[0]
         if (demandHit) {
-          setSelectedDemand(mapGeoJsonFeature(demandHit))
+          setSelectedDemand(mapGeoJsonFeature(demandHit, 'block_key', 'candidate_id', 'source_feature_id', 'facility_class'))
           setSelected(null)
           return
         }
@@ -687,15 +640,7 @@ export function InfrastructurePanel({
     viewportAbortRef.current?.abort()
     const controller = new AbortController()
     viewportAbortRef.current = controller
-    const bounds = map.getBounds()
-    const bbox = bboxParam(
-      viewportBounds(
-        bounds.getWest(),
-        bounds.getSouth(),
-        bounds.getEast(),
-        bounds.getNorth(),
-      ),
-    )
+    const bbox = mapViewportBbox(map)
     setViewportStatus('loading')
     setViewportMessage('Загружаю infrastructure viewport…')
 
@@ -714,7 +659,7 @@ export function InfrastructurePanel({
 
     const fetchOrigin = async (
       origin: Origin,
-    ): Promise<InfrastructureResponse> => {
+    ): Promise<RunLayerResponse> => {
       const response = await fetch(
         facilitiesBase + '&origin=' + encodeURIComponent(origin),
         { signal: controller.signal },
@@ -724,10 +669,10 @@ export function InfrastructurePanel({
           'HTTP ' + response.status + ' ' + (await response.text()),
         )
       }
-      return (await response.json()) as InfrastructureResponse
+      return (await response.json()) as RunLayerResponse
     }
 
-    const fetchDemand = async (): Promise<InfrastructureDemandResponse> => {
+    const fetchDemand = async (): Promise<RunLayerResponse> => {
       const response = await fetch(
         runBase +
           '/demand/geojson?bbox=' +
@@ -741,12 +686,12 @@ export function InfrastructurePanel({
           'HTTP ' + response.status + ' ' + (await response.text()),
         )
       }
-      return (await response.json()) as InfrastructureDemandResponse
+      return (await response.json()) as RunLayerResponse
     }
 
     const requests: Array<{
       key: ViewportLayerKey
-      promise: Promise<BoundedInfrastructureResponse>
+      promise: Promise<RunLayerResponse>
     }> = []
 
     if (existingVisible) {
