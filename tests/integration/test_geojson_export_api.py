@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 from alembic import command
@@ -33,6 +34,7 @@ from backend.app.models.job_outbox import JobOutbox
 from backend.app.models.project import Project
 from backend.app.models.source_layer import SourceRoad
 from backend.app.services.geojson_export import StreamingGeoJsonExportPipeline
+from worker.main import execute_job, next_job
 from worker.tasks import run_geojson_export
 
 WORKING_SRID = 3857
@@ -136,7 +138,7 @@ def _worker_service(
     )
 
 
-def test_api_outbox_worker_artifact_and_download_are_one_idempotent_flow(tmp_path) -> None:
+def test_api_postgres_worker_artifact_and_download_are_one_idempotent_flow(tmp_path) -> None:
     project_id, version_id = _fixture()
     foreign_project_id, _foreign_version = _fixture()
     store = LocalArtifactStore(tmp_path / "storage")
@@ -179,7 +181,10 @@ def test_api_outbox_worker_artifact_and_download_are_one_idempotent_flow(tmp_pat
         assert after == before
 
     worker = {"geojson_export_service": _worker_service(store)}
-    result = asyncio.run(run_geojson_export(worker, str(job_id)))
+    with SessionFactory() as session:
+        selected = next_job(session, now=datetime.now(UTC), deferred=set())
+        assert selected is not None and selected.id == job_id
+    result = asyncio.run(execute_job(worker, selected))
     assert result["status"] == "succeeded"
     assert result["feature_count"] == 2
 

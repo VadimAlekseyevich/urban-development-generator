@@ -5,18 +5,22 @@ from fastapi.testclient import TestClient
 from backend.app.db.session import get_db
 from backend.app.main import app
 
+
 class FakeSession:
     def execute(self, _statement: object) -> None:
         return None
 
+
 def _override_db() -> Generator[FakeSession, None, None]:
     yield FakeSession()
+
 
 def test_liveness() -> None:
     client = TestClient(app)
     response = client.get("/api/v1/health/live")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+
 
 def test_readiness_checks_database() -> None:
     app.dependency_overrides[get_db] = _override_db

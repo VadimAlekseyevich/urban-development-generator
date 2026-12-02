@@ -119,10 +119,19 @@ def recover_job(job_id: uuid.UUID, *, interrupted: bool, running_only: bool = Fa
             select(Job).where(Job.id == job_id).with_for_update()
             .execution_options(populate_existing=True)
         )
-        if job is None or job.status not in {"queued", "running"}:
+        if job is None:
             return
         if running_only and job.status != "running":
             return
+        if job.status not in {"queued", "running"}:
+            # An error before a retry claim must not leave the same failed job
+            # eligible for selection forever. Preserve already terminal outcomes.
+            if not (
+                job.status == "failed" and job.job_type != "generation_run"
+                and job.error_json is not None and job.error_json.get("retryable") is True
+                and job.attempt_count < job.max_attempts
+            ):
+                return
         message = "worker interrupted" if interrupted else "worker could not execute job"
         cancelled = run is not None and job.cancel_requested_at is not None
         retry = (
@@ -207,6 +216,8 @@ def run_worker(stop: Event) -> None:
             next_gc = monotonic() + 3600
             while not stop.is_set():
                 # Losing the lock connection must stop this consumer, not reconnect silently.
+                if lock.invalidated:
+                    raise RuntimeError("PostgreSQL worker lock connection was lost")
                 lock.execute(text("SELECT 1"))
                 tick = monotonic()
                 deferred = {key: due for key, due in deferred.items() if due > tick}

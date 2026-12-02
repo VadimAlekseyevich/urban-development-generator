@@ -52,7 +52,7 @@ def _project(client: TestClient, name: str) -> str:
     return str(response.json()["id"])
 
 
-def test_real_artifact_to_ready_dataset_version_and_outbox(tmp_path: Path) -> None:
+def test_real_artifact_to_ready_dataset_version_and_job(tmp_path: Path) -> None:
     store = LocalArtifactStore(tmp_path / "storage")
     def upload_provider():  # type: ignore[no-untyped-def]
         with Session(engine) as session:

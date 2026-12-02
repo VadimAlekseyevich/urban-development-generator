@@ -1,6 +1,6 @@
 """Bounded run control and progress reads; PostgreSQL remains authoritative.
 
-The API never submits directly to Redis: all new work uses the existing
+The API records new work in PostgreSQL using the existing
 GenerationRun -> Job transaction. Manual retry is a NEW run
 with the source input snapshot; it never resets a failed/cancelled record.
 """

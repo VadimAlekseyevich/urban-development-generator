@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from datetime import UTC, datetime
 
 import pyogrio
 import pytest
@@ -37,6 +38,7 @@ from backend.app.models.job_outbox import JobOutbox
 from backend.app.models.project import Project
 from backend.app.models.source_layer import SourceBuilding, SourceRoad
 from backend.app.services.geopackage_export import StreamingGeoPackageExportPipeline
+from worker.main import execute_job, next_job
 from worker.tasks import run_geopackage_export
 
 WORKING_SRID = 3857
@@ -168,7 +170,7 @@ def _worker_service(
     )
 
 
-def test_api_outbox_worker_multilayer_artifact_and_download_are_one_flow(
+def test_api_postgres_worker_multilayer_artifact_and_download_are_one_flow(
     tmp_path,
 ) -> None:
     project_id, version_id = _fixture()
@@ -218,7 +220,10 @@ def test_api_outbox_worker_multilayer_artifact_and_download_are_one_flow(
         assert after == before
 
     worker = {"geopackage_export_service": _worker_service(store)}
-    result = asyncio.run(run_geopackage_export(worker, str(job_id)))
+    with SessionFactory() as session:
+        selected = next_job(session, now=datetime.now(UTC), deferred=set())
+        assert selected is not None and selected.id == job_id
+    result = asyncio.run(execute_job(worker, selected))
     assert result["status"] == "succeeded"
     assert result["total_feature_count"] == 3
 

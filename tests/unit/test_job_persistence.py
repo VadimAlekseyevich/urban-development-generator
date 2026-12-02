@@ -85,12 +85,12 @@ def test_job_references_project_and_optional_generation_run() -> None:
 
 def test_job_failure_uses_stable_error_taxonomy() -> None:
     job = _make_job()
-    job.record_failure(TransientError("redis unavailable", details={"queue": "generation"}))
+    job.record_failure(TransientError("database unavailable", details={"queue": "generation"}))
     assert job.status == "failed"
     assert job.error_class == "transient"
     assert job.error_code == "transient.error"
     assert job.error_json == {
-        "message": "redis unavailable",
+        "message": "database unavailable",
         "details": {"queue": "generation"},
         "retryable": True,
         "cancelled": False,
