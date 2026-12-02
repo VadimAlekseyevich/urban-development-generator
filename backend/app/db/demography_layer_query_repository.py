@@ -14,9 +14,13 @@ from backend.app.application.demography_layers import (
     DemographyRunContext,
     DemographyRunSummary,
 )
-from backend.app.application.source_layers import GEOJSON_SRID, SourceLayerBbox
+from backend.app.application.source_layers import SourceLayerBbox
 from backend.app.db.geojson import json_object_or_empty, parse_geojson_geometry
-from backend.app.db.layer_queries import project_exists
+from backend.app.db.layer_queries import (
+    project_exists,
+    viewport_envelope,
+    viewport_geojson,
+)
 from backend.app.models.generated_entity import GeneratedBlock
 from backend.app.models.generation_run import GenerationRun
 
@@ -188,18 +192,8 @@ class SqlAlchemyDemographyLayerQueryRepository:
         limit: int,
     ) -> list[DemographyFeature]:
         table = cast(Table, GeneratedBlock.__table__)
-        wgs84_envelope = func.ST_MakeEnvelope(
-            bbox.west,
-            bbox.south,
-            bbox.east,
-            bbox.north,
-            GEOJSON_SRID,
-        )
-        working_envelope = func.ST_Transform(wgs84_envelope, working_srid)
-        geometry_geojson = func.ST_AsGeoJSON(
-            func.ST_Transform(table.c.geometry, GEOJSON_SRID),
-            9,
-        ).label("geometry_geojson")
+        working_envelope = viewport_envelope(bbox, working_srid)
+        geometry_geojson = viewport_geojson(table)
         statement = (
             select(
                 table.c.id,

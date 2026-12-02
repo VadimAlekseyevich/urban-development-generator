@@ -18,6 +18,7 @@ from backend.app.application.source_layers import (
     SourceLayerName,
 )
 from backend.app.db.geojson import parse_geojson_geometry
+from backend.app.db.layer_queries import viewport_envelope, viewport_geojson
 from backend.app.models.dataset import Dataset, DatasetVersion
 from backend.app.models.project import Project
 from backend.app.models.source_layer import (
@@ -146,18 +147,8 @@ class SqlAlchemySourceLayerQueryRepository:
     ) -> list[SourceLayerFeature]:
         spec = _LAYER_SPECS[layer]
         table = spec.table
-        wgs84_envelope = func.ST_MakeEnvelope(
-            bbox.west,
-            bbox.south,
-            bbox.east,
-            bbox.north,
-            GEOJSON_SRID,
-        )
-        working_envelope = func.ST_Transform(wgs84_envelope, working_srid)
-        geometry_geojson = func.ST_AsGeoJSON(
-            func.ST_Transform(table.c.geometry, GEOJSON_SRID),
-            9,
-        ).label("geometry_geojson")
+        working_envelope = viewport_envelope(bbox, working_srid)
+        geometry_geojson = viewport_geojson(table)
         columns = [
             table.c.id,
             table.c.source_feature_id,

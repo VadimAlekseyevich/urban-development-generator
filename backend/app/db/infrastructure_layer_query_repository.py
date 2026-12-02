@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any, cast
+from typing import cast
 
 from sqlalchemy import Table, func, select
 from sqlalchemy.orm import Session
-from sqlalchemy.sql.elements import ColumnElement
 
 from backend.app.application.infrastructure_layers import (
     InfrastructureAgeCoverageSummary,
@@ -18,9 +17,15 @@ from backend.app.application.infrastructure_layers import (
     InfrastructureRunContext,
     InfrastructureRunSummary,
 )
-from backend.app.application.source_layers import GEOJSON_SRID, SourceLayerBbox
+from backend.app.application.source_layers import SourceLayerBbox
 from backend.app.db.geojson import json_object_or_empty, parse_geojson_geometry
-from backend.app.db.layer_queries import project_exists, run_context_row
+from backend.app.db.layer_queries import (
+    project_exists,
+    run_context_row,
+    run_summary_rows,
+    viewport_envelope,
+    viewport_geojson,
+)
 from backend.app.models.generated_entity import (
     GeneratedBlock,
     GeneratedInfrastructure,
@@ -107,23 +112,11 @@ class SqlAlchemyInfrastructureLayerQueryRepository:
             .correlate(GenerationRun)
             .scalar_subquery()
         )
-        statement = (
-            select(
-                GenerationRun.id,
-                GenerationRun.project_id,
-                GenerationRun.status,
-                GenerationRun.mode,
-                GenerationRun.seed,
-                GenerationRun.working_srid,
-                GenerationRun.created_at,
-                GenerationRun.finished_at,
-                existing_count.label("existing_facility_count"),
-                generated_count.label("generated_facility_count"),
-            )
-            .where(GenerationRun.project_id == project_id)
-            .order_by(GenerationRun.created_at.desc(), GenerationRun.id.desc())
+        rows = run_summary_rows(
+            self._session, project_id,
+            existing_count.label("existing_facility_count"),
+            generated_count.label("generated_facility_count"),
         )
-        rows = self._session.execute(statement).mappings().all()
         return [
             InfrastructureRunSummary(
                 id=row["id"],
@@ -246,8 +239,8 @@ class SqlAlchemyInfrastructureLayerQueryRepository:
         limit: int,
     ) -> list[InfrastructureDemandFeature]:
         table = cast(Table, GeneratedBlock.__table__)
-        working_envelope = self._working_envelope(bbox, working_srid)
-        geometry_geojson = self._geometry_geojson(table)
+        working_envelope = viewport_envelope(bbox, working_srid)
+        geometry_geojson = viewport_geojson(table)
         statement = (
             select(
                 table.c.id,
@@ -295,8 +288,8 @@ class SqlAlchemyInfrastructureLayerQueryRepository:
         limit: int,
     ) -> list[InfrastructureFeature]:
         table = cast(Table, SourceFacility.__table__)
-        working_envelope = self._working_envelope(bbox, working_srid)
-        geometry_geojson = self._geometry_geojson(table)
+        working_envelope = viewport_envelope(bbox, working_srid)
+        geometry_geojson = viewport_geojson(table)
         statement = (
             select(
                 table.c.id,
@@ -354,8 +347,8 @@ class SqlAlchemyInfrastructureLayerQueryRepository:
         limit: int,
     ) -> list[InfrastructureFeature]:
         table = cast(Table, GeneratedInfrastructure.__table__)
-        working_envelope = self._working_envelope(bbox, working_srid)
-        geometry_geojson = self._geometry_geojson(table)
+        working_envelope = viewport_envelope(bbox, working_srid)
+        geometry_geojson = viewport_geojson(table)
         statement = (
             select(
                 table.c.id,
@@ -569,24 +562,3 @@ class SqlAlchemyInfrastructureLayerQueryRepository:
             diagnostics=diagnostics,
             facility_accessibility=tuple(summaries),
         )
-
-    @staticmethod
-    def _working_envelope(
-        bbox: SourceLayerBbox,
-        working_srid: int,
-    ) -> ColumnElement[Any]:
-        wgs84_envelope = func.ST_MakeEnvelope(
-            bbox.west,
-            bbox.south,
-            bbox.east,
-            bbox.north,
-            GEOJSON_SRID,
-        )
-        return func.ST_Transform(wgs84_envelope, working_srid)
-
-    @staticmethod
-    def _geometry_geojson(table: Table) -> ColumnElement[Any]:
-        return func.ST_AsGeoJSON(
-            func.ST_Transform(table.c.geometry, GEOJSON_SRID),
-            9,
-        ).label("geometry_geojson")

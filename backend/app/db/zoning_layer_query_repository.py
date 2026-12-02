@@ -6,14 +6,20 @@ from typing import cast
 from sqlalchemy import Table, func, select
 from sqlalchemy.orm import Session
 
-from backend.app.application.source_layers import GEOJSON_SRID, SourceLayerBbox
+from backend.app.application.source_layers import SourceLayerBbox
 from backend.app.application.zoning_layers import (
     GeneratedZoneFeature,
     ZoningRunContext,
     ZoningRunSummary,
 )
 from backend.app.db.geojson import parse_geojson_geometry
-from backend.app.db.layer_queries import project_exists, run_context_row
+from backend.app.db.layer_queries import (
+    project_exists,
+    run_context_row,
+    run_summary_rows,
+    viewport_envelope,
+    viewport_geojson,
+)
 from backend.app.models.generated_entity import GeneratedZone
 from backend.app.models.generation_run import GenerationRun
 
@@ -35,22 +41,10 @@ class SqlAlchemyZoningLayerQueryRepository:
             .correlate(GenerationRun)
             .scalar_subquery()
         )
-        statement = (
-            select(
-                GenerationRun.id,
-                GenerationRun.project_id,
-                GenerationRun.status,
-                GenerationRun.mode,
-                GenerationRun.seed,
-                GenerationRun.working_srid,
-                GenerationRun.created_at,
-                GenerationRun.finished_at,
-                zone_count.label("zone_count"),
-            )
-            .where(GenerationRun.project_id == project_id)
-            .order_by(GenerationRun.created_at.desc(), GenerationRun.id.desc())
+        rows = run_summary_rows(
+            self._session, project_id,
+            zone_count.label("zone_count"),
         )
-        rows = self._session.execute(statement).mappings().all()
         return [
             ZoningRunSummary(
                 id=row["id"],
@@ -91,18 +85,8 @@ class SqlAlchemyZoningLayerQueryRepository:
         limit: int,
     ) -> list[GeneratedZoneFeature]:
         table = cast(Table, GeneratedZone.__table__)
-        wgs84_envelope = func.ST_MakeEnvelope(
-            bbox.west,
-            bbox.south,
-            bbox.east,
-            bbox.north,
-            GEOJSON_SRID,
-        )
-        working_envelope = func.ST_Transform(wgs84_envelope, working_srid)
-        geometry_geojson = func.ST_AsGeoJSON(
-            func.ST_Transform(table.c.geometry, GEOJSON_SRID),
-            9,
-        ).label("geometry_geojson")
+        working_envelope = viewport_envelope(bbox, working_srid)
+        geometry_geojson = viewport_geojson(table)
         statement = (
             select(
                 table.c.id,

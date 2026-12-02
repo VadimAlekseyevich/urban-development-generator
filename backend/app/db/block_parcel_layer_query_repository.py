@@ -11,9 +11,15 @@ from backend.app.application.block_parcel_layers import (
     BlockParcelRunContext,
     BlockParcelRunSummary,
 )
-from backend.app.application.source_layers import GEOJSON_SRID, SourceLayerBbox
+from backend.app.application.source_layers import SourceLayerBbox
 from backend.app.db.geojson import json_object_or_empty, parse_geojson_geometry
-from backend.app.db.layer_queries import project_exists, run_context_row
+from backend.app.db.layer_queries import (
+    project_exists,
+    run_context_row,
+    run_summary_rows,
+    viewport_envelope,
+    viewport_geojson,
+)
 from backend.app.models.generated_entity import GeneratedBlock, GeneratedParcel
 from backend.app.models.generation_run import GenerationRun
 
@@ -42,23 +48,11 @@ class SqlAlchemyBlockParcelLayerQueryRepository:
             .correlate(GenerationRun)
             .scalar_subquery()
         )
-        statement = (
-            select(
-                GenerationRun.id,
-                GenerationRun.project_id,
-                GenerationRun.status,
-                GenerationRun.mode,
-                GenerationRun.seed,
-                GenerationRun.working_srid,
-                GenerationRun.created_at,
-                GenerationRun.finished_at,
-                block_count.label("generated_block_count"),
-                parcel_count.label("generated_parcel_count"),
-            )
-            .where(GenerationRun.project_id == project_id)
-            .order_by(GenerationRun.created_at.desc(), GenerationRun.id.desc())
+        rows = run_summary_rows(
+            self._session, project_id,
+            block_count.label("generated_block_count"),
+            parcel_count.label("generated_parcel_count"),
         )
-        rows = self._session.execute(statement).mappings().all()
         return [
             BlockParcelRunSummary(
                 id=row["id"],
@@ -147,18 +141,8 @@ class SqlAlchemyBlockParcelLayerQueryRepository:
         limit: int,
         property_names: tuple[str, ...],
     ) -> list[BlockParcelFeature]:
-        wgs84_envelope = func.ST_MakeEnvelope(
-            bbox.west,
-            bbox.south,
-            bbox.east,
-            bbox.north,
-            GEOJSON_SRID,
-        )
-        working_envelope = func.ST_Transform(wgs84_envelope, working_srid)
-        geometry_geojson = func.ST_AsGeoJSON(
-            func.ST_Transform(table.c.geometry, GEOJSON_SRID),
-            9,
-        ).label("geometry_geojson")
+        working_envelope = viewport_envelope(bbox, working_srid)
+        geometry_geojson = viewport_geojson(table)
         columns = [
             table.c.id,
             table.c.attributes_json,
