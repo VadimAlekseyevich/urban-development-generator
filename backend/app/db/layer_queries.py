@@ -3,7 +3,7 @@
 import uuid
 from typing import Any
 
-from sqlalchemy import Table, func, select
+from sqlalchemy import Select, Table, func, select
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
@@ -32,10 +32,10 @@ def run_context_row(
     return session.execute(statement).mappings().one_or_none()
 
 
-def run_summary_rows(
-    session: Session, project_id: uuid.UUID, *counts: ColumnElement[Any],
-) -> list[RowMapping]:
-    statement = (
+def run_summary_statement(
+    project_id: uuid.UUID, *extra: ColumnElement[Any],
+) -> Select[Any]:
+    return (
         select(
             GenerationRun.id,
             GenerationRun.project_id,
@@ -45,11 +45,17 @@ def run_summary_rows(
             GenerationRun.working_srid,
             GenerationRun.created_at,
             GenerationRun.finished_at,
-            *counts,
+            *extra,
         )
         .where(GenerationRun.project_id == project_id)
         .order_by(GenerationRun.created_at.desc(), GenerationRun.id.desc())
     )
+
+
+def run_summary_rows(
+    session: Session, project_id: uuid.UUID, *counts: ColumnElement[Any],
+) -> list[RowMapping]:
+    statement = run_summary_statement(project_id, *counts)
     return list(session.execute(statement).mappings().all())
 
 

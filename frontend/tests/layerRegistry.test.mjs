@@ -143,3 +143,19 @@ test('selected input layers retain distinct version owners without fallback', ()
   assert.equal(entries.filter(x => x.definition.id === 'source.water').length, 2)
   assert.equal(entries.some(x => x.definition.id === 'source.landuse'), false)
 })
+
+test('generated facility and demand styles retain independent colors and shared facility source', () => {
+  const demand = MAP_LAYER_STYLES['generated.infrastructure_demand'][0]
+  assert.deepEqual(demand.paint['fill-color'], [
+    'interpolate', ['linear'], ['coalesce', ['to-number', ['get', 'final_unmet_demand']], 0],
+    0, '#f8fafc', 1, '#fde68a', 10, '#fb923c', 50, '#dc2626',
+  ])
+  assert.equal(layerDefinition('run.existing_facilities').sourceId,
+    layerDefinition('generated.facilities').sourceId)
+  assert.notEqual(layerDefinition('generated.infrastructure_demand').sourceId,
+    layerDefinition('generated.facilities').sourceId)
+  assert.deepEqual(MAP_LAYER_STYLES['run.existing_facilities'][0].filter,
+    ['all', ['==', ['get', 'origin'], 'existing'], ['==', ['geometry-type'], 'Polygon']])
+  assert.deepEqual(MAP_LAYER_STYLES['generated.facilities'][0].filter,
+    ['all', ['==', ['get', 'origin'], 'generated'], ['==', ['geometry-type'], 'Polygon']])
+})

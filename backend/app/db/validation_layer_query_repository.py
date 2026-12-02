@@ -3,12 +3,11 @@ from __future__ import annotations
 import uuid
 from typing import Any, cast
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.application.validation_layers import ValidationRunRecord
+from backend.app.db.layer_queries import project_exists, run_summary_statement
 from backend.app.models.generation_run import GenerationRun
-from backend.app.models.project import Project
 
 
 class SqlAlchemyValidationLayerQueryRepository:
@@ -18,12 +17,7 @@ class SqlAlchemyValidationLayerQueryRepository:
         self._session = session
 
     def project_exists(self, *, project_id: uuid.UUID) -> bool:
-        return (
-            self._session.scalar(
-                select(Project.id).where(Project.id == project_id)
-            )
-            is not None
-        )
+        return project_exists(self._session, project_id)
 
     def list_validation_runs(
         self,
@@ -32,24 +26,9 @@ class SqlAlchemyValidationLayerQueryRepository:
         limit: int,
     ) -> list[ValidationRunRecord]:
         statement = (
-            select(
-                GenerationRun.id,
-                GenerationRun.project_id,
-                GenerationRun.status,
-                GenerationRun.mode,
-                GenerationRun.seed,
-                GenerationRun.working_srid,
-                GenerationRun.validation_json,
-                GenerationRun.created_at,
-                GenerationRun.finished_at,
-            )
+            run_summary_statement(project_id, GenerationRun.validation_json)
             .where(
-                GenerationRun.project_id == project_id,
                 GenerationRun.validation_json.is_not(None),
-            )
-            .order_by(
-                GenerationRun.created_at.desc(),
-                GenerationRun.id.desc(),
             )
             .limit(limit)
         )
@@ -62,19 +41,8 @@ class SqlAlchemyValidationLayerQueryRepository:
         project_id: uuid.UUID,
         run_id: uuid.UUID,
     ) -> ValidationRunRecord | None:
-        statement = select(
-            GenerationRun.id,
-            GenerationRun.project_id,
-            GenerationRun.status,
-            GenerationRun.mode,
-            GenerationRun.seed,
-            GenerationRun.working_srid,
-            GenerationRun.validation_json,
-            GenerationRun.created_at,
-            GenerationRun.finished_at,
-        ).where(
+        statement = run_summary_statement(project_id, GenerationRun.validation_json).where(
             GenerationRun.id == run_id,
-            GenerationRun.project_id == project_id,
             GenerationRun.validation_json.is_not(None),
         )
         row = self._session.execute(statement).mappings().one_or_none()
