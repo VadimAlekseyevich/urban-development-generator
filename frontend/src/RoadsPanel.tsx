@@ -1,19 +1,12 @@
 import { resolveMapRunId } from './compareSelection'
 import { useLayerVisibility } from './layerVisibility'
-import { fetchRunViewport } from './layerRegistry'
-import { installCatalogGeoJson, setSourceData } from './mapLayerAdapter'
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { useRunViewport } from './useRunViewport'
+import { useEffect, useMemo, useState, type ChangeEvent } from 'react'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 
-import {
-  EMPTY_FEATURE_COLLECTION,
-  mapViewportBounds,
-  type MapRunSummary,
-} from './sourceLayers'
+import type { MapRunSummary } from './sourceLayers'
 
 const VIEWPORT_LIMIT = 1500
-const GENERATED_SOURCE_ID = 'roads-ui-generated-source'
-const GENERATED_LAYER_ID = 'roads-ui-generated-line'
 
 const ROAD_LEGEND = [
   { value: 'arterial', label: 'Arterial', color: '#34495e' },
@@ -21,7 +14,6 @@ const ROAD_LEGEND = [
   { value: 'local', label: 'Local', color: '#94a6b2' },
 ] as const
 
-type LoadStatus = 'idle' | 'loading' | 'ready' | 'error'
 
 type RoadGraphDiagnostics = {
   run_id: string
@@ -45,10 +37,6 @@ type RoadsPanelProps = {
   onMapRunChange: (runId: string | null) => void
 }
 
-function ensureRoadLayers(map: MapLibreMap): void {
-  installCatalogGeoJson(map, 'generated.roads')
-}
-
 function formatRun(run: MapRunSummary): string {
   return `${run.id.slice(0, 8)} · ${run.status} · ${run.generated_road_count} edges`
 }
@@ -66,50 +54,28 @@ export function RoadsPanel({
   runs,
   onMapRunChange,
 }: RoadsPanelProps) {
-  const abortRef = useRef<AbortController | null>(null)
-  const diagnosticsAbortRef = useRef<AbortController | null>(null)
   const selectedRunId = resolveMapRunId(runs, pinnedRunId)
   const [generatedVisible, setGeneratedVisible] = useLayerVisibility('generated.roads')
-  const [generatedCount, setGeneratedCount] = useState(0)
-  const [generatedTruncated, setGeneratedTruncated] = useState(false)
   const [diagnostics, setDiagnostics] = useState<RoadGraphDiagnostics | null>(null)
-  const [loadStatus, setLoadStatus] = useState<LoadStatus>('idle')
-  const [loadMessage, setLoadMessage] = useState('Выберите контекст проекта.')
 
   const selectedRun = useMemo(
     () => runs.find((run) => run.id === selectedRunId) ?? null,
     [runs, selectedRunId],
   )
 
-  useEffect(() => {
-    abortRef.current?.abort()
-    diagnosticsAbortRef.current?.abort()
-    if (!map) return
-    setSourceData(map, GENERATED_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
-  }, [map, pinnedRunId])
+  const { count: generatedCount, truncated: generatedTruncated, loadStatus, loadMessage } =
+    useRunViewport({
+      apiBase, map, projectId, runId: selectedRunId, layer: 'generated.roads',
+      visible: generatedVisible, limit: VIEWPORT_LIMIT,
+    })
+  const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null)
 
   useEffect(() => {
-    if (!map) return
-    ensureRoadLayers(map)
-  }, [map])
-
-  useEffect(() => {
-    if (!map) return
-    ensureRoadLayers(map)
-    map.setLayoutProperty(
-      GENERATED_LAYER_ID,
-      'visibility',
-      generatedVisible ? 'visible' : 'none',
-    )
-  }, [generatedVisible, map])
-
-  useEffect(() => {
-    diagnosticsAbortRef.current?.abort()
     setDiagnostics(null)
+    setDiagnosticsError(null)
     if (!projectId || !selectedRunId) return
 
     const controller = new AbortController()
-    diagnosticsAbortRef.current = controller
     const url =
       `${apiBase}/projects/${encodeURIComponent(projectId)}` +
       `/road-runs/${encodeURIComponent(selectedRunId)}/diagnostics`
@@ -125,77 +91,11 @@ export function RoadsPanel({
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
-        setLoadStatus('error')
-        setLoadMessage(error instanceof Error ? error.message : String(error))
+        setDiagnosticsError(error instanceof Error ? error.message : String(error))
       })
 
     return () => controller.abort()
   }, [apiBase, projectId, selectedRunId])
-
-  const loadViewport = useCallback(async () => {
-    if (!map || !projectId) {
-      setLoadStatus('idle')
-      setLoadMessage('Выберите контекст проекта.')
-      return
-    }
-    ensureRoadLayers(map)
-    abortRef.current?.abort()
-    const controller = new AbortController()
-    abortRef.current = controller
-
-    const bounds = mapViewportBounds(map)
-    setLoadStatus('loading')
-    setLoadMessage('Загружаю road network для текущего viewport…')
-
-    try {
-      let nextGeneratedCount = 0
-      let nextGeneratedTruncated = false
-
-      if (generatedVisible && selectedRunId) {
-        const generated = await fetchRunViewport(
-          apiBase, projectId, selectedRunId, 'generated.roads', bounds, VIEWPORT_LIMIT,
-          controller.signal,
-        )
-        if (controller.signal.aborted) return
-        setSourceData(map, GENERATED_SOURCE_ID, generated)
-        nextGeneratedCount = generated.features.length
-        nextGeneratedTruncated = generated.truncated
-      } else {
-        setSourceData(map, GENERATED_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
-      }
-
-      if (controller.signal.aborted) return
-      setGeneratedCount(nextGeneratedCount)
-      setGeneratedTruncated(nextGeneratedTruncated)
-      setLoadStatus('ready')
-      setLoadMessage(
-        selectedRunId
-          ? `Viewport: generated ${nextGeneratedCount}; source roads управляются Layer tree.`
-          : 'Generated run отсутствует; source roads управляются Layer tree.',
-      )
-    } catch (error: unknown) {
-      if (controller.signal.aborted) return
-      setLoadStatus('error')
-      setLoadMessage(error instanceof Error ? error.message : String(error))
-    }
-  }, [
-    apiBase,
-    generatedVisible,
-    map,
-    projectId,
-    selectedRunId,
-  ])
-
-  useEffect(() => {
-    if (!map) return
-    const handleMoveEnd = () => void loadViewport()
-    map.on('moveend', handleMoveEnd)
-    void loadViewport()
-    return () => {
-      map.off('moveend', handleMoveEnd)
-      abortRef.current?.abort()
-    }
-  }, [loadViewport, map])
 
   function changeRun(event: ChangeEvent<HTMLSelectElement>): void {
     onMapRunChange(event.target.value || null)
@@ -287,7 +187,7 @@ export function RoadsPanel({
         </p>
       )}
 
-      <div className={`load-state load-state-${loadStatus}`}>{loadMessage}</div>
+      <div className={`load-state load-state-${diagnosticsError ? 'error' : loadStatus}`}>{diagnosticsError ?? loadMessage}</div>
       {generatedTruncated && (
         <p className="warning-text">
           Roads viewport достиг limit ({VIEWPORT_LIMIT}); приблизьте карту.

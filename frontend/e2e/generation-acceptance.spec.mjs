@@ -204,6 +204,12 @@ test('real uploads → ingest worker → ' + scenario + ' → all stages → GIS
     await expect(buildingPanel.locator('select')).toHaveValue(run.id)
     await expect(buildingPanel.locator('select')).toBeEnabled()
     await expect(buildingPanel.locator('.load-state')).toContainText(/В viewport: [1-9]/)
+    // Hiding a generated layer cancels its request; showing it reloads the same run.
+    await buildingPanel.getByRole('checkbox').uncheck()
+    await expect(buildingPanel.locator('.load-state')).toContainText('Слой скрыт.')
+    await expect(buildingPanel.locator('.badge')).toHaveText('0')
+    await buildingPanel.getByRole('checkbox').check()
+    await expect(buildingPanel.locator('.load-state')).toContainText(/В viewport: [1-9]/)
     // Opening a persisted result directly must restore its development mode
     // and reload the building geometry without a second generation.
     // A single dataset selected in the URL (here DEM) must not replace the

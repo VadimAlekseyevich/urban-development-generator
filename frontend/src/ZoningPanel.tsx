@@ -1,20 +1,13 @@
 import { resolveMapRunId } from './compareSelection'
 import { useLayerVisibility } from './layerVisibility'
-import { fetchRunViewport } from './layerRegistry'
-import { installCatalogGeoJson, setSourceData } from './mapLayerAdapter'
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { useRunViewport } from './useRunViewport'
+import { useEffect, useMemo, useState, type ChangeEvent } from 'react'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 
-import {
-  EMPTY_FEATURE_COLLECTION,
-  mapViewportBounds,
-  type MapRunSummary,
-} from './sourceLayers'
+import type { MapRunSummary } from './sourceLayers'
 
 const VIEWPORT_LIMIT = 1500
-const GENERATED_SOURCE_ID = 'zoning-generated-source'
 const GENERATED_FILL_ID = 'zoning-generated-fill'
-const GENERATED_LINE_ID = 'zoning-generated-line'
 
 const ZONE_LEGEND = [
   { value: 'residential', label: 'Residential', color: '#ea580c' },
@@ -23,8 +16,6 @@ const ZONE_LEGEND = [
   { value: 'recreation', label: 'Recreation', color: '#16a34a' },
 ] as const
 
-type LoadStatus = 'idle' | 'loading' | 'ready' | 'error'
-
 type ZoningPanelProps = {
   apiBase: string
   map: MapLibreMap | null
@@ -32,10 +23,6 @@ type ZoningPanelProps = {
   pinnedRunId: string | null
   runs: readonly MapRunSummary[]
   onMapRunChange: (runId: string | null) => void
-}
-
-function ensureZoningLayers(map: MapLibreMap): void {
-  installCatalogGeoJson(map, 'generated.zones')
 }
 
 function formatRun(run: MapRunSummary): string {
@@ -50,105 +37,26 @@ export function ZoningPanel({
   runs,
   onMapRunChange,
 }: ZoningPanelProps) {
-  const abortRef = useRef<AbortController | null>(null)
   const selectedRunId = resolveMapRunId(runs, pinnedRunId)
   const [generatedVisible, setGeneratedVisible] = useLayerVisibility('generated.zones')
   const [generatedOpacity, setGeneratedOpacity] = useState(48)
-  const [generatedCount, setGeneratedCount] = useState(0)
-  const [generatedTruncated, setGeneratedTruncated] = useState(false)
-  const [loadStatus, setLoadStatus] = useState<LoadStatus>('idle')
-  const [loadMessage, setLoadMessage] = useState('Выберите контекст проекта.')
 
   const selectedRun = useMemo(
     () => runs.find((run) => run.id === selectedRunId) ?? null,
     [runs, selectedRunId],
   )
 
-  useEffect(() => {
-    abortRef.current?.abort()
-    if (!map) return
-    setSourceData(map, GENERATED_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
-  }, [map, pinnedRunId])
+  const { count: generatedCount, truncated: generatedTruncated, loadStatus, loadMessage } =
+    useRunViewport({
+      apiBase, map, projectId, runId: selectedRunId, layer: 'generated.zones',
+      visible: generatedVisible, limit: VIEWPORT_LIMIT,
+    })
 
   useEffect(() => {
-    if (!map) return
-    ensureZoningLayers(map)
-  }, [map])
-
-  useEffect(() => {
-    if (!map) return
-    ensureZoningLayers(map)
-    const visibility = generatedVisible ? 'visible' : 'none'
-    map.setLayoutProperty(GENERATED_FILL_ID, 'visibility', visibility)
-    map.setLayoutProperty(GENERATED_LINE_ID, 'visibility', visibility)
-    map.setPaintProperty(GENERATED_FILL_ID, 'fill-opacity', generatedOpacity / 100)
-  }, [generatedOpacity, generatedVisible, map])
-
-  const loadViewport = useCallback(async () => {
-    if (!map || !projectId) {
-      setLoadStatus('idle')
-      setLoadMessage('Выберите контекст проекта.')
-      return
+    if (map?.getLayer(GENERATED_FILL_ID)) {
+      map.setPaintProperty(GENERATED_FILL_ID, 'fill-opacity', generatedOpacity / 100)
     }
-    ensureZoningLayers(map)
-    abortRef.current?.abort()
-    const controller = new AbortController()
-    abortRef.current = controller
-
-    const bounds = mapViewportBounds(map)
-
-    setLoadStatus('loading')
-    setLoadMessage('Загружаю zoning для текущего viewport…')
-
-    try {
-      let nextGeneratedCount = 0
-      let nextGeneratedTruncated = false
-
-      if (generatedVisible && selectedRunId) {
-        const generated = await fetchRunViewport(
-          apiBase, projectId, selectedRunId, 'generated.zones', bounds, VIEWPORT_LIMIT,
-          controller.signal,
-        )
-        if (controller.signal.aborted) return
-        setSourceData(map, GENERATED_SOURCE_ID, generated)
-        nextGeneratedCount = generated.features.length
-        nextGeneratedTruncated = generated.truncated
-      } else {
-        setSourceData(map, GENERATED_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
-      }
-
-      if (controller.signal.aborted) return
-      setGeneratedCount(nextGeneratedCount)
-      setGeneratedTruncated(nextGeneratedTruncated)
-      setLoadStatus('ready')
-      setLoadMessage(
-        selectedRunId
-          ? `Viewport: generated ${nextGeneratedCount}; source landuse управляется Layer tree.`
-          : 'Generated run отсутствует; source landuse управляется Layer tree.',
-      )
-    } catch (error: unknown) {
-      if (controller.signal.aborted) return
-      setLoadStatus('error')
-      setLoadMessage(error instanceof Error ? error.message : String(error))
-    }
-  }, [
-    apiBase,
-    generatedVisible,
-    map,
-    projectId,
-    selectedRunId,
-  ])
-
-  useEffect(() => {
-    if (!map) return
-    const handleMoveEnd = () => void loadViewport()
-    map.on('moveend', handleMoveEnd)
-    void loadViewport()
-    return () => {
-      map.off('moveend', handleMoveEnd)
-      abortRef.current?.abort()
-    }
-  }, [loadViewport, map])
+  }, [map, generatedOpacity])
 
   function changeRun(event: ChangeEvent<HTMLSelectElement>): void {
     onMapRunChange(event.target.value || null)

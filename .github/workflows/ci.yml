@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, simplify/coursework]
   pull_request:
 
 permissions:
@@ -423,7 +423,11 @@ jobs:
         working-directory: frontend
         run: |
           npm ci --no-audit --no-fund
-          npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.56.1
+          # Do not re-resolve the application's locked Vite/Rollup tree.
+          npm install --prefix "$RUNNER_TEMP/udg-playwright" --no-audit --no-fund @playwright/test@1.56.1
+          mkdir -p node_modules/@playwright
+          ln -s "$RUNNER_TEMP/udg-playwright/node_modules/@playwright/test" node_modules/@playwright/test
+          ln -s "$RUNNER_TEMP/udg-playwright/node_modules/.bin/playwright" node_modules/.bin/playwright
           npx playwright install --with-deps chromium
       - name: Browser create/upload/run/inspect/compare/export
         working-directory: frontend
