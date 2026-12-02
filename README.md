@@ -46,7 +46,7 @@
 2. Если репозиторий ещё не скачан, в CMD выполните:
 
 ```bat
-git clone https://github.com/VadimAlekseyevich/urban-development-generator.git
+git clone https://github.com/vaphe1ka/urban-development-generator.git
 cd urban-development-generator
 ```
 
@@ -179,7 +179,7 @@ npm run dev
 Они запускаются в CI и доступны через `uv run python -m <модуль>`.
 Отдельные S14 профилировщики SQL, пикового RSS, горячих участков и составного
 нагрузочного профиля не входят в рабочее приложение. Их исходники и методики
-сохранены в [архивной ревизии](https://github.com/VadimAlekseyevich/urban-development-generator/tree/c19aa4b31d728ad819ea65c598a6c8e058a5a0c6/benchmarks); пользовательские сценарии,
+сохранены в [архивной ревизии](https://github.com/vaphe1ka/urban-development-generator/tree/c19aa4b31d728ad819ea65c598a6c8e058a5a0c6/benchmarks); пользовательские сценарии,
 пространственные индексы и тесты геометрической корректности не удалены.
 
 
@@ -195,18 +195,18 @@ CI проверяет Ruff, mypy и unit-тесты в Python job; весь на
 ## Статус приложения (02.12.2026)
 
 **Сквозная генерация на реальных геоданных подтверждена для одного участка Рязани.**
-После упрощения архитектуры [полный CI](https://github.com/VadimAlekseyevich/urban-development-generator/actions/runs/46871137090) прошёл на ревизии `806bc98`: новая очередь PostgreSQL, 12 стадий генерации, оба режима и браузерные сценарии. Локальная приёмка на реальных данных для этой ревизии ещё требуется.
+После упрощения архитектуры [полный CI](https://github.com/vaphe1ka/urban-development-generator/actions/runs/46871137090) прошёл на ревизии `806bc98`: новая очередь PostgreSQL, 12 стадий генерации, оба режима и браузерные сценарии. Локальная приёмка на реальных данных для этой ревизии ещё требуется.
 
 В локальном Windows/Docker Compose запуске EXPANSION с seed 42 прошли все
 12 этапов, итоговая валидация не обнаружила нарушений. Получены связная
 дорожная сеть, зоны, кварталы, участки, 119 новых зданий, 1000 новых жителей
-и один объект инфраструктуры. [Отчёт о запуске в #202](https://github.com/VadimAlekseyevich/urban-development-generator/issues/202#issuecomment-7242626977).
+и один объект инфраструктуры. [Отчёт о запуске в #202](https://github.com/vaphe1ka/urban-development-generator/issues/202#issuecomment-7242626977).
 
 Это инженерная приёмка одного участка, а не доказательство градостроительного
 качества. В актуальном ядре реализованы компактные и вытянутые корпуса,
 Г- и П-образные здания, периметральные и дворовые формы, согласованная сетка
 квартала, предварительное резервирование школьных площадок. Полный CI
-ревизии [d36135e](https://github.com/VadimAlekseyevich/urban-development-generator/actions/runs/46200399696)
+ревизии [d36135e](https://github.com/vaphe1ka/urban-development-generator/actions/runs/46200399696)
 прошёл успешно. Новые формы и удовлетворение школьного спроса требуют
 отдельного контролируемого эксперимента на Рязани.
 
