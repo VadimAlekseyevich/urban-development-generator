@@ -23,21 +23,25 @@ from backend.app.application.geopackage_exports import (
     geopackage_export_filename,
 )
 from backend.app.application.layer_catalog import layer_catalog_for_context
-from backend.app.db.job_admission import enforce_project_job_capacity
+from backend.app.db.export_jobs import (
+    claim_export_job,
+    create_export_job,
+    publish_export_artifact,
+    ready_export_artifact,
+    require_export_attempt,
+)
 from backend.app.db.session import SessionLocal
 from backend.app.db.vector_layer_query_repository import SqlAlchemyVectorLayerRepository
-from backend.app.models.artifact import Artifact, ArtifactLifecycleState
+from backend.app.models.artifact import Artifact
 from backend.app.models.dataset import Dataset, DatasetVersion
 from backend.app.models.generation_run import GenerationRun
 from backend.app.models.geopackage_export import GeoPackageExport
 from backend.app.models.job import Job
-from backend.app.models.job_outbox import JobOutbox
 from backend.app.models.project import Project
 from core.urban_generator.domain import ArtifactRef, ArtifactState
 from core.urban_generator.domain.errors import UrbanGeneratorError
 
 _DEFAULT_STALE_AFTER = timedelta(minutes=70)
-_ARTIFACT_OWNER_TYPE = "job"
 
 
 class SqlAlchemyGeoPackageExportRepository:
@@ -92,21 +96,10 @@ class SqlAlchemyGeoPackageExportRepository:
                         )
                     return self._snapshot(session, existing, export)
 
-                enforce_project_job_capacity(
-                    session, project_id=project_id, job_type=GEOPACKAGE_EXPORT_JOB_TYPE
-                )
-                job = Job(
-                    id=uuid.uuid4(),
-                    project_id=project_id,
-                    run_id=None,
-                    job_type=GEOPACKAGE_EXPORT_JOB_TYPE,
+                job = create_export_job(
+                    session, project_id=project_id, job_type=GEOPACKAGE_EXPORT_JOB_TYPE,
                     idempotency_key=spec.idempotency_key,
-                    status="queued",
-                    attempt_count=0,
-                    max_attempts=3,
                 )
-                session.add(job)
-                session.flush()
                 export = GeoPackageExport(
                     job_id=job.id,
                     layer_ids_json=list(spec.layer_ids),
@@ -122,17 +115,6 @@ class SqlAlchemyGeoPackageExportRepository:
                     artifact_id=None,
                 )
                 session.add(export)
-                session.add(
-                    JobOutbox(
-                        job_id=job.id,
-                        queue_name="export",
-                        payload={
-                            "task": "run_geopackage_export",
-                            "job_id": str(job.id),
-                        },
-                        status="pending",
-                    )
-                )
                 session.flush()
                 return self._snapshot(session, job, export)
 
@@ -158,23 +140,11 @@ class SqlAlchemyGeoPackageExportRepository:
             job, export = self._load(session, job_id=job_id, lock=False)
             if job.project_id != project_id:
                 raise GeoPackageExportNotFoundError("export job not found in project")
-            if job.status != "succeeded" or export.artifact_id is None:
-                raise GeoPackageExportConflictError("export artifact is not ready")
-            artifact = session.get(Artifact, export.artifact_id)
-            if (
-                artifact is None
-                or artifact.state != ArtifactLifecycleState.REFERENCED.value
-                or artifact.owner_type != _ARTIFACT_OWNER_TYPE
-                or artifact.owner_id != job.id
-            ):
-                raise GeoPackageExportConflictError(
-                    "export artifact ownership is inconsistent"
-                )
-            return (
-                ArtifactRef(_artifact_key(artifact.uri), ArtifactState.READY),
-                geopackage_export_filename(job.id),
-                artifact.size_bytes,
+            ref, size = ready_export_artifact(
+                session, job=job, artifact_id=export.artifact_id,
+                conflict=GeoPackageExportConflictError,
             )
+            return ref, geopackage_export_filename(job.id), size
 
     def claim(self, *, job_id: uuid.UUID) -> GeoPackageExportClaim:
         now = self._clock()
@@ -185,44 +155,16 @@ class SqlAlchemyGeoPackageExportRepository:
                     raise GeoPackageExportNotFoundError(
                         "job is not a GeoPackage export"
                     )
-                if job.status == "succeeded":
-                    if export.artifact_id is None:
-                        raise GeoPackageExportConflictError(
-                            "succeeded export job has no artifact"
-                        )
+                disposition = GeoPackageExportClaimDisposition(claim_export_job(
+                    job, artifact_id=export.artifact_id, now=now,
+                    stale_after=self._stale_after, conflict=GeoPackageExportConflictError,
+                ))
+                if disposition is not GeoPackageExportClaimDisposition.STARTED:
                     return GeoPackageExportClaim(
-                        disposition=GeoPackageExportClaimDisposition.ALREADY_SUCCEEDED,
+                        disposition=disposition,
                         attempt_count=job.attempt_count,
                         max_attempts=job.max_attempts,
                     )
-                if job.status == "cancelled" or job.attempt_count >= job.max_attempts:
-                    return GeoPackageExportClaim(
-                        disposition=GeoPackageExportClaimDisposition.EXHAUSTED,
-                        attempt_count=job.attempt_count,
-                        max_attempts=job.max_attempts,
-                    )
-                if (
-                    job.status == "running"
-                    and job.started_at is not None
-                    and now - job.started_at < self._stale_after
-                ):
-                    return GeoPackageExportClaim(
-                        disposition=GeoPackageExportClaimDisposition.IN_PROGRESS,
-                        attempt_count=job.attempt_count,
-                        max_attempts=job.max_attempts,
-                    )
-                if job.status not in {"queued", "failed", "running"}:
-                    raise GeoPackageExportConflictError(
-                        f"unsupported export job status: {job.status}"
-                    )
-
-                job.status = "running"
-                job.attempt_count += 1
-                job.error_class = None
-                job.error_code = None
-                job.error_json = None
-                job.started_at = now
-                job.finished_at = None
                 context = GeoPackageExportJobContext(
                     job_id=job.id,
                     project_id=job.project_id,
@@ -282,40 +224,9 @@ class SqlAlchemyGeoPackageExportRepository:
                         "persisted export request changed"
                     )
 
-                uri = f"artifact://{stat.ref.key}"
-                artifact = session.scalar(select(Artifact).where(Artifact.uri == uri))
-                if artifact is None:
-                    artifact = Artifact(
-                        uri=uri,
-                        checksum=stat.checksum,
-                        size_bytes=stat.size_bytes,
-                        content_type=stat.content_type,
-                        state=ArtifactLifecycleState.TEMPORARY.value,
-                        owner_type=None,
-                        owner_id=None,
-                    )
-                    session.add(artifact)
-                    session.flush()
-                    artifact.transition_to(ArtifactLifecycleState.READY)
-                    session.flush()
-                    artifact.transition_to(
-                        ArtifactLifecycleState.REFERENCED,
-                        owner_type=_ARTIFACT_OWNER_TYPE,
-                        owner_id=job.id,
-                    )
-                    session.flush()
-                elif (
-                    artifact.checksum != stat.checksum
-                    or artifact.size_bytes != stat.size_bytes
-                    or artifact.content_type != stat.content_type
-                    or artifact.state != ArtifactLifecycleState.REFERENCED.value
-                    or artifact.owner_type != _ARTIFACT_OWNER_TYPE
-                    or artifact.owner_id != job.id
-                ):
-                    raise GeoPackageExportConflictError(
-                        "existing artifact metadata does not match export"
-                    )
-
+                artifact = publish_export_artifact(
+                    session, job=job, stat=stat, conflict=GeoPackageExportConflictError,
+                )
                 export.artifact_id = artifact.id
                 export.layer_feature_counts_json = {
                     value.layer_id: value.feature_count
@@ -494,14 +405,10 @@ class SqlAlchemyGeoPackageExportRepository:
 
     @staticmethod
     def _require_attempt(job: Job, context: GeoPackageExportJobContext) -> None:
-        if (
-            job.status != "running"
-            or job.project_id != context.project_id
-            or job.attempt_count != context.attempt_count
-        ):
-            raise GeoPackageExportConflictError(
-                "export job attempt is no longer current"
-            )
+        require_export_attempt(
+            job, project_id=context.project_id, attempt_count=context.attempt_count,
+            conflict=GeoPackageExportConflictError,
+        )
 
 
 def _spec(export: GeoPackageExport) -> GeoPackageExportSpec:
@@ -517,10 +424,3 @@ def _spec(export: GeoPackageExport) -> GeoPackageExportSpec:
 
 def _same_spec(export: GeoPackageExport, spec: GeoPackageExportSpec) -> bool:
     return _spec(export) == spec
-
-
-def _artifact_key(uri: str) -> str:
-    prefix = "artifact://"
-    if not uri.startswith(prefix) or len(uri) <= len(prefix):
-        raise GeoPackageExportConflictError("export artifact URI is invalid")
-    return uri[len(prefix):]

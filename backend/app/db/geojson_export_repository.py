@@ -22,21 +22,25 @@ from backend.app.application.geojson_exports import (
     geojson_export_filename,
 )
 from backend.app.application.layer_catalog import layer_catalog_for_context
-from backend.app.db.job_admission import enforce_project_job_capacity
+from backend.app.db.export_jobs import (
+    claim_export_job,
+    create_export_job,
+    publish_export_artifact,
+    ready_export_artifact,
+    require_export_attempt,
+)
 from backend.app.db.session import SessionLocal
 from backend.app.db.vector_layer_query_repository import SqlAlchemyVectorLayerRepository
-from backend.app.models.artifact import Artifact, ArtifactLifecycleState
+from backend.app.models.artifact import Artifact
 from backend.app.models.dataset import Dataset, DatasetVersion
 from backend.app.models.generation_run import GenerationRun
 from backend.app.models.geojson_export import GeoJsonExport
 from backend.app.models.job import Job
-from backend.app.models.job_outbox import JobOutbox
 from backend.app.models.project import Project
 from core.urban_generator.domain import ArtifactRef, ArtifactState
 from core.urban_generator.domain.errors import UrbanGeneratorError
 
 _DEFAULT_STALE_AFTER = timedelta(minutes=70)
-_ARTIFACT_OWNER_TYPE = "job"
 
 
 class SqlAlchemyGeoJsonExportRepository:
@@ -87,21 +91,10 @@ class SqlAlchemyGeoJsonExportRepository:
                         )
                     return self._snapshot(session, existing, export)
 
-                enforce_project_job_capacity(
-                    session, project_id=project_id, job_type=GEOJSON_EXPORT_JOB_TYPE
-                )
-                job = Job(
-                    id=uuid.uuid4(),
-                    project_id=project_id,
-                    run_id=None,
-                    job_type=GEOJSON_EXPORT_JOB_TYPE,
+                job = create_export_job(
+                    session, project_id=project_id, job_type=GEOJSON_EXPORT_JOB_TYPE,
                     idempotency_key=spec.idempotency_key,
-                    status="queued",
-                    attempt_count=0,
-                    max_attempts=3,
                 )
-                session.add(job)
-                session.flush()
                 export = GeoJsonExport(
                     job_id=job.id,
                     layer_id=spec.layer_id,
@@ -116,17 +109,6 @@ class SqlAlchemyGeoJsonExportRepository:
                     artifact_id=None,
                 )
                 session.add(export)
-                session.add(
-                    JobOutbox(
-                        job_id=job.id,
-                        queue_name="export",
-                        payload={
-                            "task": "run_geojson_export",
-                            "job_id": str(job.id),
-                        },
-                        status="pending",
-                    )
-                )
                 session.flush()
                 return self._snapshot(session, job, export)
 
@@ -152,22 +134,11 @@ class SqlAlchemyGeoJsonExportRepository:
             job, export = self._load(session, job_id=job_id, lock=False)
             if job.project_id != project_id:
                 raise GeoJsonExportNotFoundError("export job not found in project")
-            if job.status != "succeeded" or export.artifact_id is None:
-                raise GeoJsonExportConflictError("export artifact is not ready")
-            artifact = session.get(Artifact, export.artifact_id)
-            if (
-                artifact is None
-                or artifact.state != ArtifactLifecycleState.REFERENCED.value
-                or artifact.owner_type != _ARTIFACT_OWNER_TYPE
-                or artifact.owner_id != job.id
-            ):
-                raise GeoJsonExportConflictError("export artifact ownership is inconsistent")
-            key = _artifact_key(artifact.uri)
-            return (
-                ArtifactRef(key, ArtifactState.READY),
-                geojson_export_filename(export.layer_id, job.id),
-                artifact.size_bytes,
+            ref, size = ready_export_artifact(
+                session, job=job, artifact_id=export.artifact_id,
+                conflict=GeoJsonExportConflictError,
             )
+            return ref, geojson_export_filename(export.layer_id, job.id), size
 
     def claim(self, *, job_id: uuid.UUID) -> GeoJsonExportClaim:
         now = self._clock()
@@ -176,44 +147,16 @@ class SqlAlchemyGeoJsonExportRepository:
                 job, export = self._load(session, job_id=job_id, lock=True)
                 if job.job_type != GEOJSON_EXPORT_JOB_TYPE:
                     raise GeoJsonExportNotFoundError("job is not a GeoJSON export")
-                if job.status == "succeeded":
-                    if export.artifact_id is None:
-                        raise GeoJsonExportConflictError(
-                            "succeeded export job has no artifact"
-                        )
+                disposition = GeoJsonExportClaimDisposition(claim_export_job(
+                    job, artifact_id=export.artifact_id, now=now,
+                    stale_after=self._stale_after, conflict=GeoJsonExportConflictError,
+                ))
+                if disposition is not GeoJsonExportClaimDisposition.STARTED:
                     return GeoJsonExportClaim(
-                        disposition=GeoJsonExportClaimDisposition.ALREADY_SUCCEEDED,
+                        disposition=disposition,
                         attempt_count=job.attempt_count,
                         max_attempts=job.max_attempts,
                     )
-                if job.status == "cancelled" or job.attempt_count >= job.max_attempts:
-                    return GeoJsonExportClaim(
-                        disposition=GeoJsonExportClaimDisposition.EXHAUSTED,
-                        attempt_count=job.attempt_count,
-                        max_attempts=job.max_attempts,
-                    )
-                if (
-                    job.status == "running"
-                    and job.started_at is not None
-                    and now - job.started_at < self._stale_after
-                ):
-                    return GeoJsonExportClaim(
-                        disposition=GeoJsonExportClaimDisposition.IN_PROGRESS,
-                        attempt_count=job.attempt_count,
-                        max_attempts=job.max_attempts,
-                    )
-                if job.status not in {"queued", "failed", "running"}:
-                    raise GeoJsonExportConflictError(
-                        f"unsupported export job status: {job.status}"
-                    )
-
-                job.status = "running"
-                job.attempt_count += 1
-                job.error_class = None
-                job.error_code = None
-                job.error_json = None
-                job.started_at = now
-                job.finished_at = None
                 context = GeoJsonExportJobContext(
                     job_id=job.id,
                     project_id=job.project_id,
@@ -254,41 +197,9 @@ class SqlAlchemyGeoJsonExportRepository:
                 if not _same_spec(export, context.spec):
                     raise GeoJsonExportConflictError("persisted export request changed")
 
-                uri = f"artifact://{stat.ref.key}"
-                artifact = session.scalar(select(Artifact).where(Artifact.uri == uri))
-                if artifact is None:
-                    artifact = Artifact(
-                        uri=uri,
-                        checksum=stat.checksum,
-                        size_bytes=stat.size_bytes,
-                        content_type=stat.content_type,
-                        state=ArtifactLifecycleState.TEMPORARY.value,
-                        owner_type=None,
-                        owner_id=None,
-                    )
-                    session.add(artifact)
-                    session.flush()
-                    artifact.transition_to(ArtifactLifecycleState.READY)
-                    session.flush()
-                    artifact.transition_to(
-                        ArtifactLifecycleState.REFERENCED,
-                        owner_type=_ARTIFACT_OWNER_TYPE,
-                        owner_id=job.id,
-                    )
-                    session.flush()
-                else:
-                    if (
-                        artifact.checksum != stat.checksum
-                        or artifact.size_bytes != stat.size_bytes
-                        or artifact.content_type != stat.content_type
-                        or artifact.state != ArtifactLifecycleState.REFERENCED.value
-                        or artifact.owner_type != _ARTIFACT_OWNER_TYPE
-                        or artifact.owner_id != job.id
-                    ):
-                        raise GeoJsonExportConflictError(
-                            "existing artifact metadata does not match export"
-                        )
-
+                artifact = publish_export_artifact(
+                    session, job=job, stat=stat, conflict=GeoJsonExportConflictError,
+                )
                 export.artifact_id = artifact.id
                 export.feature_count = result.feature_count
                 job.status = "succeeded"
@@ -426,12 +337,10 @@ class SqlAlchemyGeoJsonExportRepository:
 
     @staticmethod
     def _require_attempt(job: Job, context: GeoJsonExportJobContext) -> None:
-        if (
-            job.status != "running"
-            or job.project_id != context.project_id
-            or job.attempt_count != context.attempt_count
-        ):
-            raise GeoJsonExportConflictError("export job attempt is no longer current")
+        require_export_attempt(
+            job, project_id=context.project_id, attempt_count=context.attempt_count,
+            conflict=GeoJsonExportConflictError,
+        )
 
 
 def _spec(export: GeoJsonExport) -> GeoJsonExportSpec:
@@ -446,10 +355,3 @@ def _spec(export: GeoJsonExport) -> GeoJsonExportSpec:
 
 def _same_spec(export: GeoJsonExport, spec: GeoJsonExportSpec) -> bool:
     return _spec(export) == spec
-
-
-def _artifact_key(uri: str) -> str:
-    prefix = "artifact://"
-    if not uri.startswith(prefix) or len(uri) <= len(prefix):
-        raise GeoJsonExportConflictError("export artifact URI is invalid")
-    return uri[len(prefix):]
