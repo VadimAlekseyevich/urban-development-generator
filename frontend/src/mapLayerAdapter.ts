@@ -1,15 +1,13 @@
 /** MapLibre transport adapter for the declarative catalog. No HTTP/read-model logic.
- * GeoJSON uses a current viewport collection, MVT uses exact owner tile URLs,
- * and suitability uses georeferenced image coordinates from artifact metadata.
+ * GeoJSON uses a current viewport collection, and suitability uses
+ * georeferenced image coordinates from artifact metadata.
  */
 import type { GeoJSONSource, LayerSpecification, Map as MapLibreMap } from 'maplibre-gl'
 import { EMPTY_FEATURE_COLLECTION, type GeoJsonFeatureCollection } from './sourceLayers'
 import {
   LAYER_REGISTRY,
   layerDefinition,
-  mvtTileUrl,
   type LayerId,
-  type LayerInstance,
 } from './layerRegistry'
 import { MAP_LAYER_STYLES, type LayerStylePart } from './layerStyles'
 import type { SuitabilityImageCoordinates } from './suitabilityLayer'
@@ -37,12 +35,12 @@ function addStyles(
   map: MapLibreMap,
   id: LayerId,
   sourceId: string,
-  options: { visible?: boolean; mvt?: boolean } = {},
+  options: { visible?: boolean } = {},
 ): readonly string[] {
   const definition = layerDefinition(id)
   const layerIds: string[] = []
   for (const part of MAP_LAYER_STYLES[id]) {
-    const layerId = options.mvt ? `${part.id}--mvt--${sourceId}` : part.id
+    const layerId = part.id
     if (!map.getLayer(layerId)) {
       const spec: Record<string, unknown> = {
         id: layerId,
@@ -54,9 +52,8 @@ function addStyles(
         },
       }
       if (part.filter) spec.filter = part.filter
-      if (options.mvt) spec['source-layer'] = id
       // Run panels retain their existing mount order (notably demand under facilities).
-      const before = !options.mvt && definition.ownerScope === 'run' ? undefined : nextLayerId(map, id)
+      const before = definition.ownerScope === 'run' ? undefined : nextLayerId(map, id)
       map.addLayer(spec as unknown as LayerSpecification, before)
     }
     layerIds.push(layerId)
@@ -86,7 +83,7 @@ export function removeCatalogImage(map: MapLibreMap): void {
   }
   if (map.getSource(definition.sourceId)) map.removeSource(definition.sourceId)
 }
-/** Suitability preview is an image source, not a pretend bbox/GeoJSON/MVT layer. */
+/** Suitability preview is an image source, not a pretend bbox/GeoJSON layer. */
 export function installCatalogImage(
   map: MapLibreMap,
   url: string,
@@ -107,43 +104,4 @@ export function installCatalogImage(
   map.addSource(descriptor.sourceId, { type: 'image', url, coordinates })
   const layerId = addStyles(map, 'analysis.suitability', descriptor.sourceId, { visible })[0]
   map.setPaintProperty(layerId, 'raster-opacity', opacity)
-}
-export type MvtMount = Readonly<{
-  instanceKey: string
-  sourceId: string
-  layerIds: readonly string[]
-  remove: () => void
-}>
-/** Tile style and source IDs include exact run/version identity, avoiding cross-run reuse.
- * Does not claim publication or availability: all reads are authorized by the backend.
- */
-export function installCatalogMvt(
-  map: MapLibreMap,
-  apiBase: string,
-  instance: LayerInstance,
-  featureLimit = 500,
-): MvtMount {
-  const tiles = [
-    mvtTileUrl(apiBase, instance, '{z}', '{x}', '{y}', featureLimit),
-  ]
-  const sourceId = `catalog-mvt:${instance.instanceKey}:${featureLimit}`
-  if (!map.getSource(sourceId)) {
-    map.addSource(sourceId, {
-      type: 'vector',
-      tiles,
-      minzoom: 0,
-      maxzoom: 16,
-    })
-  }
-  const id = instance.definition.id as LayerId
-  const layerIds = addStyles(map, id, sourceId, { mvt: true })
-  return {
-    instanceKey: instance.instanceKey, sourceId, layerIds,
-    remove: () => {
-      for (const layerId of layerIds) {
-        if (map.getLayer(layerId)) map.removeLayer(layerId)
-      }
-      if (map.getSource(sourceId)) map.removeSource(sourceId)
-    },
-  }
 }

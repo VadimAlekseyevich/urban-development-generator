@@ -241,15 +241,6 @@
   background: color-mix(in srgb, var(--panel) 88%, #dc2626 12%);
 }
 
-.infrastructure-selection-notice {
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  color: var(--muted);
-  font-size: 0.73rem;
-  line-height: 1.4;
-}
-
 .infrastructure-run-meta {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

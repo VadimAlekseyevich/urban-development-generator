@@ -3,7 +3,6 @@ import uuid
 import pytest
 
 from backend.app.application.road_layers import (
-    GeneratedRoadFeature,
     RoadDiagnosticEdge,
     RoadLayerProjectNotFoundError,
     RoadLayerQueryService,
@@ -11,7 +10,6 @@ from backend.app.application.road_layers import (
     RoadRunContext,
     RoadRunSummary,
 )
-from backend.app.application.source_layers import SourceLayerBbox
 
 
 class FakeRoadRepository:
@@ -39,16 +37,6 @@ class FakeRoadRepository:
             working_srid=3857,
             status="running",
         )
-
-    def list_generated_roads(
-        self,
-        *,
-        run_id: uuid.UUID,
-        working_srid: int,
-        bbox: SourceLayerBbox,
-        limit: int,
-    ) -> list[GeneratedRoadFeature]:
-        return []
 
     def list_diagnostic_edges(self, *, run_id: uuid.UUID) -> list[RoadDiagnosticEdge]:
         return [

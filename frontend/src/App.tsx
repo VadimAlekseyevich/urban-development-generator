@@ -916,6 +916,7 @@ function App() {
           <div className="workspace-fold-body">
         <ZoningPanel
           pinnedRunId={mapRunId}
+          onMapRunChange={handleMapRunChange}
           apiBase={API_BASE}
           map={mapReady ? mapRef.current : null}
           projectId={selection.projectId}
@@ -927,6 +928,7 @@ function App() {
           <div className="workspace-fold-body">
         <RoadsPanel
           pinnedRunId={mapRunId}
+          onMapRunChange={handleMapRunChange}
           apiBase={API_BASE}
           map={mapReady ? mapRef.current : null}
           projectId={selection.projectId}
@@ -938,6 +940,7 @@ function App() {
           <div className="workspace-fold-body">
         <BlockParcelsPanel
           pinnedRunId={mapRunId}
+          onMapRunChange={handleMapRunChange}
           apiBase={API_BASE}
           map={mapReady ? mapRef.current : null}
           projectId={selection.projectId}
@@ -949,6 +952,7 @@ function App() {
           <div className="workspace-fold-body">
         <BuildingsPanel
           pinnedRunId={mapRunId}
+          onMapRunChange={handleMapRunChange}
           apiBase={API_BASE}
           map={mapReady ? mapRef.current : null}
           projectId={selection.projectId}
@@ -960,6 +964,7 @@ function App() {
           <div className="workspace-fold-body">
         <DemographyPanel
           pinnedRunId={mapRunId}
+          onMapRunChange={handleMapRunChange}
           apiBase={API_BASE}
           map={mapReady ? mapRef.current : null}
           projectId={selection.projectId}
@@ -971,6 +976,7 @@ function App() {
           <div className="workspace-fold-body">
         <InfrastructurePanel
           pinnedRunId={mapRunId}
+          onMapRunChange={handleMapRunChange}
           apiBase={API_BASE}
           map={mapReady ? mapRef.current : null}
           projectId={selection.projectId}
@@ -982,6 +988,7 @@ function App() {
           <div className="workspace-fold-body">
         <ViolationsPanel
           pinnedRunId={mapRunId}
+          onMapRunChange={handleMapRunChange}
           apiBase={API_BASE}
           map={mapReady ? mapRef.current : null}
           projectId={selection.projectId}

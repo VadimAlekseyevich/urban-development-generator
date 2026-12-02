@@ -86,7 +86,7 @@ def test_canonical_catalog_is_deterministic_bound_and_separates_owner_from_kind(
     assert run is not None
     assert run.owner == _owner(LayerOwnerScope.RUN)
     assert run.definition.source_kind is LayerSourceKind.GENERATED
-    assert f"/road-runs/{RUN_ID}/" in run.path
+    assert run.path.endswith(f"/vector-layers/generated.roads/geojson?run_id={RUN_ID}")
     existing = a.get("run.existing_facilities")
     assert existing is not None
     assert existing.owner.scope is LayerOwnerScope.RUN
@@ -265,10 +265,7 @@ def test_registry_points_only_to_existing_project_scoped_api_routes() -> None:
     )
     modules = (
         "source_layers.py",
-        "zoning.py",
-        "roads.py",
-        "blocks_parcels.py",
-        "buildings.py",
+        "vector_layers.py",
         "demography.py",
         "infrastructure.py",
         "validation.py",
@@ -321,6 +318,13 @@ def test_registry_points_only_to_existing_project_scoped_api_routes() -> None:
             declared_path = declared_path.replace(
                 f"/source-layers/{source_name}/geojson",
                 "/source-layers/{layer}/geojson",
+            )
+        if "/vector-layers/" in declared_path:
+            assert f"/vector-layers/{definition.layer_id}/geojson" in declared_path
+            assert urlsplit(definition.path_template).query == "run_id={run_id}"
+            declared_path = declared_path.replace(
+                f"/vector-layers/{definition.layer_id}/geojson",
+                "/vector-layers/{layer_id}/geojson",
             )
         assert declared_path in declared_get_paths
         if definition.metadata_path_template is not None:

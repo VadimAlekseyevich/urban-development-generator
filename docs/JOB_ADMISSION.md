@@ -2,7 +2,7 @@
 
 All background-job submitters share **one** PostgreSQL-aware admission policy
 before inserting any new Job / JobOutbox state. This protects a single tenant
-project from unlimited queued work, including scenario matrices that would
+project from unlimited queued work that would
 otherwise bypass one-run-at-a-time limits.
 
 ## Resource bounds and owners
@@ -28,15 +28,13 @@ unbounded group.
 
 ## Atomic admission
 
-The four mutation families use `SELECT projects … FOR UPDATE` **before**
+Generation, ingest and export use `SELECT projects … FOR UPDATE` **before**
 querying active jobs or writing new jobs:
 
 - `SqlAlchemyRunControlService.create/retry`
 - `SqlAlchemyIngestSubmissionService.create`
 - `SqlAlchemyGeoJsonExportRepository.create` and
-  `SqlAlchemyGeoPackageExportRepository.create`
-- `SqlAlchemyScenarioBatchStore.create_matrix`, including **all** 3–10
-  child Jobs at once; its project lock is now exclusive.
+  `SqlAlchemyGeoPackageExportRepository.create`.
 
 Job counts come from **only** authoritative `jobs` rows in `queued` or
 `running` status. Terminal cancelled/failed/succeeded jobs release capacity.

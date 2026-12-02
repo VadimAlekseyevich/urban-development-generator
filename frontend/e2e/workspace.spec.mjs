@@ -82,14 +82,6 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
   await page.getByRole('button', { name: 'Закрыть сведения об объекте' }).click()
   await expect(page.getByRole('region', { name: 'Выбранный объект' })).toHaveCount(0)
 
-  const layerLink = new URL(page.url())
-  layerLink.searchParams.set('road_run_id', fixture.run_ids[0])
-  layerLink.searchParams.set('validation_run_id', fixture.failed_run_id)
-  await page.goto(layerLink.toString())
-  await expect(page.locator('.roads-select select')).toHaveValue(fixture.run_ids[0])
-  await expect(page.locator('.violations-panel select')).toHaveValue(fixture.failed_run_id)
-  expect(new URL(page.url()).searchParams.has('map_run_id')).toBe(false)
-
   // Submit a genuine queued generation job; test does not fabricate worker success.
   await page.getByRole('button', { name: 'Генерация' }).click()
   const planning = page.locator('.planning-config')
@@ -198,10 +190,17 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
   await page.locator('[data-map-panel="validation"] > summary').click()
   const validationPanel = page.locator('.violations-panel')
   await expect(validationPanel.locator('select')).toHaveValue(fixture.failed_run_id)
-  await expect(validationPanel.locator('select')).toBeDisabled()
+  await expect(validationPanel.locator('select')).toBeEnabled()
   await expect(validationPanel.locator('.violations-list')).toContainText('roads.disconnected_components')
   await expect(validationPanel).toContainText(fixture.failed_run_id.slice(0, 8))
   expect(new URL(page.url()).searchParams.get('map_run_id')).toBe(fixture.failed_run_id)
+
+  // Selecting a result in one map panel changes the owner of the whole map.
+  await validationPanel.locator('select').selectOption(fixture.run_ids[0])
+  await expect(page.locator('.workspace-context-summary')).toContainText(fixture.run_ids[0].slice(0, 8))
+  await expect(page.locator('.roads-select select')).toHaveValue(fixture.run_ids[0])
+  await expect(page.locator('.buildings-select select')).toHaveValue(fixture.run_ids[0])
+  expect(new URL(page.url()).searchParams.get('map_run_id')).toBe(fixture.run_ids[0])
 
   // Compare two persisted, canonical successful runs without any response mocks.
   await page.getByRole('button', { name: 'Анализ' }).click()

@@ -490,30 +490,15 @@ Optional 0–100m working-CRS `ST_SimplifyPreserveTopology` is applied ONLY
 to the rendered geometry before EPSG:4326 output. The original geometry is
 never mutated or used in a simplified membership test. Non-UUID validation,
 single-feature boundary, and raster suitability keep canonical specialized
-delivery. Legacy APIs remain intact; MVT/cache/registry/export follow in
-later S13 work. See `docs/BOUNDED_VECTOR_API.md`.
+delivery. The generated road, zone, block, parcel and building panels all
+read geometry through the bounded vector endpoint. See `docs/BOUNDED_VECTOR_API.md`.
 
-## Bounded MVT delivery boundary (S13-T03)
+## Database publication boundary
 
-`MvtTileQueryService` binds the same 15 physical LayerCatalog entries to
-an exact project/version or project/run owner. The SQL adapter inherits
-the S13-T02 project-context ownership check and fixed table allowlist.
-PostGIS transforms `ST_TileEnvelope` with explicit clipping margin to the
-persisted geometry SRID for original-geometry GiST && + exact intersection,
-materializes at most limit+1 candidates, and encodes at most limit rows
-with `ST_AsMVTGeom`/ `ST_AsMVT`. A 5-second transaction-local timeout,
-1000-feature cap, 1MiB response cap and zoom 0–16 limit bound work;
-S13-T03 adds no ORM table migration, run recomputation or frontend
-source-registry migration. S13-T04 attaches content-derived, owner/render-
-qualified strong ETags and RFC conditional 304 only for terminal published
-inputs. Active/unpublished reads retain `private, no-store` without ETags;
-`run.existing_facilities` additionally waits for all linked source versions
-to reach `ready`. Migration 0023 seals ready status, published project CRS
-and published dataset-project ownership at the DB boundary. The existing
-row/run/ref guards already protect ready sources and successful generated
-results. Private immutable tile caching never bypasses request authorization
-or bounded re-encoding; shared cache and UI registry are not part of T04.
-See `docs/MVT_TILE_API.md`.
+The coursework UI uses GeoJSON and raster previews. MVT delivery is retired;
+migration 0023 still seals ready dataset status, published project CRS and
+published dataset ownership. Database row/run/ref guards and concurrent
+publication tests remain in place to protect reproducibility.
 
 ## Обязательный конечный продукт
 

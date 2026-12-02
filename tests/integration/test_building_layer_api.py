@@ -190,13 +190,13 @@ def test_building_runs_and_geojson_are_project_scoped() -> None:
     assert counts[str(empty_run_id)] == 0
 
     response = client.get(
-        f"/api/v1/projects/{project_id}/building-runs/{run_id}/buildings/geojson",
-        params={"bbox": "-0.2,51.45,0.0,51.6", "limit": 10},
+        f"/api/v1/projects/{project_id}/vector-layers/generated.buildings/geojson",
+        params={"run_id": str(run_id), "bbox": "-0.2,51.45,0.0,51.6", "limit": 10},
     )
     assert response.status_code == 200
     payload = response.json()
     assert payload["type"] == "FeatureCollection"
-    assert payload["geojson_crs"] == "EPSG:4326"
+    assert payload["presentation_crs"] == "EPSG:4326"
     assert payload["working_srid"] == WORKING_SRID
     assert payload["truncated"] is False
     assert len(payload["features"]) == 1
@@ -216,9 +216,8 @@ def test_building_runs_and_geojson_are_project_scoped() -> None:
     assert properties["attribute_config_version"] == "attrs-v1"
 
     mismatch = client.get(
-        f"/api/v1/projects/{project_id}/building-runs/"
-        f"{other_run_id}/buildings/geojson",
-        params={"bbox": "-0.2,51.45,0.0,51.6"},
+        f"/api/v1/projects/{project_id}/vector-layers/generated.buildings/geojson",
+        params={"run_id": str(other_run_id), "bbox": "-0.2,51.45,0.0,51.6"},
     )
     assert mismatch.status_code == 404
 
@@ -232,8 +231,7 @@ def test_building_geojson_rejects_invalid_bbox() -> None:
     project_id = _create_project("Invalid building bbox")
     run_id = _create_run(project_id=project_id, seed=101)
     response = TestClient(app).get(
-        f"/api/v1/projects/{project_id}/building-runs/"
-        f"{run_id}/buildings/geojson",
-        params={"bbox": "bad"},
+        f"/api/v1/projects/{project_id}/vector-layers/generated.buildings/geojson",
+        params={"run_id": str(run_id), "bbox": "bad"},
     )
     assert response.status_code == 422

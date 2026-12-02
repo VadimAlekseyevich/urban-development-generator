@@ -253,12 +253,6 @@ def test_run_keyset_uses_exact_run_owner_and_derived_read_model_status() -> None
     assert generated.json()["features"][0]["properties"]["road_class"] == "local"
     assert generated.json()["run_id"] == str(run)
     assert generated.json()["dataset_version_id"] is None
-    legacy = client.get(
-        f"/api/v1/projects/{project}/road-runs/{run}/roads/geojson",
-        params={"bbox": BBOX},
-    )
-    assert legacy.status_code == 200, legacy.text
-    assert legacy.json()["features"] == generated.json()["features"]
     assert client.get(
         _url(foreign_project, "generated.roads"), params=road_params,
     ).status_code == 404

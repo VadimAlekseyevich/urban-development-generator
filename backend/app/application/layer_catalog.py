@@ -420,7 +420,7 @@ CANONICAL_LAYER_DEFINITIONS: tuple[LayerDefinition, ...] = (
     ),
     _definition(
         "generated.zones", _RUN, _GENERATED, _POLYGON,
-        _RUN_PATH + "zoning-runs/{run_id}/zones/geojson",
+        _RUN_PATH + "vector-layers/generated.zones/geojson?run_id={run_id}",
         _render("generated.zones", 100, opacity=0.48),
     ),
     _definition(
@@ -430,22 +430,22 @@ CANONICAL_LAYER_DEFINITIONS: tuple[LayerDefinition, ...] = (
     ),
     _definition(
         "generated.blocks", _RUN, _GENERATED, _POLYGON,
-        _RUN_PATH + "block-runs/{run_id}/blocks/geojson",
+        _RUN_PATH + "vector-layers/generated.blocks/geojson?run_id={run_id}",
         _render("generated.blocks", 120, opacity=0.4),
     ),
     _definition(
         "generated.parcels", _RUN, _GENERATED, _POLYGON,
-        _RUN_PATH + "block-runs/{run_id}/parcels/geojson",
+        _RUN_PATH + "vector-layers/generated.parcels/geojson?run_id={run_id}",
         _render("generated.parcels", 130, opacity=0.3),
     ),
     _definition(
         "generated.buildings", _RUN, _GENERATED, _POLYGON,
-        _RUN_PATH + "building-runs/{run_id}/buildings/geojson",
+        _RUN_PATH + "vector-layers/generated.buildings/geojson?run_id={run_id}",
         _render("generated.buildings", 140, opacity=0.8),
     ),
     _definition(
         "generated.roads", _RUN, _GENERATED, _LINE,
-        _RUN_PATH + "road-runs/{run_id}/roads/geojson",
+        _RUN_PATH + "vector-layers/generated.roads/geojson?run_id={run_id}",
         _render("generated.roads", 150),
     ),
     _definition(

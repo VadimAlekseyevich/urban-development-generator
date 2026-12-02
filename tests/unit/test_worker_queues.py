@@ -1,24 +1,12 @@
-"""Queue routing and independent worker role regression gates."""
-
-from __future__ import annotations
+"""Single local worker and persisted logical-route regression gates."""
 
 import pytest
-from pydantic import ValidationError
 
-from backend.app.core.config import Settings, settings
-from worker.queues import LEGACY_QUEUE, REDIS_QUEUES, TASK_QUEUES, queue_for_task
-from worker.settings import (
-    ExportWorkerSettings,
-    GenerationWorkerSettings,
-    IngestWorkerSettings,
-    LegacyWorkerSettings,
-)
+from worker.queues import TASK_QUEUES, WORK_QUEUE, queue_for_task
+from worker.settings import WorkerSettings
 
 
-def test_queues_are_distinct_and_match_authoritative_tasks() -> None:
-    assert set(REDIS_QUEUES) == {"ingest", "generation", "export"}
-    assert len(set(REDIS_QUEUES.values())) == 3
-    assert LEGACY_QUEUE not in REDIS_QUEUES.values()
+def test_all_supported_tasks_share_one_queue_and_worker() -> None:
     assert TASK_QUEUES == {
         "run_ingest": "ingest",
         "run_generation": "generation",
@@ -26,10 +14,17 @@ def test_queues_are_distinct_and_match_authoritative_tasks() -> None:
         "run_geopackage_export": "export",
     }
     for task, logical in TASK_QUEUES.items():
-        assert queue_for_task(task=task, logical_queue=logical) == REDIS_QUEUES[logical]
-        # Existing pending DB rows with the old "default" logical name
-        # use the matching task-owned worker, not an overloaded shared queue.
-        assert queue_for_task(task=task, logical_queue="default") == REDIS_QUEUES[logical]
+        assert queue_for_task(task=task, logical_queue=logical) == WORK_QUEUE
+        assert queue_for_task(task=task, logical_queue="default") == WORK_QUEUE
+    assert {fn.__name__ for fn in WorkerSettings.functions} == (
+        set(TASK_QUEUES) | {"gc_orphan_artifacts"}
+    )
+    assert WorkerSettings.queue_name == WORK_QUEUE
+    assert WorkerSettings.max_jobs == 1
+    assert WorkerSettings.job_timeout == 3600
+    assert "redis_settings" in vars(WorkerSettings)
+    assert len(WorkerSettings.cron_jobs) == 1
+    assert WorkerSettings.cron_jobs[0].name == "cron:gc_orphan_artifacts"
 
 
 @pytest.mark.parametrize(
@@ -46,45 +41,3 @@ def test_queues_are_distinct_and_match_authoritative_tasks() -> None:
 def test_misrouted_or_unknown_tasks_fail_closed(task: str, logical: str) -> None:
     with pytest.raises(ValueError):
         queue_for_task(task=task, logical_queue=logical)
-
-
-def test_worker_roles_register_only_owned_tasks_and_have_independent_limits() -> None:
-    by_role = {
-        "ingest": (IngestWorkerSettings, {"run_ingest"}, settings.worker_ingest_max_jobs),
-        "generation": (
-            GenerationWorkerSettings, {"run_generation"}, settings.worker_generation_max_jobs
-        ),
-        "export": (
-            ExportWorkerSettings,
-            {"run_geojson_export", "run_geopackage_export", "gc_orphan_artifacts"},
-            settings.worker_export_max_jobs,
-        ),
-    }
-    for role, (cls, expected, limit) in by_role.items():
-        assert cls.queue_name == REDIS_QUEUES[role]
-        assert {fn.__name__ for fn in cls.functions} == expected
-        assert cls.max_jobs == limit
-        assert 1 <= cls.max_jobs <= 32
-    assert len(ExportWorkerSettings.cron_jobs) == 1
-    assert ExportWorkerSettings.cron_jobs[0].name == "cron:gc_orphan_artifacts"
-    # ARQ's settings loader reads concrete class attributes. An inherited
-    # Redis DSN silently fell back to localhost in Docker before this gate.
-    for role_class in (
-        IngestWorkerSettings, GenerationWorkerSettings,
-        ExportWorkerSettings, LegacyWorkerSettings,
-    ):
-        assert "redis_settings" in vars(role_class)
-        assert "job_timeout" in vars(role_class)
-        assert role_class.redis_settings == IngestWorkerSettings.redis_settings
-        assert role_class.job_timeout == 60 * 60
-    assert LegacyWorkerSettings.queue_name == LEGACY_QUEUE
-    assert LegacyWorkerSettings.max_jobs == 1
-    legacy_tasks = {fn.__name__ for fn in LegacyWorkerSettings.functions}
-    assert legacy_tasks == set(TASK_QUEUES) | {"gc_orphan_artifacts"}
-
-
-def test_invalid_concurrency_is_rejected_at_startup() -> None:
-    with pytest.raises(ValidationError):
-        Settings(worker_generation_max_jobs=0)
-    with pytest.raises(ValidationError):
-        Settings(worker_export_max_jobs=33)

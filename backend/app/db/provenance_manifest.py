@@ -24,10 +24,7 @@ from backend.app.application.metric_dashboard import (
     MetricDashboardUnavailableError,
 )
 from backend.app.application.provenance_exports import ProvenanceExportDataError
-from backend.app.application.scenario_matrix import (
-    ScenarioConfigVariant,
-    ScenarioMatrixError,
-)
+from backend.app.application.run_config import canonical_run_config
 from backend.app.db.metric_dashboard_query_repository import (
     SqlAlchemyMetricDashboardQueryRepository,
 )
@@ -118,16 +115,14 @@ class SqlAlchemyProvenanceManifestService:
                 if run.commit_sha is None or _COMMIT_SHA.fullmatch(run.commit_sha) is None:
                     raise ProvenanceManifestError("successful run has no valid code commit")
                 try:
-                    config = ScenarioConfigVariant.from_config(
-                        name="provenance", config_json=run.config_json
-                    )
-                except ScenarioMatrixError as exc:
+                    config_json = canonical_run_config(run.config_json)
+                except (TypeError, ValueError) as exc:
                     raise ProvenanceManifestError(
                         "run config is not canonical finite JSON"
                     ) from exc
                 if not run.config_schema_version:
                     raise ProvenanceManifestError("run config schema version is missing")
-                config_bytes = config.canonical_config_json.encode("utf-8")
+                config_bytes = config_json.encode("utf-8")
                 datasets = self._datasets(session, run)
                 stages = self._stages(run)
                 evaluation = self._evaluation(session, run)
@@ -148,7 +143,7 @@ class SqlAlchemyProvenanceManifestService:
                     "config": {
                         "schema_version": run.config_schema_version,
                         "checksum": _checksum(config_bytes),
-                        "value": config.config_json,
+                        "value": json.loads(config_json),
                     },
                     "datasets": datasets,
                     "stages": stages,

@@ -24,7 +24,7 @@ The second inspection follows `alembic upgrade head` and proves:
   migrated database**. It includes actual upload→worker→ready PostGIS ingest,
   run/job/stage persistence and retry/cancel, idempotent outbox dispatch,
   source and generated layer reads, export pathways, geospatial constraints,
-  scenario matrix and protected operational metrics.
+  historical batch admission and protected operational metrics.
 - A final Alembic/schema inspection asserts integration tests did not drift
   the revision. Three small JSON reports are uploaded as
   `fresh-release-migration-evidence` for 14 days. No database dump,

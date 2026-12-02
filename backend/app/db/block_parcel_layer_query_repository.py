@@ -6,17 +6,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.app.application.block_parcel_layers import (
-    BlockParcelFeature,
-    BlockParcelRunContext,
     BlockParcelRunSummary,
 )
-from backend.app.application.source_layers import SourceLayerBbox
 from backend.app.db.layer_queries import (
     project_exists,
-    run_context_row,
     run_summary_rows,
 )
-from backend.app.db.vector_layer_query_repository import SqlAlchemyVectorLayerRepository
 from backend.app.models.generated_entity import GeneratedBlock, GeneratedParcel
 from backend.app.models.generation_run import GenerationRun
 
@@ -64,52 +59,4 @@ class SqlAlchemyBlockParcelLayerQueryRepository:
                 finished_at=row["finished_at"],
             )
             for row in rows
-        ]
-
-    def get_run_context(
-        self,
-        *,
-        project_id: uuid.UUID,
-        run_id: uuid.UUID,
-    ) -> BlockParcelRunContext | None:
-        row = run_context_row(self._session, project_id=project_id, run_id=run_id)
-        if row is None:
-            return None
-        return BlockParcelRunContext(
-            project_id=row["project_id"],
-            run_id=row["id"],
-            working_srid=row["working_srid"],
-            status=row["status"],
-        )
-
-    def list_blocks(
-        self,
-        *,
-        run_id: uuid.UUID,
-        working_srid: int,
-        bbox: SourceLayerBbox,
-        limit: int,
-    ) -> list[BlockParcelFeature]:
-        return [
-            BlockParcelFeature(id=row.id, geometry=row.geometry, properties=row.properties)
-            for row in SqlAlchemyVectorLayerRepository(self._session).list_owned_features(
-                layer_id="generated.blocks", owner_id=run_id, working_srid=working_srid,
-                bbox=bbox, limit=limit,
-            )
-        ]
-
-    def list_parcels(
-        self,
-        *,
-        run_id: uuid.UUID,
-        working_srid: int,
-        bbox: SourceLayerBbox,
-        limit: int,
-    ) -> list[BlockParcelFeature]:
-        return [
-            BlockParcelFeature(id=row.id, geometry=row.geometry, properties=row.properties)
-            for row in SqlAlchemyVectorLayerRepository(self._session).list_owned_features(
-                layer_id="generated.parcels", owner_id=run_id, working_srid=working_srid,
-                bbox=bbox, limit=limit,
-            )
         ]

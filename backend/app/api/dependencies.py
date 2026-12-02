@@ -13,7 +13,6 @@ from backend.app.application.geopackage_exports import GeoPackageExportService
 from backend.app.application.infrastructure_layers import InfrastructureLayerQueryService
 from backend.app.application.metric_dashboard import MetricDashboardQueryService
 from backend.app.application.metrics_csv_exports import MetricCsvExportService
-from backend.app.application.mvt_tiles import MvtTileQueryService
 from backend.app.application.projects import ProjectService
 from backend.app.application.provenance_exports import ProvenanceExportService
 from backend.app.application.road_layers import RoadLayerQueryService
@@ -44,7 +43,6 @@ from backend.app.db.infrastructure_layer_query_repository import (
 from backend.app.db.metric_dashboard_query_repository import (
     SqlAlchemyMetricDashboardQueryRepository,
 )
-from backend.app.db.mvt_tile_query_repository import SqlAlchemyMvtTileRepository
 from backend.app.db.project_repository import SqlAlchemyProjectRepository
 from backend.app.db.provenance_export_repository import SqlAlchemyProvenanceExportRepository
 from backend.app.db.provenance_manifest import SqlAlchemyProvenanceManifestService
@@ -247,15 +245,6 @@ ValidationLayerQueryServiceDep = Annotated[
     Depends(get_validation_layer_query_service),
 ]
 
-
-def get_mvt_tile_query_service(db: DbSession) -> MvtTileQueryService:
-    """Compose bounded PostGIS MVT reads behind exact catalog owner checks."""
-    return MvtTileQueryService(SqlAlchemyMvtTileRepository(db))
-
-
-MvtTileQueryServiceDep = Annotated[
-    MvtTileQueryService, Depends(get_mvt_tile_query_service)
-]
 
 
 def get_vector_layer_query_service(db: DbSession) -> VectorLayerQueryService:

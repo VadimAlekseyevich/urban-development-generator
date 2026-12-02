@@ -56,23 +56,12 @@ class ArqJobEnqueuer:
                 message.payload["dataset_version_id"], field="dataset_version_id"
             )
             args = (job_id, version_id)
-        elif task == "run_geojson_export":
+        elif task in {"run_geojson_export", "run_geopackage_export"}:
             if set(message.payload) != {"task", "job_id"}:
-                raise ValueError("invalid GeoJSON export outbox payload")
+                raise ValueError("invalid export outbox payload")
             job_id = _uuid_str(message.payload["job_id"], field="job_id")
             if job_id != str(message.job_id):
-                raise ValueError(
-                    "GeoJSON export outbox job_id does not match authoritative job"
-                )
-            args = (job_id,)
-        elif task == "run_geopackage_export":
-            if set(message.payload) != {"task", "job_id"}:
-                raise ValueError("invalid GeoPackage export outbox payload")
-            job_id = _uuid_str(message.payload["job_id"], field="job_id")
-            if job_id != str(message.job_id):
-                raise ValueError(
-                    "GeoPackage export outbox job_id does not match authoritative job"
-                )
+                raise ValueError("export outbox job_id does not match authoritative job")
             args = (job_id,)
         else:
             raise ValueError("unsupported outbox task")

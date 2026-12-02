@@ -6,19 +6,16 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.app.application.road_layers import (
-    GeneratedRoadFeature,
     RoadDiagnosticEdge,
     RoadRunContext,
     RoadRunSummary,
 )
-from backend.app.application.source_layers import SourceLayerBbox
 from backend.app.db.geojson import json_object_or_empty
 from backend.app.db.layer_queries import (
     project_exists,
     run_context_row,
     run_summary_rows,
 )
-from backend.app.db.vector_layer_query_repository import SqlAlchemyVectorLayerRepository
 from backend.app.models.generated_entity import GeneratedRoad
 from backend.app.models.generation_run import GenerationRun
 
@@ -91,22 +88,6 @@ class SqlAlchemyRoadLayerQueryRepository:
             working_srid=row["working_srid"],
             status=row["status"],
         )
-
-    def list_generated_roads(
-        self,
-        *,
-        run_id: uuid.UUID,
-        working_srid: int,
-        bbox: SourceLayerBbox,
-        limit: int,
-    ) -> list[GeneratedRoadFeature]:
-        return [
-            GeneratedRoadFeature(id=row.id, geometry=row.geometry, properties=row.properties)
-            for row in SqlAlchemyVectorLayerRepository(self._session).list_owned_features(
-                layer_id="generated.roads", owner_id=run_id, working_srid=working_srid,
-                bbox=bbox, limit=limit,
-            )
-        ]
 
     def list_diagnostic_edges(self, *, run_id: uuid.UUID) -> list[RoadDiagnosticEdge]:
         statement = (

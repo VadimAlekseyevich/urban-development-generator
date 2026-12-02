@@ -14,7 +14,6 @@ from backend.app.api.v1.endpoints import (
     local_demo,
     metric_csv_exports,
     metrics,
-    mvt_tiles,
     projects,
     provenance_exports,
     roads,
@@ -51,5 +50,4 @@ api_router.include_router(suitability.router)
 api_router.include_router(uploads.router)
 api_router.include_router(validation.router)
 api_router.include_router(vector_layers.router)
-api_router.include_router(mvt_tiles.router)
 api_router.include_router(zoning.router)

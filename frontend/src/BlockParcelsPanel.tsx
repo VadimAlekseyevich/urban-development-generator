@@ -1,5 +1,6 @@
 import { resolveMapRunId } from './compareSelection'
 import { useLayerVisibility } from './layerVisibility'
+import { fetchRunViewport } from './layerRegistry'
 import { installCatalogGeoJson, setSourceData } from './mapLayerAdapter'
 import {
   useCallback,
@@ -20,10 +21,9 @@ import {
   textProperty,
   numberProperty,
   type GeoJsonFeature,
-  mapViewportBbox,
+  mapViewportBounds,
   mapGeoJsonFeature,
   type LayerRunSummary,
-  type RunLayerResponse,
 } from './sourceLayers'
 
 const VIEWPORT_LIMIT = 1500
@@ -52,6 +52,7 @@ type BlockParcelsPanelProps = {
   map: MapLibreMap | null
   projectId: string | null
   pinnedRunId: string | null
+  onMapRunChange: (runId: string | null) => void
 }
 
 function ensureLayers(map: MapLibreMap): void {
@@ -131,11 +132,11 @@ export function BlockParcelsPanel({
   map,
   projectId,
   pinnedRunId,
+  onMapRunChange,
 }: BlockParcelsPanelProps) {
   const abortRef = useRef<AbortController | null>(null)
   const [runs, setRuns] = useState<BlockParcelRunSummary[]>([])
-  const [localRunId, setSelectedRunId] = useState('')
-  const selectedRunId = resolveMapRunId(runs, localRunId, pinnedRunId)
+  const selectedRunId = resolveMapRunId(runs, pinnedRunId)
   const [blocksVisible, setBlocksVisible] = useLayerVisibility('generated.blocks')
   const [parcelsVisible, setParcelsVisible] = useLayerVisibility('generated.parcels')
   const [blockCount, setBlockCount] = useState(0)
@@ -207,7 +208,6 @@ export function BlockParcelsPanel({
   useEffect(() => {
     if (!projectId) {
       setRuns([])
-      setSelectedRunId('')
       setSelected(null)
       setBlockCount(0)
       setParcelCount(0)
@@ -235,25 +235,10 @@ export function BlockParcelsPanel({
       .then((nextRuns) => {
         if (controller.signal.aborted) return
         setRuns(nextRuns)
-        const requested =
-          new URLSearchParams(window.location.search).get('block_run_id') ?? ''
-        setSelectedRunId((current) => {
-          if (nextRuns.some((run) => run.id === requested)) return requested
-          if (nextRuns.some((run) => run.id === current)) return current
-          return (
-            nextRuns.find(
-              (run) =>
-                run.generated_block_count > 0 || run.generated_parcel_count > 0,
-            )?.id ??
-            nextRuns[0]?.id ??
-            ''
-          )
-        })
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
         setRuns([])
-        setSelectedRunId('')
         setSelected(null)
         setLoadStatus('error')
         setLoadMessage(error instanceof Error ? error.message : String(error))
@@ -276,7 +261,7 @@ export function BlockParcelsPanel({
     const controller = new AbortController()
     abortRef.current = controller
 
-    const bbox = mapViewportBbox(map)
+    const bounds = mapViewportBounds(map)
 
     if (!blocksVisible && !parcelsVisible) {
       setSourceData(map, BLOCK_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
@@ -298,18 +283,10 @@ export function BlockParcelsPanel({
       let nextParcelsTruncated = false
 
       if (blocksVisible) {
-        const response = await fetch(
-          `${apiBase}/projects/${encodeURIComponent(projectId)}` +
-            `/block-runs/${encodeURIComponent(selectedRunId)}/blocks/geojson` +
-            `?bbox=${encodeURIComponent(bbox)}&limit=${VIEWPORT_LIMIT}`,
-          { signal: controller.signal },
+        const blocks = await fetchRunViewport(
+          apiBase, projectId, selectedRunId, 'generated.blocks', bounds, VIEWPORT_LIMIT,
+          controller.signal,
         )
-        if (!response.ok) {
-          throw new Error(
-            `blocks: HTTP ${response.status} ${await response.text()}`,
-          )
-        }
-        const blocks = (await response.json()) as RunLayerResponse
         if (controller.signal.aborted) return
         setSourceData(map, BLOCK_SOURCE_ID, blocks)
         nextBlockCount = blocks.features.length
@@ -319,18 +296,10 @@ export function BlockParcelsPanel({
       }
 
       if (parcelsVisible) {
-        const response = await fetch(
-          `${apiBase}/projects/${encodeURIComponent(projectId)}` +
-            `/block-runs/${encodeURIComponent(selectedRunId)}/parcels/geojson` +
-            `?bbox=${encodeURIComponent(bbox)}&limit=${VIEWPORT_LIMIT}`,
-          { signal: controller.signal },
+        const parcels = await fetchRunViewport(
+          apiBase, projectId, selectedRunId, 'generated.parcels', bounds, VIEWPORT_LIMIT,
+          controller.signal,
         )
-        if (!response.ok) {
-          throw new Error(
-            `parcels: HTTP ${response.status} ${await response.text()}`,
-          )
-        }
-        const parcels = (await response.json()) as RunLayerResponse
         if (controller.signal.aborted) return
         setSourceData(map, PARCEL_SOURCE_ID, parcels)
         nextParcelCount = parcels.features.length
@@ -374,13 +343,7 @@ export function BlockParcelsPanel({
   }, [loadViewport, map])
 
   function changeRun(event: ChangeEvent<HTMLSelectElement>): void {
-    const runId = event.target.value
-    setSelectedRunId(runId)
-    setSelected(null)
-    const url = new URL(window.location.href)
-    if (runId) url.searchParams.set('block_run_id', runId)
-    else url.searchParams.delete('block_run_id')
-    window.history.replaceState({}, '', url)
+    onMapRunChange(event.target.value || null)
   }
 
   const flags = selected ? validationFlags(selected) : []
@@ -401,10 +364,9 @@ export function BlockParcelsPanel({
         <select
           value={selectedRunId}
           onChange={changeRun}
-          disabled={pinnedRunId !== null || !projectId || runs.length === 0}
+          disabled={!projectId || runs.length === 0}
         >
-          {pinnedRunId !== null && !selectedRunId && <option value="">Нет block/parcel результатов для выбранного run</option>}
-          {runs.length === 0 && <option value="">Нет persisted block/parcel runs</option>}
+          {!selectedRunId && <option value="">{pinnedRunId ? 'Нет результатов для выбранного запуска' : runs.length ? 'Выберите запуск для всей карты' : 'Нет запусков'}</option>}
           {runs.map((run) => (
             <option value={run.id} key={run.id}>
               {formatRun(run)}

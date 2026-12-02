@@ -2,32 +2,6 @@ x-backend-image: &backend-image
   image: ${COMPOSE_PROJECT_NAME}-backend:local
   pull_policy: never
 
-x-worker-defaults: &worker-defaults
-  <<: *backend-image
-  env_file: .env
-  volumes:
-    - ./storage:/app/storage
-  networks:
-    - urban_network
-  depends_on:
-    migrate:
-      condition: service_completed_successfully
-    redis:
-      condition: service_healthy
-  healthcheck:
-    test:
-      [
-        "CMD",
-        "/app/.venv/bin/python",
-        "-c",
-        "from redis import Redis; from backend.app.core.config import settings; c=Redis.from_url(settings.redis_url, socket_connect_timeout=1, socket_timeout=1); c.ping(); c.close()",
-      ]
-    interval: 15s
-    timeout: 15s
-    retries: 8
-    start_period: 60s
-  restart: unless-stopped
-
 services:
   db:
     image: postgis/postgis:16-3.4
@@ -100,22 +74,33 @@ services:
       start_period: 10s
     restart: unless-stopped
 
-  worker-ingest:
-    <<: *worker-defaults
-    command: ["uv", "run", "--no-dev", "arq", "worker.settings.IngestWorkerSettings"]
-
-  worker-generation:
-    <<: *worker-defaults
-    command: ["uv", "run", "--no-dev", "arq", "worker.settings.GenerationWorkerSettings"]
-
-  worker-export:
-    <<: *worker-defaults
-    command: ["uv", "run", "--no-dev", "arq", "worker.settings.ExportWorkerSettings"]
-
-  worker-legacy:
-    <<: *worker-defaults
-    profiles: ["legacy-recovery"]
-    command: ["uv", "run", "--no-dev", "arq", "worker.settings.LegacyWorkerSettings"]
+  worker:
+    <<: *backend-image
+    env_file: .env
+    volumes:
+      - ./storage:/app/storage
+    networks:
+      - urban_network
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "/app/.venv/bin/python",
+          "-c",
+          "from redis import Redis; from backend.app.core.config import settings; c=Redis.from_url(settings.redis_url, socket_connect_timeout=1, socket_timeout=1); c.ping(); c.close()",
+        ]
+      interval: 15s
+      timeout: 15s
+      retries: 8
+      start_period: 60s
+    restart: unless-stopped
+    command: ["uv", "run", "--no-dev", "arq", "worker.settings.WorkerSettings"]
+    stop_grace_period: 60s
 
   dispatcher:
     <<: *backend-image

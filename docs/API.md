@@ -70,7 +70,7 @@ production generation runtime. Для real-data E2E дополнительно �
 S08-T13 добавляет read-only delivery persisted зданий конкретного run:
 
 - `GET /projects/{project_id}/building-runs` — generation runs проекта с количеством generated buildings;
-- `GET /projects/{project_id}/building-runs/{run_id}/buildings/geojson?bbox=west,south,east,north&limit=1500` — bounded viewport GeoJSON.
+- `GET /projects/{project_id}/vector-layers/generated.buildings/geojson?run_id={run_id}&bbox=west,south,east,north&limit=1500` — bounded viewport GeoJSON.
 
 `bbox` задаётся в EPSG:4326, а spatial filtering выполняется в `GenerationRun.working_srid`.
 Ответ возвращается в EPSG:4326 и содержит typed T12 properties: building/source refs,
@@ -192,29 +192,15 @@ supported; single boundary, raster artifact and integer-indexed canonical
 validation report retain specialized APIs. 404 indicates unknown
 catalog/foreign owner, 409 absent published derived run read model, 422
 invalid scope/viewport/policy. Source and successful-run state is never
-mutated. Existing per-layer APIs remain unchanged. See
-`docs/BOUNDED_VECTOR_API.md`.
+mutated. The coursework map reads generated roads, zones, blocks, parcels
+and buildings through this route. Their per-layer GeoJSON endpoints were
+retired; run summaries and road diagnostics still use their own endpoints.
+See `docs/BOUNDED_VECTOR_API.md`.
 
-## Bounded binary MVT tiles (S13-T03)
+## Map transport
 
-`GET /projects/{project_id}/vector-layers/{layer_id}/tiles/{z}/{x}/{y}.mvt`
-requires exactly one canonical `dataset_version_id` or `run_id` scope,
-with `z=0..16`, in-range XYZ and `feature_limit=1..1000` (default 500).
-Output is `application/vnd.mapbox-vector-tile`: a named canonical MVT layer,
-stable source feature UUID string properties, a <=N+1 source candidate
-header and explicit truncation flag. SQL uses owner+id filtering,
-GiST envelope prefilter and exact intersection before bounded geometry
-encoding into EPSG:3857 tiles. Empty tiles are zero bytes, MVT responses
-are capped at 1 MiB (413) with a transaction-local 5s statement timeout.
-Unknown/foreign owners: 404; unpublished derived run models: 409;
-invalid bounds/owner/canonical non-tabular layer: 422. Since S13-T04,
-ready dataset-version and succeeded-run tiles receive a strong SHA-256
-`ETag` and `Cache-Control: private, max-age=31536000, immutable`; an
-exact/weak matching `If-None-Match` (or `*`) receives 304 without a body.
-Active/unpublished inputs get `private, no-store` and no ETag. Run-existing
-facilities additionally require every linked source version to be ready.
-The ready lifecycle, published project CRS and dataset project identity are
-protected by migration `0023_published_tile_inputs`. See `docs/MVT_TILE_API.md`.
+The coursework branch uses bounded GeoJSON and raster previews. The unused
+MVT HTTP endpoint has been retired; publication guards remain in the database.
 
 ## Asynchronous vector export APIs (S13-T07/T08)
 

@@ -1,3 +1,5 @@
+import type { GeoJsonFeatureCollection } from './sourceLayers'
+
 /** Frontend mirror of layer-catalog-v1's 18 logical IDs and owner scopes.
  * This is presentation metadata, never an availability/authorization claim.
  * Backend LayerCatalog and its owner-checked read services remain authoritative.
@@ -42,12 +44,12 @@ export const LAYER_REGISTRY = Object.freeze([
   define({ id: 'source.facilities', ownerScope: 'dataset_version', sourceKind: 'source', geometryKind: 'mixed', deliveryKind: 'bbox_geojson', route: SOURCE_PREFIX + 'facilities/geojson', sourceId: 'source-facilities', zIndex: 40, defaultVisible: false, defaultOpacity: 1, maxFeatures: 5000 }),
   define({ id: 'source.buildings', ownerScope: 'dataset_version', sourceKind: 'source', geometryKind: 'polygon', deliveryKind: 'bbox_geojson', route: SOURCE_PREFIX + 'buildings/geojson', sourceId: 'source-buildings', zIndex: 50, defaultVisible: true, defaultOpacity: 0.8, maxFeatures: 5000 }),
   define({ id: 'source.roads', ownerScope: 'dataset_version', sourceKind: 'source', geometryKind: 'line', deliveryKind: 'bbox_geojson', route: SOURCE_PREFIX + 'roads/geojson', sourceId: 'source-roads', zIndex: 60, defaultVisible: true, defaultOpacity: 1, maxFeatures: 5000 }),
-  define({ id: 'generated.zones', ownerScope: 'run', sourceKind: 'generated', geometryKind: 'polygon', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'zoning-runs/{run_id}/zones/geojson', sourceId: 'zoning-generated-source', zIndex: 100, defaultVisible: true, defaultOpacity: 0.48, maxFeatures: 5000 }),
+  define({ id: 'generated.zones', ownerScope: 'run', sourceKind: 'generated', geometryKind: 'polygon', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'vector-layers/generated.zones/geojson?run_id={run_id}', sourceId: 'zoning-generated-source', zIndex: 100, defaultVisible: true, defaultOpacity: 0.48, maxFeatures: 5000 }),
   define({ id: 'generated.demography', ownerScope: 'run', sourceKind: 'generated', geometryKind: 'polygon', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'demography-runs/{run_id}/blocks/geojson', sourceId: 'demography-blocks-ui-source', zIndex: 110, defaultVisible: false, defaultOpacity: 0.55, maxFeatures: 5000 }),
-  define({ id: 'generated.blocks', ownerScope: 'run', sourceKind: 'generated', geometryKind: 'polygon', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'block-runs/{run_id}/blocks/geojson', sourceId: 'blocks-ui-source', zIndex: 120, defaultVisible: true, defaultOpacity: 0.4, maxFeatures: 5000 }),
-  define({ id: 'generated.parcels', ownerScope: 'run', sourceKind: 'generated', geometryKind: 'polygon', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'block-runs/{run_id}/parcels/geojson', sourceId: 'parcels-ui-source', zIndex: 130, defaultVisible: true, defaultOpacity: 0.3, maxFeatures: 5000 }),
-  define({ id: 'generated.buildings', ownerScope: 'run', sourceKind: 'generated', geometryKind: 'polygon', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'building-runs/{run_id}/buildings/geojson', sourceId: 'generated-buildings-ui-source', zIndex: 140, defaultVisible: true, defaultOpacity: 0.8, maxFeatures: 5000 }),
-  define({ id: 'generated.roads', ownerScope: 'run', sourceKind: 'generated', geometryKind: 'line', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'road-runs/{run_id}/roads/geojson', sourceId: 'roads-ui-generated-source', zIndex: 150, defaultVisible: true, defaultOpacity: 1, maxFeatures: 5000 }),
+  define({ id: 'generated.blocks', ownerScope: 'run', sourceKind: 'generated', geometryKind: 'polygon', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'vector-layers/generated.blocks/geojson?run_id={run_id}', sourceId: 'blocks-ui-source', zIndex: 120, defaultVisible: true, defaultOpacity: 0.4, maxFeatures: 5000 }),
+  define({ id: 'generated.parcels', ownerScope: 'run', sourceKind: 'generated', geometryKind: 'polygon', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'vector-layers/generated.parcels/geojson?run_id={run_id}', sourceId: 'parcels-ui-source', zIndex: 130, defaultVisible: true, defaultOpacity: 0.3, maxFeatures: 5000 }),
+  define({ id: 'generated.buildings', ownerScope: 'run', sourceKind: 'generated', geometryKind: 'polygon', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'vector-layers/generated.buildings/geojson?run_id={run_id}', sourceId: 'generated-buildings-ui-source', zIndex: 140, defaultVisible: true, defaultOpacity: 0.8, maxFeatures: 5000 }),
+  define({ id: 'generated.roads', ownerScope: 'run', sourceKind: 'generated', geometryKind: 'line', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'vector-layers/generated.roads/geojson?run_id={run_id}', sourceId: 'roads-ui-generated-source', zIndex: 150, defaultVisible: true, defaultOpacity: 1, maxFeatures: 5000 }),
   define({ id: 'run.existing_facilities', ownerScope: 'run', sourceKind: 'source', geometryKind: 'mixed', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'infrastructure-runs/{run_id}/facilities/geojson?origin=existing', sourceId: 'infrastructure-ui-source', zIndex: 160, defaultVisible: true, defaultOpacity: 1, maxFeatures: 5000 }),
   define({ id: 'generated.facilities', ownerScope: 'run', sourceKind: 'generated', geometryKind: 'mixed', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'infrastructure-runs/{run_id}/facilities/geojson?origin=generated', sourceId: 'infrastructure-ui-source', zIndex: 170, defaultVisible: true, defaultOpacity: 1, maxFeatures: 5000 }),
   define({ id: 'generated.infrastructure_demand', ownerScope: 'run', sourceKind: 'generated', geometryKind: 'polygon', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'infrastructure-runs/{run_id}/demand/geojson', sourceId: 'infrastructure-demand-ui-source', zIndex: 180, defaultVisible: false, defaultOpacity: 0.55, maxFeatures: 5000 }),
@@ -202,28 +204,15 @@ export function boundedVectorUrl(
   if (after) params.set('after', normalizedUuid(after, 'after') ?? '')
   return `${apiBase.replace(/\/$/, '')}/projects/${encodeURIComponent(instance.owner.projectId!)}/vector-layers/${encodeURIComponent(instance.definition.id)}/geojson?${ownerQuery(instance)}&${params.toString()}`
 }
-export function mvtTileUrl(
-  apiBase: string, instance: LayerInstance,
-  z: number | '{z}', x: number | '{x}', y: number | '{y}',
-  featureLimit = 500,
-): string {
-  requireTableVector(instance)
-  if (!Number.isInteger(featureLimit) || featureLimit < 1 || featureLimit > 1000) {
-    throw new Error('Invalid MVT feature limit')
-  }
-  if (typeof z === 'number' && (!Number.isInteger(z) || z < 0 || z > 16)) {
-    throw new Error('Invalid MVT zoom')
-  }
-  if (typeof z === 'number' && typeof x === 'number' && typeof y === 'number'
-    && (!Number.isInteger(x) || !Number.isInteger(y)
-      || x < 0 || y < 0 || x >= 2 ** z || y >= 2 ** z)) {
-    throw new Error('Invalid MVT XYZ')
-  }
-  if (typeof z === 'number' && (typeof x !== 'number' || typeof y !== 'number')) {
-    throw new Error('Numeric MVT zoom requires numeric x/y')
-  }
-  if (typeof z !== 'number' && (x !== '{x}' || y !== '{y}')) {
-    throw new Error('XYZ tile template must use all placeholders')
-  }
-  return `${apiBase.replace(/\/$/, '')}/projects/${encodeURIComponent(instance.owner.projectId!)}/vector-layers/${encodeURIComponent(instance.definition.id)}/tiles/${z}/${x}/${y}.mvt?${ownerQuery(instance)}&feature_limit=${featureLimit}`
+
+export async function fetchRunViewport(
+  apiBase: string, projectId: string, runId: string, layer: LayerId,
+  bounds: readonly [number, number, number, number], limit: number, signal: AbortSignal,
+): Promise<GeoJsonFeatureCollection & { truncated: boolean }> {
+  const instance = layerInstancesForContext({ projectId, runId })
+    .find((item) => item.definition.id === layer)
+  if (!instance) throw new Error(`У слоя ${layer} нет выбранного запуска`)
+  const response = await fetch(boundedVectorUrl(apiBase, instance, bounds, limit), { signal })
+  if (!response.ok) throw new Error(`${layer}: HTTP ${response.status} ${await response.text()}`)
+  return response.json()
 }

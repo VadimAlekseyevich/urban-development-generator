@@ -2,22 +2,12 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal, Protocol
-
-from backend.app.application.source_layers import (
-    GEOJSON_CRS,
-    SourceLayerBbox,
-    parse_viewport,
-)
+from typing import Protocol
 
 DEFAULT_ROAD_LAYER_LIMIT = 1000
 MAX_ROAD_LAYER_LIMIT = 5000
-
-
-class RoadLayerQueryError(ValueError):
-    """Raised when a generated-road viewport query violates the public contract."""
 
 
 class RoadLayerProjectNotFoundError(LookupError):
@@ -59,27 +49,6 @@ class RoadRunContext:
 
 
 @dataclass(frozen=True, slots=True)
-class GeneratedRoadFeature:
-    id: uuid.UUID
-    geometry: dict[str, object]
-    properties: dict[str, object]
-    type: Literal["Feature"] = field(init=False, default="Feature")
-
-
-@dataclass(frozen=True, slots=True)
-class GeneratedRoadQueryResult:
-    project_id: uuid.UUID
-    run_id: uuid.UUID
-    query_bbox: tuple[float, float, float, float]
-    geojson_crs: Literal["EPSG:4326"]
-    working_srid: int
-    limit: int
-    truncated: bool
-    features: tuple[GeneratedRoadFeature, ...]
-    type: Literal["FeatureCollection"] = field(init=False, default="FeatureCollection")
-
-
-@dataclass(frozen=True, slots=True)
 class RoadDiagnosticEdge:
     road_id: str
     source_node_id: str | None
@@ -118,16 +87,6 @@ class RoadLayerQueryRepository(Protocol):
         project_id: uuid.UUID,
         run_id: uuid.UUID,
     ) -> RoadRunContext | None:
-        ...
-
-    def list_generated_roads(
-        self,
-        *,
-        run_id: uuid.UUID,
-        working_srid: int,
-        bbox: SourceLayerBbox,
-        limit: int,
-    ) -> list[GeneratedRoadFeature]:
         ...
 
     def list_diagnostic_edges(self, *, run_id: uuid.UUID) -> list[RoadDiagnosticEdge]:
@@ -205,38 +164,6 @@ class RoadLayerQueryService:
         if not self._repository.project_exists(project_id=project_id):
             raise RoadLayerProjectNotFoundError(project_id)
         return tuple(self._repository.list_runs(project_id=project_id))
-
-    def get_generated_roads(
-        self,
-        *,
-        project_id: uuid.UUID,
-        run_id: uuid.UUID,
-        bbox_text: str,
-        limit: int = DEFAULT_ROAD_LAYER_LIMIT,
-    ) -> GeneratedRoadQueryResult:
-        bbox = parse_viewport(
-            bbox_text, limit, maximum=MAX_ROAD_LAYER_LIMIT,
-            error_type=RoadLayerQueryError,
-        )
-
-        context = self._require_run(project_id=project_id, run_id=run_id)
-        features = self._repository.list_generated_roads(
-            run_id=run_id,
-            working_srid=context.working_srid,
-            bbox=bbox,
-            limit=limit + 1,
-        )
-        truncated = len(features) > limit
-        return GeneratedRoadQueryResult(
-            project_id=project_id,
-            run_id=run_id,
-            query_bbox=bbox.tuple,
-            geojson_crs=GEOJSON_CRS,
-            working_srid=context.working_srid,
-            limit=limit,
-            truncated=truncated,
-            features=tuple(features[:limit]),
-        )
 
     def get_diagnostics(
         self,

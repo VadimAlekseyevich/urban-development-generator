@@ -14,7 +14,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, cast
 
-from sqlalchemy import Select, Table, case, func, select
+from sqlalchemy import Table, case, func, select
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -119,38 +119,6 @@ _VECTOR_TABLES: dict[str, _VectorTableSpec] = {
         derived_json_key="infrastructure",
     ),
 }
-
-
-def owned_spatial_candidates(
-    *,
-    layer_id: str,
-    owner_id: uuid.UUID,
-    working_bounds: ColumnElement[Any],
-    columns: list[ColumnElement[Any]],
-) -> Select[Any]:
-    """Apply the catalog's ownership and geometry filters before limiting rows."""
-    spec = _VECTOR_TABLES[layer_id]
-    table = spec.table
-    statement = select(*columns)
-    if layer_id == "run.existing_facilities":
-        statement = statement.join(
-            generation_run_dataset_versions,
-            generation_run_dataset_versions.c.dataset_version_id == table.c.dataset_version_id,
-        ).where(generation_run_dataset_versions.c.run_id == owner_id)
-    elif spec.source:
-        statement = statement.where(table.c.dataset_version_id == owner_id)
-    else:
-        statement = statement.where(table.c.run_id == owner_id)
-
-    original = table.c.geometry
-    statement = statement.where(
-        original.op("&&")(working_bounds),
-        func.ST_Intersects(original, working_bounds),
-    )
-    if spec.derived_json_key is not None:
-        payload = table.c.attributes_json.op("->")(spec.derived_json_key)
-        statement = statement.where(func.jsonb_typeof(payload) == "object")
-    return statement
 
 
 def _property_value(value: object) -> object:
@@ -308,10 +276,27 @@ class SqlAlchemyVectorLayerRepository:
             columns.append(table.c.dataset_version_id)
         columns.append(geojson)
 
-        statement = owned_spatial_candidates(
-            layer_id=layer_id, owner_id=owner_id,
-            working_bounds=working_bbox, columns=columns,
+        statement = select(*columns)
+        if spec.source and layer_id != "run.existing_facilities":
+            statement = statement.where(table.c.dataset_version_id == owner_id)
+        elif layer_id == "run.existing_facilities":
+            statement = statement.join(
+                generation_run_dataset_versions,
+                generation_run_dataset_versions.c.dataset_version_id
+                == table.c.dataset_version_id,
+            ).where(generation_run_dataset_versions.c.run_id == owner_id)
+        else:
+            statement = statement.where(table.c.run_id == owner_id)
+        statement = statement.where(
+            original.op("&&")(working_bbox),
+            func.ST_Intersects(original, working_bbox),
         )
+        if spec.derived_json_key is not None:
+            statement = statement.where(
+                func.jsonb_typeof(
+                    table.c.attributes_json.op("->")(spec.derived_json_key),
+                ) == "object"
+            )
         if after is not None:
             statement = statement.where(table.c.id > after)
         statement = statement.order_by(table.c.id).limit(limit)

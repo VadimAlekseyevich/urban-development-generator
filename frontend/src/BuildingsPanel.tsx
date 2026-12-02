@@ -1,5 +1,6 @@
 import { resolveMapRunId } from './compareSelection'
 import { useLayerVisibility } from './layerVisibility'
+import { fetchRunViewport } from './layerRegistry'
 import { installCatalogGeoJson, setSourceData } from './mapLayerAdapter'
 import {
   useCallback,
@@ -21,10 +22,9 @@ import {
   numberProperty,
   type GeoJsonFeature,
   type GeoJsonFeatureCollection,
-  mapViewportBbox,
+  mapViewportBounds,
   mapGeoJsonFeature,
   type LayerRunSummary,
-  type RunLayerResponse,
 } from './sourceLayers'
 
 const VIEWPORT_LIMIT = 1500
@@ -43,6 +43,7 @@ type BuildingsPanelProps = {
   map: MapLibreMap | null
   projectId: string | null
   pinnedRunId: string | null
+  onMapRunChange: (runId: string | null) => void
 }
 
 function ensureLayers(map: MapLibreMap): void {
@@ -66,11 +67,11 @@ export function BuildingsPanel({
   map,
   projectId,
   pinnedRunId,
+  onMapRunChange,
 }: BuildingsPanelProps) {
   const abortRef = useRef<AbortController | null>(null)
   const [runs, setRuns] = useState<BuildingRunSummary[]>([])
-  const [localRunId, setSelectedRunId] = useState('')
-  const selectedRunId = resolveMapRunId(runs, localRunId, pinnedRunId)
+  const selectedRunId = resolveMapRunId(runs, pinnedRunId)
   const [visible, setVisible] = useLayerVisibility('generated.buildings')
   const [count, setCount] = useState(0)
   const [truncated, setTruncated] = useState(false)
@@ -121,7 +122,6 @@ export function BuildingsPanel({
   useEffect(() => {
     abortRef.current?.abort()
     setRuns([])
-    setSelectedRunId('')
     setSelected(null)
     setCount(0)
     setTruncated(false)
@@ -152,15 +152,8 @@ export function BuildingsPanel({
       .then((nextRuns) => {
         if (controller.signal.aborted) return
         setRuns(nextRuns)
-        const preferred =
-          nextRuns.find((run) => run.generated_building_count > 0) ?? nextRuns[0]
-        setSelectedRunId(preferred?.id ?? '')
         setLoadStatus('ready')
-        setLoadMessage(
-          preferred
-            ? `Run ${preferred.id.slice(0, 8)} выбран.`
-            : 'В проекте пока нет generation runs.',
-        )
+        setLoadMessage(nextRuns.length ? 'Выберите запуск для всей карты.' : 'В проекте пока нет generation runs.')
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
@@ -180,20 +173,15 @@ export function BuildingsPanel({
 
     const controller = new AbortController()
     abortRef.current = controller
-    const bbox = mapViewportBbox(map)
+    const bounds = mapViewportBounds(map)
     setLoadStatus('loading')
     setLoadMessage('Загружаю здания для текущего viewport…')
 
-    const url =
-      `${apiBase}/projects/${encodeURIComponent(projectId)}` +
-      `/building-runs/${encodeURIComponent(selectedRunId)}/buildings/geojson` +
-      `?bbox=${encodeURIComponent(bbox)}&limit=${VIEWPORT_LIMIT}`
     try {
-      const response = await fetch(url, { signal: controller.signal })
-      if (!response.ok) {
-        throw new Error(`buildings: HTTP ${response.status} ${await response.text()}`)
-      }
-      const payload = (await response.json()) as RunLayerResponse
+      const payload = await fetchRunViewport(
+        apiBase, projectId, selectedRunId, 'generated.buildings', bounds, VIEWPORT_LIMIT,
+        controller.signal,
+      )
       if (controller.signal.aborted) return
       const collection: GeoJsonFeatureCollection = {
         type: 'FeatureCollection',
@@ -227,8 +215,7 @@ export function BuildingsPanel({
   }, [loadViewport, map, selectedRunId])
 
   function changeRun(event: ChangeEvent<HTMLSelectElement>): void {
-    setSelectedRunId(event.target.value)
-    setSelected(null)
+    onMapRunChange(event.target.value || null)
   }
 
   const properties = selected?.properties ?? {}
@@ -250,9 +237,8 @@ export function BuildingsPanel({
 
       <label className="buildings-select">
         <span>Generation run</span>
-        <select value={selectedRunId} onChange={changeRun} disabled={pinnedRunId !== null || !runs.length}>
-          {pinnedRunId !== null && !selectedRunId && <option value="">Нет building результатов для выбранного run</option>}
-          {!runs.length && <option value="">Нет runs</option>}
+        <select value={selectedRunId} onChange={changeRun} disabled={!runs.length}>
+          {!selectedRunId && <option value="">{pinnedRunId ? 'Нет результатов для выбранного запуска' : runs.length ? 'Выберите запуск для всей карты' : 'Нет запусков'}</option>}
           {runs.map((run) => (
             <option value={run.id} key={run.id}>
               {formatRun(run)}
