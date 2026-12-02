@@ -5,8 +5,9 @@ from collections.abc import Callable
 
 from sqlalchemy.orm import Session
 
-from backend.app.application.geojson_exports import GeoJsonExportJobContext
-from backend.app.application.geopackage_exports import GeoPackageExportJobContext
+from backend.app.application.export_jobs import ExportJobContext
+from backend.app.application.geojson_exports import GeoJsonExportSpec
+from backend.app.application.geopackage_exports import GeoPackageExportSpec
 from backend.app.application.layer_catalog import CANONICAL_LAYER_DEFINITIONS, LayerOwnerScope
 from backend.app.application.vector_layers import VectorLayerQueryService, VectorPage
 from backend.app.db.session import SessionLocal
@@ -30,12 +31,12 @@ class SqlAlchemyExportPageReader:
     def get_page(
         self,
         *,
-        context: GeoJsonExportJobContext | GeoPackageExportJobContext,
+        context: ExportJobContext[GeoJsonExportSpec] | ExportJobContext[GeoPackageExportSpec],
         after: uuid.UUID | None,
         limit: int,
         layer_id: str | None = None,
     ) -> VectorPage:
-        if isinstance(context, GeoJsonExportJobContext):
+        if isinstance(context.spec, GeoJsonExportSpec):
             if layer_id is not None:
                 raise ValueError("GeoJSON export already specifies its layer")
             layer_id = context.spec.layer_id

@@ -8,15 +8,17 @@ from dataclasses import dataclass
 import pytest
 
 from backend.app.adapters import LocalArtifactStore
+from backend.app.application.export_jobs import (
+    ExportClaim,
+    ExportClaimDisposition,
+    ExportJobContext,
+    ExportJobService,
+    ExportRunStatus,
+)
 from backend.app.application.geojson_exports import (
     GEOJSON_EXPORT_CONTENT_TYPE,
-    GeoJsonExportClaim,
-    GeoJsonExportClaimDisposition,
     GeoJsonExportError,
-    GeoJsonExportJobContext,
-    GeoJsonExportJobService,
     GeoJsonExportPipelineResult,
-    GeoJsonExportRunStatus,
     GeoJsonExportSpec,
 )
 from backend.app.application.vector_layers import VectorFeature, VectorPage
@@ -45,8 +47,8 @@ def _spec(**overrides: object) -> GeoJsonExportSpec:
     return GeoJsonExportSpec(**values)  # type: ignore[arg-type]
 
 
-def _context(spec: GeoJsonExportSpec | None = None) -> GeoJsonExportJobContext:
-    return GeoJsonExportJobContext(
+def _context(spec: GeoJsonExportSpec | None = None) -> ExportJobContext[GeoJsonExportSpec]:
+    return ExportJobContext(
         job_id=JOB,
         project_id=PROJECT,
         spec=spec or _spec(),
@@ -71,7 +73,7 @@ class FakePageReader:
     def get_page(
         self,
         *,
-        context: GeoJsonExportJobContext,
+        context: ExportJobContext[GeoJsonExportSpec],
         after: uuid.UUID | None,
         limit: int,
     ) -> VectorPage:
@@ -172,7 +174,7 @@ def test_pipeline_refuses_partial_artifact_when_feature_cap_is_exceeded(tmp_path
 
 @dataclass
 class FakeExecutionRepository:
-    claim_value: GeoJsonExportClaim
+    claim_value: ExportClaim[GeoJsonExportSpec]
     retryable: bool = False
     completed: list[GeoJsonExportPipelineResult] | None = None
     failures: list[Exception] | None = None
@@ -181,20 +183,20 @@ class FakeExecutionRepository:
         self.completed = []
         self.failures = []
 
-    def claim(self, *, job_id: uuid.UUID) -> GeoJsonExportClaim:
+    def claim(self, *, job_id: uuid.UUID) -> ExportClaim[GeoJsonExportSpec]:
         assert job_id == JOB
         return self.claim_value
 
     def complete(
         self,
         *,
-        context: GeoJsonExportJobContext,
+        context: ExportJobContext[GeoJsonExportSpec],
         result: GeoJsonExportPipelineResult,
     ) -> None:
         assert self.completed is not None
         self.completed.append(result)
 
-    def fail(self, *, context: GeoJsonExportJobContext, error) -> bool:
+    def fail(self, *, context: ExportJobContext[GeoJsonExportSpec], error) -> bool:
         assert self.failures is not None
         self.failures.append(error)
         return self.retryable
@@ -205,7 +207,7 @@ class FakePipeline:
         self.outcome = outcome
         self.calls = 0
 
-    def execute(self, context: GeoJsonExportJobContext) -> GeoJsonExportPipelineResult:
+    def execute(self, context: ExportJobContext[GeoJsonExportSpec]) -> GeoJsonExportPipelineResult:
         self.calls += 1
         if isinstance(self.outcome, Exception):
             raise self.outcome
@@ -225,27 +227,30 @@ def test_job_service_persists_success_and_transient_retry(tmp_path) -> None:
     )
     stat = store.promote(temporary)
     pipeline_result = GeoJsonExportPipelineResult(artifact=stat, feature_count=2)
-    claim = GeoJsonExportClaim(
-        disposition=GeoJsonExportClaimDisposition.STARTED,
+    claim = ExportClaim(
+        disposition=ExportClaimDisposition.STARTED,
         attempt_count=1,
         max_attempts=3,
         context=context,
     )
     repository = FakeExecutionRepository(claim)
-    success = GeoJsonExportJobService(
+    success = ExportJobService(
+        format_name="GeoJSON",
         repository=repository,
         pipeline=FakePipeline(pipeline_result),
     ).run(job_id=JOB)
-    assert success.status is GeoJsonExportRunStatus.SUCCEEDED
-    assert success.feature_count == 2
+    assert success.status is ExportRunStatus.SUCCEEDED
+    assert success.output is not None
+    assert success.output.feature_count == 2
     assert repository.completed == [pipeline_result]
 
     retry_repository = FakeExecutionRepository(claim, retryable=True)
-    failed = GeoJsonExportJobService(
+    failed = ExportJobService(
+        format_name="GeoJSON",
         repository=retry_repository,
         pipeline=FakePipeline(TransientError("storage unavailable")),
     ).run(job_id=JOB)
-    assert failed.status is GeoJsonExportRunStatus.FAILED
+    assert failed.status is ExportRunStatus.FAILED
     assert failed.retryable is True
     assert retry_repository.failures is not None
     assert isinstance(retry_repository.failures[0], TransientError)

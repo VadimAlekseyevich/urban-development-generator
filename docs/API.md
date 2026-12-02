@@ -205,6 +205,9 @@ MVT HTTP endpoint has been retired; publication guards remain in the database.
 
 ## Asynchronous vector export APIs (S13-T07/T08)
 
+Both formats share job admission, retries, status reads and streaming downloads.
+Each writer applies the limits and layer selection for its file format.
+
 Single-layer GeoJSON:
 
 - `POST /projects/{project_id}/exports/geojson`;

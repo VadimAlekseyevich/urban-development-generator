@@ -9,15 +9,17 @@ import pyogrio
 import pytest
 
 from backend.app.adapters import LocalArtifactStore
+from backend.app.application.export_jobs import (
+    ExportClaim,
+    ExportClaimDisposition,
+    ExportJobContext,
+    ExportJobService,
+    ExportRunStatus,
+)
 from backend.app.application.geopackage_exports import (
     GEOPACKAGE_EXPORT_CONTENT_TYPE,
-    GeoPackageExportClaim,
-    GeoPackageExportClaimDisposition,
     GeoPackageExportError,
-    GeoPackageExportJobContext,
-    GeoPackageExportJobService,
     GeoPackageExportPipelineResult,
-    GeoPackageExportRunStatus,
     GeoPackageExportSpec,
     GeoPackageLayerCount,
 )
@@ -48,8 +50,8 @@ def _spec(**overrides: object) -> GeoPackageExportSpec:
     return GeoPackageExportSpec(**values)  # type: ignore[arg-type]
 
 
-def _context(spec: GeoPackageExportSpec | None = None) -> GeoPackageExportJobContext:
-    return GeoPackageExportJobContext(
+def _context(spec: GeoPackageExportSpec | None = None) -> ExportJobContext[GeoPackageExportSpec]:
+    return ExportJobContext(
         job_id=JOB,
         project_id=PROJECT,
         spec=spec or _spec(),
@@ -74,7 +76,7 @@ class FakePageReader:
     def get_page(
         self,
         *,
-        context: GeoPackageExportJobContext,
+        context: ExportJobContext[GeoPackageExportSpec],
         layer_id: str,
         after: uuid.UUID | None,
         limit: int,
@@ -224,7 +226,7 @@ def test_pipeline_keeps_empty_selected_layer_and_rejects_cap_overflow(tmp_path) 
 
 @dataclass
 class FakeExecutionRepository:
-    claim_value: GeoPackageExportClaim
+    claim_value: ExportClaim[GeoPackageExportSpec]
     retryable: bool = False
     completed: list[GeoPackageExportPipelineResult] | None = None
     failures: list[Exception] | None = None
@@ -233,20 +235,20 @@ class FakeExecutionRepository:
         self.completed = []
         self.failures = []
 
-    def claim(self, *, job_id: uuid.UUID) -> GeoPackageExportClaim:
+    def claim(self, *, job_id: uuid.UUID) -> ExportClaim[GeoPackageExportSpec]:
         assert job_id == JOB
         return self.claim_value
 
     def complete(
         self,
         *,
-        context: GeoPackageExportJobContext,
+        context: ExportJobContext[GeoPackageExportSpec],
         result: GeoPackageExportPipelineResult,
     ) -> None:
         assert self.completed is not None
         self.completed.append(result)
 
-    def fail(self, *, context: GeoPackageExportJobContext, error) -> bool:
+    def fail(self, *, context: ExportJobContext[GeoPackageExportSpec], error) -> bool:
         assert self.failures is not None
         self.failures.append(error)
         return self.retryable
@@ -258,7 +260,7 @@ class FakePipeline:
 
     def execute(
         self,
-        context: GeoPackageExportJobContext,
+        context: ExportJobContext[GeoPackageExportSpec],
     ) -> GeoPackageExportPipelineResult:
         if isinstance(self.outcome, Exception):
             raise self.outcome
@@ -283,27 +285,30 @@ def test_job_service_persists_success_and_transient_retry() -> None:
             GeoPackageLayerCount("source.roads", 2),
         ),
     )
-    claim = GeoPackageExportClaim(
-        disposition=GeoPackageExportClaimDisposition.STARTED,
+    claim = ExportClaim(
+        disposition=ExportClaimDisposition.STARTED,
         attempt_count=1,
         max_attempts=3,
         context=context,
     )
     repository = FakeExecutionRepository(claim)
-    success = GeoPackageExportJobService(
+    success = ExportJobService(
+        format_name="GeoPackage",
         repository=repository,
         pipeline=FakePipeline(pipeline_result),
     ).run(job_id=JOB)
-    assert success.status is GeoPackageExportRunStatus.SUCCEEDED
-    assert success.total_feature_count == 3
+    assert success.status is ExportRunStatus.SUCCEEDED
+    assert success.output is not None
+    assert success.output.total_feature_count == 3
     assert repository.completed == [pipeline_result]
 
     retry_repository = FakeExecutionRepository(claim, retryable=True)
-    failed = GeoPackageExportJobService(
+    failed = ExportJobService(
+        format_name="GeoPackage",
         repository=retry_repository,
         pipeline=FakePipeline(TransientError("storage unavailable")),
     ).run(job_id=JOB)
-    assert failed.status is GeoPackageExportRunStatus.FAILED
+    assert failed.status is ExportRunStatus.FAILED
     assert failed.retryable is True
     assert retry_repository.failures is not None
     assert isinstance(retry_repository.failures[0], TransientError)

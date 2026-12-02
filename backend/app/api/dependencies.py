@@ -6,8 +6,6 @@ from sqlalchemy.orm import Session
 from backend.app.adapters import get_runtime_artifact_store
 from backend.app.application.dataset_versions import DatasetVersionQueryService
 from backend.app.application.demography_layers import DemographyLayerQueryService
-from backend.app.application.geojson_exports import GeoJsonExportService
-from backend.app.application.geopackage_exports import GeoPackageExportService
 from backend.app.application.infrastructure_layers import InfrastructureLayerQueryService
 from backend.app.application.metric_dashboard import MetricDashboardQueryService
 from backend.app.application.metrics_csv_exports import MetricCsvExportService
@@ -258,23 +256,21 @@ SuitabilityLayerServiceDep = Annotated[
 ]
 
 
-def get_geojson_export_service() -> GeoJsonExportService:
+def get_geojson_export_repository() -> SqlAlchemyGeoJsonExportRepository:
     """Compose DB-outbox-backed GeoJSON export creation and status reads."""
-    return GeoJsonExportService(SqlAlchemyGeoJsonExportRepository())
+    return SqlAlchemyGeoJsonExportRepository()
 
 
-GeoJsonExportServiceDep = Annotated[
-    GeoJsonExportService,
-    Depends(get_geojson_export_service),
+GeoJsonExportRepositoryDep = Annotated[
+    SqlAlchemyGeoJsonExportRepository, Depends(get_geojson_export_repository),
 ]
 
 
-def get_geopackage_export_service() -> GeoPackageExportService:
+def get_geopackage_export_repository() -> SqlAlchemyGeoPackageExportRepository:
     """Compose DB-outbox-backed GeoPackage export creation and status reads."""
-    return GeoPackageExportService(SqlAlchemyGeoPackageExportRepository())
+    return SqlAlchemyGeoPackageExportRepository()
 
 
-GeoPackageExportServiceDep = Annotated[
-    GeoPackageExportService,
-    Depends(get_geopackage_export_service),
+GeoPackageExportRepositoryDep = Annotated[
+    SqlAlchemyGeoPackageExportRepository, Depends(get_geopackage_export_repository),
 ]

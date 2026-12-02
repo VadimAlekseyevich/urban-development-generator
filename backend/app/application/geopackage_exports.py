@@ -6,16 +6,14 @@ import math
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
-from enum import StrEnum
-from typing import Protocol
 
+from backend.app.application.export_jobs import ExportArtifactSnapshot
 from backend.app.application.layer_catalog import (
     CANONICAL_LAYER_DEFINITIONS,
     LayerDeliveryKind,
     LayerOwnerScope,
 )
-from core.urban_generator.domain import ArtifactRef, ArtifactStat
-from core.urban_generator.domain.errors import TransientError, UrbanGeneratorError
+from core.urban_generator.domain import ArtifactStat
 
 GEOPACKAGE_EXPORT_SCHEMA_VERSION = "geopackage-export-v1"
 GEOPACKAGE_EXPORT_JOB_TYPE = "geopackage_export"
@@ -173,15 +171,6 @@ class GeoPackageLayerCount:
 
 
 @dataclass(frozen=True, slots=True)
-class GeoPackageExportArtifactSnapshot:
-    artifact_id: uuid.UUID
-    filename: str
-    size_bytes: int
-    checksum: str
-    content_type: str
-
-
-@dataclass(frozen=True, slots=True)
 class GeoPackageExportSnapshot:
     job_id: uuid.UUID
     project_id: uuid.UUID
@@ -194,7 +183,7 @@ class GeoPackageExportSnapshot:
     bbox: tuple[float, float, float, float]
     max_features_per_layer: int
     max_total_features: int
-    artifact: GeoPackageExportArtifactSnapshot | None
+    artifact: ExportArtifactSnapshot | None
     layer_counts: tuple[GeoPackageLayerCount, ...] | None
     error_class: str | None
     error_code: str | None
@@ -210,89 +199,6 @@ class GeoPackageExportSnapshot:
         return sum(value.feature_count for value in self.layer_counts)
 
 
-class GeoPackageExportRepository(Protocol):
-    def create(
-        self,
-        *,
-        project_id: uuid.UUID,
-        spec: GeoPackageExportSpec,
-    ) -> GeoPackageExportSnapshot: ...
-
-    def get(
-        self,
-        *,
-        project_id: uuid.UUID,
-        job_id: uuid.UUID,
-    ) -> GeoPackageExportSnapshot: ...
-
-    def ready_artifact_ref(
-        self,
-        *,
-        project_id: uuid.UUID,
-        job_id: uuid.UUID,
-    ) -> tuple[ArtifactRef, str, int]: ...
-
-
-class GeoPackageExportService:
-    """HTTP-facing multi-layer export creation/read contract."""
-
-    def __init__(self, repository: GeoPackageExportRepository) -> None:
-        self._repository = repository
-
-    def create(
-        self,
-        *,
-        project_id: uuid.UUID,
-        spec: GeoPackageExportSpec,
-    ) -> GeoPackageExportSnapshot:
-        if not isinstance(project_id, uuid.UUID):
-            raise TypeError("project_id must be UUID")
-        return self._repository.create(project_id=project_id, spec=spec)
-
-    def get(
-        self,
-        *,
-        project_id: uuid.UUID,
-        job_id: uuid.UUID,
-    ) -> GeoPackageExportSnapshot:
-        return self._repository.get(project_id=project_id, job_id=job_id)
-
-    def ready_artifact_ref(
-        self,
-        *,
-        project_id: uuid.UUID,
-        job_id: uuid.UUID,
-    ) -> tuple[ArtifactRef, str, int]:
-        return self._repository.ready_artifact_ref(
-            project_id=project_id,
-            job_id=job_id,
-        )
-
-
-class GeoPackageExportClaimDisposition(StrEnum):
-    STARTED = "started"
-    ALREADY_SUCCEEDED = "already_succeeded"
-    IN_PROGRESS = "in_progress"
-    EXHAUSTED = "exhausted"
-
-
-@dataclass(frozen=True, slots=True)
-class GeoPackageExportJobContext:
-    job_id: uuid.UUID
-    project_id: uuid.UUID
-    spec: GeoPackageExportSpec
-    attempt_count: int
-    max_attempts: int
-
-
-@dataclass(frozen=True, slots=True)
-class GeoPackageExportClaim:
-    disposition: GeoPackageExportClaimDisposition
-    attempt_count: int
-    max_attempts: int
-    context: GeoPackageExportJobContext | None = None
-
-
 @dataclass(frozen=True, slots=True)
 class GeoPackageExportPipelineResult:
     artifact: ArtifactStat
@@ -301,131 +207,6 @@ class GeoPackageExportPipelineResult:
     @property
     def total_feature_count(self) -> int:
         return sum(value.feature_count for value in self.layer_counts)
-
-
-class GeoPackageExportExecutionRepository(Protocol):
-    def claim(self, *, job_id: uuid.UUID) -> GeoPackageExportClaim: ...
-
-    def complete(
-        self,
-        *,
-        context: GeoPackageExportJobContext,
-        result: GeoPackageExportPipelineResult,
-    ) -> None: ...
-
-    def fail(
-        self,
-        *,
-        context: GeoPackageExportJobContext,
-        error: UrbanGeneratorError,
-    ) -> bool: ...
-
-
-class GeoPackageExportPipeline(Protocol):
-    def execute(
-        self,
-        context: GeoPackageExportJobContext,
-    ) -> GeoPackageExportPipelineResult: ...
-
-
-class GeoPackageExportRunStatus(StrEnum):
-    SUCCEEDED = "succeeded"
-    ALREADY_SUCCEEDED = "already_succeeded"
-    IN_PROGRESS = "in_progress"
-    EXHAUSTED = "exhausted"
-    FAILED = "failed"
-
-
-@dataclass(frozen=True, slots=True)
-class GeoPackageExportRunResult:
-    job_id: uuid.UUID
-    status: GeoPackageExportRunStatus
-    attempt_count: int
-    max_attempts: int
-    retryable: bool = False
-    layer_counts: tuple[GeoPackageLayerCount, ...] | None = None
-
-    @property
-    def total_feature_count(self) -> int | None:
-        if self.layer_counts is None:
-            return None
-        return sum(value.feature_count for value in self.layer_counts)
-
-
-class GeoPackageExportJobService:
-    """Execute one retry-safe GeoPackage export attempt outside HTTP."""
-
-    def __init__(
-        self,
-        *,
-        repository: GeoPackageExportExecutionRepository,
-        pipeline: GeoPackageExportPipeline,
-    ) -> None:
-        self._repository = repository
-        self._pipeline = pipeline
-
-    def run(self, *, job_id: uuid.UUID) -> GeoPackageExportRunResult:
-        claim = self._repository.claim(job_id=job_id)
-        if claim.disposition is GeoPackageExportClaimDisposition.ALREADY_SUCCEEDED:
-            return GeoPackageExportRunResult(
-                job_id=job_id,
-                status=GeoPackageExportRunStatus.ALREADY_SUCCEEDED,
-                attempt_count=claim.attempt_count,
-                max_attempts=claim.max_attempts,
-            )
-        if claim.disposition is GeoPackageExportClaimDisposition.IN_PROGRESS:
-            return GeoPackageExportRunResult(
-                job_id=job_id,
-                status=GeoPackageExportRunStatus.IN_PROGRESS,
-                attempt_count=claim.attempt_count,
-                max_attempts=claim.max_attempts,
-            )
-        if claim.disposition is GeoPackageExportClaimDisposition.EXHAUSTED:
-            return GeoPackageExportRunResult(
-                job_id=job_id,
-                status=GeoPackageExportRunStatus.EXHAUSTED,
-                attempt_count=claim.attempt_count,
-                max_attempts=claim.max_attempts,
-            )
-
-        context = claim.context
-        if context is None:
-            raise RuntimeError("started export claim must include context")
-        try:
-            result = self._pipeline.execute(context)
-            self._repository.complete(context=context, result=result)
-        except UrbanGeneratorError as caught_error:
-            retryable = self._repository.fail(context=context, error=caught_error)
-            return GeoPackageExportRunResult(
-                job_id=job_id,
-                status=GeoPackageExportRunStatus.FAILED,
-                attempt_count=context.attempt_count,
-                max_attempts=context.max_attempts,
-                retryable=retryable,
-            )
-        except Exception as exc:
-            unexpected_error = TransientError(
-                "GeoPackage export failed unexpectedly",
-                details={"exception_type": type(exc).__name__},
-            )
-            retryable = self._repository.fail(
-                context=context,
-                error=unexpected_error,
-            )
-            return GeoPackageExportRunResult(
-                job_id=job_id,
-                status=GeoPackageExportRunStatus.FAILED,
-                attempt_count=context.attempt_count,
-                max_attempts=context.max_attempts,
-                retryable=retryable,
-            )
-        return GeoPackageExportRunResult(
-            job_id=job_id,
-            status=GeoPackageExportRunStatus.SUCCEEDED,
-            attempt_count=context.attempt_count,
-            max_attempts=context.max_attempts,
-            layer_counts=result.layer_counts,
-        )
 
 
 def geopackage_export_filename(job_id: uuid.UUID) -> str:
