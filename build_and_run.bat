@@ -27,13 +27,13 @@ for /f "delims=" %%G in ('git branch --show-current 2^>nul') do set "CURRENT_BRA
 if not defined CURRENT_BRANCH set "CURRENT_BRANCH=(detached HEAD or unknown)"
 echo Git branch: %CURRENT_BRANCH%
 if /i not "%~1"=="--no-update" (
-    if not "%CURRENT_BRANCH%"=="simplify/coursework" (
-        echo Automatic update requires the simplify/coursework branch. Run git branch --show-current to verify.
+    if not "%CURRENT_BRANCH%"=="main" (
+        echo Automatic update requires the main branch. Run git switch main first.
         echo For local development use build_and_run.bat --no-update.
         goto :failed
     )
     echo [1/4] Updating project from GitHub...
-    git pull --ff-only origin simplify/coursework
+    git pull --ff-only origin main
     if errorlevel 1 (
         echo Update failed. Local changes were not reset. Resolve the Git error before building.
         pause
@@ -57,7 +57,7 @@ if not exist ".env" (
 
 echo Build revision: %GENERATION_BUILD_REVISION%
 echo [3/4] Building images and starting services...
-rem Stop all old queue producers/consumers, including orphan services from main.
+rem Stop old queue producers/consumers, including orphan services from previous releases.
 rem Compose ps is project-scoped and includes orphans; DB/storage stay intact.
 for /f "tokens=1,2" %%C in ('docker compose ps -a --orphans --format "{{.ID}} {{.Service}}"') do (
     for %%S in (dispatcher worker worker-ingest worker-generation worker-export worker-legacy worker-analysis) do (

@@ -150,7 +150,7 @@ export function ComparePanel({
     <section className="panel compare-panel" aria-label="Сравнение сценариев">
       <div className="section-heading section-heading-row">
         <div>
-          <p className="section-kicker">S12 · Compare</p>
+          <p className="section-kicker">Сравнение результатов</p>
           <h2>Сравнить сценарии</h2>
         </div>
         <span className="badge">{selectedIds.length}/{MAX_COMPARE_RUNS}</span>
@@ -160,7 +160,7 @@ export function ComparePanel({
         Первый в списке — базовый; расчёт не запускает GIS повторно.
       </p>
       <div className="compare-heading">
-        <strong>Запуски с evaluation</strong>
+        <strong>Запуски с рассчитанными показателями</strong>
         <button className="button" type="button" onClick={() => {
           onMapRunChange(null)
           setRefreshKey((value) => value + 1)
@@ -168,10 +168,10 @@ export function ComparePanel({
       </div>
       {listLoading && <p role="status" className="helper-text">Загружаю запуски…</p>}
       {truncated && <p className="warning-text">
-        Показаны до 100 последних запусков с evaluation — список ограничен API.
+        Показаны до 100 последних запусков с рассчитанными показателями.
       </p>}
       {runs.length === 0 && !listLoading && <p className="helper-text">
-        Для проекта пока нет доступных успешных запусков с evaluation.
+        Для проекта пока нет успешных запусков с рассчитанными показателями.
       </p>}
       <div className="compare-options" role="group" aria-label="Выбор запусков">
         {runs.map((run) => {
@@ -213,11 +213,11 @@ export function ComparePanel({
             {exporting ? 'Готовлю CSV…' : 'Скачать CSV сравнения'}
           </button>
           <p className="helper-text">
-            Baseline {runLabel(comparison.baseline_run_id)} ·
+            Базовый запуск {runLabel(comparison.baseline_run_id)} ·
             общий рабочий SRID {comparison.runs[0]?.working_srid} ·
             {comparison.scores_comparable
-              ? ' политики score совпадают'
-              : ' политики score отличаются: ранги и Δ score недоступны'}
+              ? ' методики итоговой оценки совпадают'
+              : ' методики оценки отличаются: ранги и разница итоговых оценок недоступны'}
           </p>
           <h3>Запуск на карте</h3>
           <div className="compare-map-switch" role="group" aria-label="Отображаемый запуск">
@@ -230,13 +230,13 @@ export function ComparePanel({
             ))}
           </div>
           <p className="helper-text">
-            Выбранный run применяется ко всем generated/validation слоям карты.
-            Если слой не опубликован для run, он остаётся пустым — данные соседнего run не подставляются.
-            Исходные слои берутся из выбранной DatasetVersion: для разных входных версий сверяйте provenance.
+            Выбранный запуск применяется ко всем сгенерированным слоям и слоям проверки.
+            Если слой не опубликован для запуска, он остаётся пустым.
+            Исходные слои берутся из выбранной версии данных; при сравнении разных входов проверяйте манифесты.
           </p>
           <div className="compare-table-wrap">
             <table className="compare-table">
-              <caption>Persisted score и нарушения ограничений</caption>
+              <caption>Итоговая оценка и нарушения ограничений</caption>
               <thead><tr><th scope="col">Показатель</th>
                 {comparison.runs.map((run) => <th scope="col" key={run.run_id}>
                   {runLabel(run.run_id)}{run.run_id === comparison.baseline_run_id ? ' (база)' : ''}
@@ -265,7 +265,7 @@ export function ComparePanel({
           </div>
           <div className="compare-table-wrap">
             <table className="compare-table">
-              <caption>Канонические сохранённые raw metrics</caption>
+              <caption>Сохранённые исходные показатели</caption>
               <thead><tr><th scope="col">Метрика · единица / направление</th>
                 {comparison.runs.map((run) => <th scope="col" key={run.run_id}>
                   {runLabel(run.run_id)}

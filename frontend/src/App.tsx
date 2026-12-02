@@ -882,7 +882,7 @@ function App() {
         <section className="panel inspector-panel">
           <div className="section-heading">
             <div>
-              <p className="section-kicker">Inspector</p>
+              <p className="section-kicker">Свойства объекта</p>
               <h2>
                 {selected
                   ? selected.title

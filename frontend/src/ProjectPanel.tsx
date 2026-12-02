@@ -64,7 +64,7 @@ export function ProjectPanel({ apiBase, selectedProjectId, onProjectSelect }: Pr
   return (
     <section className="panel" aria-label="Проекты">
       <div className="section-heading">
-        <p className="section-kicker">Workspace · Projects</p>
+        <p className="section-kicker">Территория исследования</p>
         <h2>Проекты</h2>
       </div>
       <p className="helper-text">
