@@ -1,12 +1,9 @@
 import { resolveMapRunId } from './compareSelection'
 import { useLayerVisibility } from './layerVisibility'
-import { fetchRunViewport } from './layerRegistry'
-import { installCatalogGeoJson, setSourceData } from './mapLayerAdapter'
+import { useRunViewport } from './useRunViewport'
 import {
-  useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ChangeEvent,
 } from 'react'
@@ -16,25 +13,20 @@ import type {
 } from 'maplibre-gl'
 
 import {
-  EMPTY_FEATURE_COLLECTION,
   printableProperty,
   textProperty,
   numberProperty,
   type GeoJsonFeature,
-  mapViewportBounds,
   mapGeoJsonFeature,
   type MapRunSummary,
 } from './sourceLayers'
 
 const VIEWPORT_LIMIT = 1500
-const BLOCK_SOURCE_ID = 'blocks-ui-source'
-const PARCEL_SOURCE_ID = 'parcels-ui-source'
 const BLOCK_FILL_ID = 'blocks-ui-fill'
 const BLOCK_LINE_ID = 'blocks-ui-line'
 const PARCEL_FILL_ID = 'parcels-ui-fill'
 const PARCEL_LINE_ID = 'parcels-ui-line'
 
-type LoadStatus = 'idle' | 'loading' | 'ready' | 'error'
 type FeatureKind = 'block' | 'parcel'
 
 type SelectedFeature = {
@@ -49,11 +41,6 @@ type BlockParcelsPanelProps = {
   pinnedRunId: string | null
   runs: readonly MapRunSummary[]
   onMapRunChange: (runId: string | null) => void
-}
-
-function ensureLayers(map: MapLibreMap): void {
-  installCatalogGeoJson(map, 'generated.blocks')
-  installCatalogGeoJson(map, 'generated.parcels')
 }
 
 function formatRun(run: MapRunSummary): string {
@@ -131,51 +118,37 @@ export function BlockParcelsPanel({
   runs,
   onMapRunChange,
 }: BlockParcelsPanelProps) {
-  const abortRef = useRef<AbortController | null>(null)
   const selectedRunId = resolveMapRunId(runs, pinnedRunId)
   const [blocksVisible, setBlocksVisible] = useLayerVisibility('generated.blocks')
   const [parcelsVisible, setParcelsVisible] = useLayerVisibility('generated.parcels')
-  const [blockCount, setBlockCount] = useState(0)
-  const [parcelCount, setParcelCount] = useState(0)
-  const [blocksTruncated, setBlocksTruncated] = useState(false)
-  const [parcelsTruncated, setParcelsTruncated] = useState(false)
   const [selected, setSelected] = useState<SelectedFeature | null>(null)
-  const [loadStatus, setLoadStatus] = useState<LoadStatus>('idle')
-  const [loadMessage, setLoadMessage] = useState('Выберите контекст проекта.')
 
   const selectedRun = useMemo(
     () => runs.find((run) => run.id === selectedRunId) ?? null,
     [runs, selectedRunId],
   )
 
-  useEffect(() => {
-    abortRef.current?.abort()
-    setSelected(null)
-    if (!map) return
-    setSourceData(map, BLOCK_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
-    setSourceData(map, PARCEL_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
-  }, [map, pinnedRunId])
+  const blocks = useRunViewport({
+    apiBase, map, projectId, runId: selectedRunId, layer: 'generated.blocks',
+    visible: blocksVisible, limit: VIEWPORT_LIMIT,
+  })
+  const parcels = useRunViewport({
+    apiBase, map, projectId, runId: selectedRunId, layer: 'generated.parcels',
+    visible: parcelsVisible, limit: VIEWPORT_LIMIT,
+  })
+  const { count: blockCount, truncated: blocksTruncated } = blocks
+  const { count: parcelCount, truncated: parcelsTruncated } = parcels
+  const error = [blocks, parcels].find(layer => layer.loadStatus === 'error')
+  const loading = [blocks, parcels].some(layer => layer.loadStatus === 'loading')
+  const loadStatus = error ? 'error' : loading ? 'loading' : selectedRunId ? 'ready' : 'idle'
+  const loadMessage = error?.loadMessage ?? (loading
+    ? 'Загружаю blocks/parcels для текущего viewport…'
+    : !projectId ? 'Выберите контекст проекта.'
+    : !selectedRunId ? 'Нет persisted block/parcel run.'
+    : !blocksVisible && !parcelsVisible ? 'Blocks и parcels скрыты.'
+    : `Viewport: blocks ${blockCount}, parcels ${parcelCount}.`)
 
-  useEffect(() => {
-    if (!map) return
-    ensureLayers(map)
-  }, [map])
-
-  useEffect(() => {
-    if (!map) return
-    ensureLayers(map)
-    for (const id of [BLOCK_FILL_ID, BLOCK_LINE_ID]) {
-      map.setLayoutProperty(id, 'visibility', blocksVisible ? 'visible' : 'none')
-    }
-  }, [blocksVisible, map])
-
-  useEffect(() => {
-    if (!map) return
-    ensureLayers(map)
-    for (const id of [PARCEL_FILL_ID, PARCEL_LINE_ID]) {
-      map.setLayoutProperty(id, 'visibility', parcelsVisible ? 'visible' : 'none')
-    }
-  }, [map, parcelsVisible])
+  useEffect(() => setSelected(null), [map, projectId, selectedRunId])
 
   useEffect(() => {
     if (!map) return
@@ -200,108 +173,6 @@ export function BlockParcelsPanel({
       map.off('click', handleClick)
     }
   }, [blocksVisible, map, parcelsVisible])
-
-  useEffect(() => {
-    setBlockCount(0)
-    setParcelCount(0)
-    setBlocksTruncated(false)
-    setParcelsTruncated(false)
-  }, [projectId, pinnedRunId])
-
-  const loadViewport = useCallback(async () => {
-    if (!map || !projectId || !selectedRunId) {
-      setLoadStatus('idle')
-      setLoadMessage(
-        projectId ? 'Нет persisted block/parcel run.' : 'Выберите контекст проекта.',
-      )
-      return
-    }
-
-    ensureLayers(map)
-    abortRef.current?.abort()
-    const controller = new AbortController()
-    abortRef.current = controller
-
-    const bounds = mapViewportBounds(map)
-
-    if (!blocksVisible && !parcelsVisible) {
-      setSourceData(map, BLOCK_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
-      setSourceData(map, PARCEL_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
-      setBlockCount(0)
-      setParcelCount(0)
-      setLoadStatus('ready')
-      setLoadMessage('Blocks и parcels скрыты.')
-      return
-    }
-
-    setLoadStatus('loading')
-    setLoadMessage('Загружаю blocks/parcels для текущего viewport…')
-
-    try {
-      let nextBlockCount = 0
-      let nextParcelCount = 0
-      let nextBlocksTruncated = false
-      let nextParcelsTruncated = false
-
-      if (blocksVisible) {
-        const blocks = await fetchRunViewport(
-          apiBase, projectId, selectedRunId, 'generated.blocks', bounds, VIEWPORT_LIMIT,
-          controller.signal,
-        )
-        if (controller.signal.aborted) return
-        setSourceData(map, BLOCK_SOURCE_ID, blocks)
-        nextBlockCount = blocks.features.length
-        nextBlocksTruncated = blocks.truncated
-      } else {
-        setSourceData(map, BLOCK_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
-      }
-
-      if (parcelsVisible) {
-        const parcels = await fetchRunViewport(
-          apiBase, projectId, selectedRunId, 'generated.parcels', bounds, VIEWPORT_LIMIT,
-          controller.signal,
-        )
-        if (controller.signal.aborted) return
-        setSourceData(map, PARCEL_SOURCE_ID, parcels)
-        nextParcelCount = parcels.features.length
-        nextParcelsTruncated = parcels.truncated
-      } else {
-        setSourceData(map, PARCEL_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
-      }
-
-      if (controller.signal.aborted) return
-      setBlockCount(nextBlockCount)
-      setParcelCount(nextParcelCount)
-      setBlocksTruncated(nextBlocksTruncated)
-      setParcelsTruncated(nextParcelsTruncated)
-      setLoadStatus('ready')
-      setLoadMessage(
-        `Viewport: blocks ${nextBlockCount}, parcels ${nextParcelCount}.`,
-      )
-    } catch (error: unknown) {
-      if (controller.signal.aborted) return
-      setLoadStatus('error')
-      setLoadMessage(error instanceof Error ? error.message : String(error))
-    }
-  }, [
-    apiBase,
-    blocksVisible,
-    map,
-    parcelsVisible,
-    projectId,
-    selectedRunId,
-  ])
-
-  useEffect(() => {
-    if (!map) return
-    const handleMoveEnd = () => void loadViewport()
-    map.on('moveend', handleMoveEnd)
-    void loadViewport()
-    return () => {
-      map.off('moveend', handleMoveEnd)
-      abortRef.current?.abort()
-    }
-  }, [loadViewport, map])
 
   function changeRun(event: ChangeEvent<HTMLSelectElement>): void {
     onMapRunChange(event.target.value || null)

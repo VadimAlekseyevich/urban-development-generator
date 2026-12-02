@@ -40,6 +40,10 @@ export function useRunViewport({
     }
   }, [map, layer, visible])
 
+  useEffect(() => {
+    if (map) return () => setSourceData(map, sourceId, EMPTY_FEATURE_COLLECTION)
+  }, [map, sourceId])
+
   const loadViewport = useCallback(async () => {
     abortRef.current?.abort()
     if (!map || !projectId || !runId || !visible) {
