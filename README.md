@@ -160,6 +160,18 @@ npm ci --no-audit --no-fund
 npm run dev
 ```
 
+### Научные контрольные бенчмарки
+
+В ветке курсача сохранены четыре воспроизводимых эталонных сценария:
+`benchmarks.road_network_reference`, `benchmarks.block_parcel_reference`,
+`benchmarks.building_reference`, `benchmarks.infrastructure_reference`.
+Они запускаются в CI и доступны через `uv run python -m <модуль>`.
+Отдельные S14 профилировщики SQL, пикового RSS, горячих участков и составного
+нагрузочного профиля не входят в рабочее приложение. Их исходники и методики
+сохранены в [архивной ревизии](https://github.com/VadimAlekseyevich/urban-development-generator/tree/c19aa4b31d728ad819ea65c598a6c8e058a5a0c6/benchmarks); пользовательские сценарии,
+пространственные индексы и тесты геометрической корректности не удалены.
+
+
 ## Quality gates
 
 CI проверяет Ruff, mypy и unit-тесты в Python job; весь набор integration-тестов
