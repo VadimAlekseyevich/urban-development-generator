@@ -120,10 +120,9 @@ properties for run projections, and HTTP 404/409/422 failures.
 ## Shared spatial query implementation
 
 The coursework branch uses one static table registry and one PostGIS query for
-all 15 UUID-backed map layers. The generated road, zone, block, parcel and
-building panels use this route directly. Their run summary endpoints still
-provide total feature counts.
-Demography keeps strict metric validation; the existing-facility inspector
-keeps its flattened source attributes. Derived layers filter missing JSON
+all 15 UUID-backed map layers. The map uses this route for both the source
+and generated layers. `/projects/{project_id}/map-runs` provides total
+counts for the road, zone, block, parcel and building panels. The
+existing-facility inspector displays attributes from the linked source data. Derived layers filter missing JSON
 read models before applying the feature limit. Validation report indices and
 raster previews remain separate because their data models are different.

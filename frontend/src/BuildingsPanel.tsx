@@ -24,7 +24,7 @@ import {
   type GeoJsonFeatureCollection,
   mapViewportBounds,
   mapGeoJsonFeature,
-  type LayerRunSummary,
+  type MapRunSummary,
 } from './sourceLayers'
 
 const VIEWPORT_LIMIT = 1500
@@ -34,15 +34,12 @@ const BUILDING_LINE_ID = 'generated-buildings-ui-line'
 
 type LoadStatus = 'idle' | 'loading' | 'ready' | 'error'
 
-type BuildingRunSummary = LayerRunSummary & {
-  generated_building_count: number
-}
-
 type BuildingsPanelProps = {
   apiBase: string
   map: MapLibreMap | null
   projectId: string | null
   pinnedRunId: string | null
+  runs: readonly MapRunSummary[]
   onMapRunChange: (runId: string | null) => void
 }
 
@@ -50,7 +47,7 @@ function ensureLayers(map: MapLibreMap): void {
   installCatalogGeoJson(map, 'generated.buildings')
 }
 
-function formatRun(run: BuildingRunSummary): string {
+function formatRun(run: MapRunSummary): string {
   return (
     `${run.id.slice(0, 8)} · ${run.status} · ` +
     `${run.generated_building_count} buildings`
@@ -67,10 +64,10 @@ export function BuildingsPanel({
   map,
   projectId,
   pinnedRunId,
+  runs,
   onMapRunChange,
 }: BuildingsPanelProps) {
   const abortRef = useRef<AbortController | null>(null)
-  const [runs, setRuns] = useState<BuildingRunSummary[]>([])
   const selectedRunId = resolveMapRunId(runs, pinnedRunId)
   const [visible, setVisible] = useLayerVisibility('generated.buildings')
   const [count, setCount] = useState(0)
@@ -121,48 +118,13 @@ export function BuildingsPanel({
 
   useEffect(() => {
     abortRef.current?.abort()
-    setRuns([])
     setSelected(null)
     setCount(0)
     setTruncated(false)
     if (map) setSourceData(map, BUILDING_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
-
-    if (!projectId) {
-      setLoadStatus('idle')
-      setLoadMessage('Выберите контекст проекта.')
-      return
-    }
-
-    // Catalog and viewport requests have independent lifetimes. A moveend
-    // must not abort the catalog refresh for a newly pinned run.
-    const controller = new AbortController()
-    setLoadStatus('loading')
-    setLoadMessage('Загружаю building runs…')
-
-    void fetch(
-      `${apiBase}/projects/${encodeURIComponent(projectId)}/building-runs`,
-      { signal: controller.signal },
-    )
-      .then(async (response) => {
-        if (!response.ok) {
-          throw new Error(`building runs: HTTP ${response.status} ${await response.text()}`)
-        }
-        return (await response.json()) as BuildingRunSummary[]
-      })
-      .then((nextRuns) => {
-        if (controller.signal.aborted) return
-        setRuns(nextRuns)
-        setLoadStatus('ready')
-        setLoadMessage(nextRuns.length ? 'Выберите запуск для всей карты.' : 'В проекте пока нет generation runs.')
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return
-        setLoadStatus('error')
-        setLoadMessage(error instanceof Error ? error.message : String(error))
-      })
-
-    return () => controller.abort()
-  }, [apiBase, map, projectId, pinnedRunId])
+    setLoadStatus('idle')
+    setLoadMessage(projectId ? 'Выберите запуск для всей карты.' : 'Выберите контекст проекта.')
+  }, [map, projectId, pinnedRunId])
 
   const loadViewport = useCallback(async () => {
     abortRef.current?.abort()

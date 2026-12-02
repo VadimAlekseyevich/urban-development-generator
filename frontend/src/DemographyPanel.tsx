@@ -16,11 +16,11 @@ import type {
   MapMouseEvent,
 } from 'maplibre-gl'
 
+import { fetchRunViewport } from './layerRegistry'
 import {
   EMPTY_FEATURE_COLLECTION,
   numberProperty,
-  type GeoJsonFeatureCollection,
-  mapViewportBbox,
+  mapViewportBounds,
 } from './sourceLayers'
 
 const VIEWPORT_LIMIT = 1500
@@ -52,10 +52,6 @@ type DemographyMetrics = {
   population_density_per_km2: number
   jobs_estimate: number
   age_groups: AgeGroupMetric[]
-}
-
-type DemographyResponse = GeoJsonFeatureCollection & {
-  truncated: boolean
 }
 
 type SelectedBlock = {
@@ -318,27 +314,10 @@ export function DemographyPanel({
     viewportAbortRef.current?.abort()
     const controller = new AbortController()
     viewportAbortRef.current = controller
-    const bbox = mapViewportBbox(map)
-    const url =
-      apiBase +
-      '/projects/' +
-      encodeURIComponent(projectId) +
-      '/demography-runs/' +
-      encodeURIComponent(runId) +
-      '/blocks/geojson?bbox=' +
-      encodeURIComponent(bbox) +
-      '&limit=' +
-      String(VIEWPORT_LIMIT)
-    const response = await fetch(url, { signal: controller.signal })
-    if (!response.ok) {
-      throw new Error(
-        'Demography viewport: HTTP ' +
-          response.status +
-          ' ' +
-          (await response.text()),
-      )
-    }
-    const result = (await response.json()) as DemographyResponse
+    const result = await fetchRunViewport(
+      apiBase, projectId, runId, 'generated.demography', mapViewportBounds(map), VIEWPORT_LIMIT,
+      controller.signal,
+    )
     if (controller.signal.aborted) return
     setSourceData(map, SOURCE_ID, {
       type: 'FeatureCollection',

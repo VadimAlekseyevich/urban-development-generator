@@ -154,22 +154,21 @@ def test_bbox_geojson_endpoint_is_project_version_scoped_and_limited() -> None:
 
     client = TestClient(app)
     url = (
-        f"/api/v1/projects/{project_id}/dataset-versions/{version_id}"
-        "/source-layers/roads/geojson"
+        f"/api/v1/projects/{project_id}/vector-layers/source.roads/geojson"
     )
 
     limited = client.get(
         url,
-        params={"bbox": "-0.2,51.45,0.0,51.6", "limit": 1},
+        params={"dataset_version_id": str(version_id), "bbox": "-0.2,51.45,0.0,51.6", "limit": 1},
     )
     assert limited.status_code == 200
     limited_body = limited.json()
     assert limited_body["type"] == "FeatureCollection"
     assert limited_body["project_id"] == str(project_id)
     assert limited_body["dataset_version_id"] == str(version_id)
-    assert limited_body["layer"] == "roads"
+    assert limited_body["layer_id"] == "source.roads"
     assert limited_body["query_bbox"] == [-0.2, 51.45, 0.0, 51.6]
-    assert limited_body["geojson_crs"] == "EPSG:4326"
+    assert limited_body["presentation_crs"] == "EPSG:4326"
     assert limited_body["working_srid"] == WORKING_SRID
     assert limited_body["limit"] == 1
     assert limited_body["truncated"] is True
@@ -177,7 +176,7 @@ def test_bbox_geojson_endpoint_is_project_version_scoped_and_limited() -> None:
 
     complete = client.get(
         url,
-        params={"bbox": "-0.2,51.45,0.0,51.6", "limit": 10},
+        params={"dataset_version_id": str(version_id), "bbox": "-0.2,51.45,0.0,51.6", "limit": 10},
     )
     assert complete.status_code == 200
     complete_body = complete.json()
@@ -207,10 +206,9 @@ def test_bbox_geojson_endpoint_is_project_version_scoped_and_limited() -> None:
 
     mismatch = client.get(
         (
-            f"/api/v1/projects/{other_project_id}/dataset-versions/{version_id}"
-            "/source-layers/roads/geojson"
+            f"/api/v1/projects/{other_project_id}/vector-layers/source.roads/geojson"
         ),
-        params={"bbox": "-0.2,51.45,0.0,51.6"},
+        params={"dataset_version_id": str(version_id), "bbox": "-0.2,51.45,0.0,51.6"},
     )
     assert mismatch.status_code == 404
 
@@ -228,10 +226,9 @@ def test_bbox_geojson_endpoint_rejects_invalid_bbox(bbox: str) -> None:
     version_id = versions[0]
     response = TestClient(app).get(
         (
-            f"/api/v1/projects/{project_id}/dataset-versions/{version_id}"
-            "/source-layers/roads/geojson"
+            f"/api/v1/projects/{project_id}/vector-layers/source.roads/geojson"
         ),
-        params={"bbox": bbox},
+        params={"dataset_version_id": str(version_id), "bbox": bbox},
     )
     assert response.status_code == 422
 
@@ -241,9 +238,10 @@ def test_bbox_geojson_endpoint_enforces_limit_cap() -> None:
     version_id = versions[0]
     response = TestClient(app).get(
         (
-            f"/api/v1/projects/{project_id}/dataset-versions/{version_id}"
-            "/source-layers/roads/geojson"
+            f"/api/v1/projects/{project_id}/vector-layers/source.roads/geojson"
         ),
-        params={"bbox": "-0.2,51.45,0.0,51.6", "limit": 5001},
+        params={
+            "dataset_version_id": str(version_id), "bbox": "-0.2,51.45,0.0,51.6", "limit": 5001,
+        },
     )
     assert response.status_code == 422

@@ -273,7 +273,7 @@ test('real uploads → ingest worker → ' + scenario + ' → all stages → GIS
   expect(infra.read_model_version).toBe('infrastructure-ui-v1')
   const infraRaw = Object.fromEntries(infra.raw_metrics.map(row => [row.metric_id, row.scalar_value]))
   expect(infraRaw['infrastructure.unmet_demand']).toBeCloseTo(raw['infrastructure.unmet_demand'])
-  const demand = await checked(await request.get(infraRoot + '/demand/geojson?limit=5000&bbox=' + bbox), 200)
+  const demand = await checked(await request.get(viewportUrl(run.id, 'infrastructure_demand')), 200)
   expect(demand.run_id).toBe(run.id)
   expect(demand.truncated).toBe(false)
   expect(demand.features.length).toBeGreaterThan(0)

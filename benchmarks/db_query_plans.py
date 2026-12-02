@@ -16,11 +16,10 @@ from typing import Any
 from sqlalchemy import Connection, event, text
 from sqlalchemy.orm import Session
 
-from backend.app.application.source_layers import SourceLayerBbox, SourceLayerName
+from backend.app.application.source_layers import SourceLayerBbox
 from backend.app.db.job_admission import JobCapacityExceeded, enforce_project_job_capacity
 from backend.app.db.run_control import SqlAlchemyRunControlService
 from backend.app.db.session import engine
-from backend.app.db.source_layer_query_repository import SqlAlchemySourceLayerQueryRepository
 from backend.app.db.vector_layer_query_repository import SqlAlchemyVectorLayerRepository
 
 # Geometry lies on a 50 m grid in EPSG:3857. A narrow WGS84 viewport
@@ -220,7 +219,6 @@ def profile_queries(*, rows: int) -> dict[str, object]:
             ids = _populate(connection, rows=rows)
             session = Session(bind=connection, autoflush=False, expire_on_commit=False)
             try:
-                source = SqlAlchemySourceLayerQueryRepository(session)
                 vectors = SqlAlchemyVectorLayerRepository(session)
 
                 def add(name: str, table: str, callback: Callable[[], object]) -> None:
@@ -240,9 +238,8 @@ def profile_queries(*, rows: int) -> dict[str, object]:
 
                 source_profiles = (("source_roads_narrow", _NARROW), ("source_roads_wide", _WIDE))
                 for name, bounds in source_profiles:
-                    add(name, "source_roads", lambda bounds=bounds: source.list_features(
-                        dataset_version_id=ids["version_id"],
-                        layer=SourceLayerName.ROADS,
+                    add(name, "source_roads", lambda bounds=bounds: vectors.list_owned_features(
+                        layer_id="source.roads", owner_id=ids["version_id"],
                         working_srid=3857,
                         bbox=bounds,
                         limit=101,

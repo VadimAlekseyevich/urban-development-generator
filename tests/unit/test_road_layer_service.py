@@ -4,11 +4,9 @@ import pytest
 
 from backend.app.application.road_layers import (
     RoadDiagnosticEdge,
-    RoadLayerProjectNotFoundError,
     RoadLayerQueryService,
     RoadLayerRunNotFoundError,
     RoadRunContext,
-    RoadRunSummary,
 )
 
 
@@ -16,12 +14,6 @@ class FakeRoadRepository:
     def __init__(self) -> None:
         self.project_id = uuid.uuid4()
         self.run_id = uuid.uuid4()
-
-    def project_exists(self, *, project_id: uuid.UUID) -> bool:
-        return project_id == self.project_id
-
-    def list_runs(self, *, project_id: uuid.UUID) -> list[RoadRunSummary]:
-        return []
 
     def get_run_context(
         self,
@@ -69,9 +61,6 @@ def test_road_diagnostics_are_stable_and_graph_based() -> None:
 def test_road_service_enforces_project_and_run_scope() -> None:
     repository = FakeRoadRepository()
     service = RoadLayerQueryService(repository)
-
-    with pytest.raises(RoadLayerProjectNotFoundError):
-        service.list_runs(project_id=uuid.uuid4())
 
     with pytest.raises(RoadLayerRunNotFoundError):
         service.get_diagnostics(

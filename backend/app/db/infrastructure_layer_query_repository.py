@@ -8,23 +8,18 @@ from sqlalchemy.orm import Session
 
 from backend.app.application.infrastructure_layers import (
     InfrastructureAgeCoverageSummary,
-    InfrastructureDemandFeature,
     InfrastructureFacilityAccessibilitySummary,
-    InfrastructureFeature,
     InfrastructureMetricsSummary,
     InfrastructureOrigin,
     InfrastructureRawMetricSummary,
     InfrastructureRunContext,
     InfrastructureRunSummary,
 )
-from backend.app.application.source_layers import SourceLayerBbox
-from backend.app.db.geojson import json_object_or_empty
 from backend.app.db.layer_queries import (
     project_exists,
     run_context_row,
     run_summary_rows,
 )
-from backend.app.db.vector_layer_query_repository import SqlAlchemyVectorLayerRepository
 from backend.app.models.generated_entity import GeneratedInfrastructure
 from backend.app.models.generation_run import (
     GenerationRun,
@@ -145,18 +140,6 @@ class SqlAlchemyInfrastructureLayerQueryRepository:
             status=row["status"],
         )
 
-    def read_model_exists(self, *, run_id: uuid.UUID) -> bool:
-        raw_metrics = self._session.scalar(
-            select(GenerationRun.metrics_json).where(GenerationRun.id == run_id)
-        )
-        if not isinstance(raw_metrics, dict):
-            return False
-        payload = raw_metrics.get("infrastructure")
-        return (
-            isinstance(payload, dict)
-            and isinstance(payload.get("read_model_version"), str)
-        )
-
     def get_metrics(
         self,
         *,
@@ -183,106 +166,6 @@ class SqlAlchemyInfrastructureLayerQueryRepository:
             run_id=row["id"],
             payload=payload,
         )
-
-    def list_facilities(
-        self,
-        *,
-        run_id: uuid.UUID,
-        working_srid: int,
-        bbox: SourceLayerBbox,
-        limit: int,
-        origin: InfrastructureOrigin | None = None,
-    ) -> list[InfrastructureFeature]:
-        if origin == "existing":
-            return self._list_existing(
-                run_id=run_id,
-                working_srid=working_srid,
-                bbox=bbox,
-                limit=limit,
-            )
-        if origin == "generated":
-            return self._list_generated(
-                run_id=run_id,
-                working_srid=working_srid,
-                bbox=bbox,
-                limit=limit,
-            )
-
-        existing = self._list_existing(
-            run_id=run_id,
-            working_srid=working_srid,
-            bbox=bbox,
-            limit=limit,
-        )
-        generated = self._list_generated(
-            run_id=run_id,
-            working_srid=working_srid,
-            bbox=bbox,
-            limit=limit,
-        )
-        combined = sorted(
-            (*existing, *generated),
-            key=lambda item: (0 if item.origin == "existing" else 1, item.id),
-        )
-        return combined[:limit]
-
-    def list_demand_blocks(
-        self,
-        *,
-        run_id: uuid.UUID,
-        working_srid: int,
-        bbox: SourceLayerBbox,
-        limit: int,
-    ) -> list[InfrastructureDemandFeature]:
-        return [
-            InfrastructureDemandFeature(id=row.id, geometry=row.geometry, properties=row.properties)
-            for row in SqlAlchemyVectorLayerRepository(self._session).list_owned_features(
-                layer_id="generated.infrastructure_demand", owner_id=run_id,
-                working_srid=working_srid, bbox=bbox, limit=limit,
-            )
-        ]
-
-    def _list_existing(
-        self,
-        *,
-        run_id: uuid.UUID,
-        working_srid: int,
-        bbox: SourceLayerBbox,
-        limit: int,
-    ) -> list[InfrastructureFeature]:
-        rows = SqlAlchemyVectorLayerRepository(self._session).list_owned_features(
-            layer_id="run.existing_facilities", owner_id=run_id,
-            working_srid=working_srid, bbox=bbox, limit=limit,
-        )
-        features: list[InfrastructureFeature] = []
-        for row in rows:
-            # The older infrastructure inspector expects source attributes flattened.
-            properties = json_object_or_empty(row.properties["attributes"])
-            properties.update({
-                key: value for key, value in row.properties.items() if key != "attributes"
-            })
-            features.append(InfrastructureFeature(
-                id=row.id, origin="existing", geometry=row.geometry, properties=properties,
-            ))
-        return features
-
-    def _list_generated(
-        self,
-        *,
-        run_id: uuid.UUID,
-        working_srid: int,
-        bbox: SourceLayerBbox,
-        limit: int,
-    ) -> list[InfrastructureFeature]:
-        return [
-            InfrastructureFeature(
-                id=row.id, origin="generated", geometry=row.geometry, properties=row.properties,
-            )
-            for row in SqlAlchemyVectorLayerRepository(self._session).list_owned_features(
-                layer_id="generated.facilities", owner_id=run_id,
-                working_srid=working_srid, bbox=bbox, limit=limit,
-            )
-        ]
 
     @staticmethod
     def _metrics_summary(

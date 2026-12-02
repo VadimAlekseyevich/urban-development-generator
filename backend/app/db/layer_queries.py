@@ -3,11 +3,18 @@
 import uuid
 from typing import Any
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement, SQLColumnExpression
 
+from backend.app.models.generated_entity import (
+    GeneratedBlock,
+    GeneratedBuilding,
+    GeneratedParcel,
+    GeneratedRoad,
+    GeneratedZone,
+)
 from backend.app.models.generation_run import GenerationRun
 from backend.app.models.project import Project
 
@@ -56,4 +63,21 @@ def run_summary_rows(
 ) -> list[RowMapping]:
     statement = run_summary_statement(project_id, *counts)
     return list(session.execute(statement).mappings().all())
+
+
+def map_run_rows(session: Session, project_id: uuid.UUID) -> list[RowMapping]:
+    tables = {
+        "zone_count": GeneratedZone.__table__,
+        "generated_road_count": GeneratedRoad.__table__,
+        "generated_block_count": GeneratedBlock.__table__,
+        "generated_parcel_count": GeneratedParcel.__table__,
+        "generated_building_count": GeneratedBuilding.__table__,
+    }
+    counts = [
+        select(func.count()).select_from(table)
+        .where(table.c.run_id == GenerationRun.id).correlate(GenerationRun)
+        .scalar_subquery().label(name)
+        for name, table in tables.items()
+    ]
+    return run_summary_rows(session, project_id, *counts)
 

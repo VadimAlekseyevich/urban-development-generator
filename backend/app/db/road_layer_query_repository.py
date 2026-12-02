@@ -2,22 +2,18 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.application.road_layers import (
     RoadDiagnosticEdge,
     RoadRunContext,
-    RoadRunSummary,
 )
 from backend.app.db.geojson import json_object_or_empty
 from backend.app.db.layer_queries import (
-    project_exists,
     run_context_row,
-    run_summary_rows,
 )
 from backend.app.models.generated_entity import GeneratedRoad
-from backend.app.models.generation_run import GenerationRun
 
 
 def _text_attribute(attributes: dict[str, object], key: str, default: str = "unknown") -> str:
@@ -42,36 +38,6 @@ class SqlAlchemyRoadLayerQueryRepository:
 
     def __init__(self, session: Session) -> None:
         self._session = session
-
-    def project_exists(self, *, project_id: uuid.UUID) -> bool:
-        return project_exists(self._session, project_id)
-
-    def list_runs(self, *, project_id: uuid.UUID) -> list[RoadRunSummary]:
-        road_count = (
-            select(func.count())
-            .select_from(GeneratedRoad)
-            .where(GeneratedRoad.run_id == GenerationRun.id)
-            .correlate(GenerationRun)
-            .scalar_subquery()
-        )
-        rows = run_summary_rows(
-            self._session, project_id,
-            road_count.label("generated_road_count"),
-        )
-        return [
-            RoadRunSummary(
-                id=row["id"],
-                project_id=row["project_id"],
-                status=row["status"],
-                mode=row["mode"],
-                seed=row["seed"],
-                working_srid=row["working_srid"],
-                generated_road_count=int(row["generated_road_count"] or 0),
-                created_at=row["created_at"],
-                finished_at=row["finished_at"],
-            )
-            for row in rows
-        ]
 
     def get_run_context(
         self,

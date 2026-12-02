@@ -212,13 +212,13 @@ def test_demography_metrics_and_choropleth_are_project_scoped() -> None:
     assert metrics["age_groups"][0]["share"] == pytest.approx(0.3)
 
     blocks_response = client.get(
-        f"/api/v1/projects/{project_id}/demography-runs/{run_id}/blocks/geojson",
-        params={"bbox": "-0.2,51.45,0.0,51.6", "limit": 10},
+        f"/api/v1/projects/{project_id}/vector-layers/generated.demography/geojson",
+        params={"run_id": str(run_id), "bbox": "-0.2,51.45,0.0,51.6", "limit": 10},
     )
     assert blocks_response.status_code == 200
     blocks = blocks_response.json()
     assert blocks["type"] == "FeatureCollection"
-    assert blocks["geojson_crs"] == "EPSG:4326"
+    assert blocks["presentation_crs"] == "EPSG:4326"
     assert blocks["truncated"] is False
     assert len(blocks["features"]) == 1
     feature = blocks["features"][0]
@@ -240,7 +240,7 @@ def test_demography_metrics_and_choropleth_are_project_scoped() -> None:
 def test_demography_geojson_rejects_invalid_bbox() -> None:
     project_id, run_id = _create_demography_fixture()
     response = TestClient(app).get(
-        f"/api/v1/projects/{project_id}/demography-runs/{run_id}/blocks/geojson",
-        params={"bbox": "bad"},
+        f"/api/v1/projects/{project_id}/vector-layers/generated.demography/geojson",
+        params={"run_id": str(run_id), "bbox": "bad"},
     )
     assert response.status_code == 422

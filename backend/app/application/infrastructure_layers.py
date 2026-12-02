@@ -1,24 +1,11 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, Protocol
 
-from backend.app.application.source_layers import (
-    GEOJSON_CRS,
-    SourceLayerBbox,
-    parse_viewport,
-)
-
-DEFAULT_INFRASTRUCTURE_LAYER_LIMIT = 1500
-MAX_INFRASTRUCTURE_LAYER_LIMIT = 5000
-
 type InfrastructureOrigin = Literal["existing", "generated"]
-
-
-class InfrastructureLayerQueryError(ValueError):
-    """Raised when an infrastructure viewport request is invalid."""
 
 
 class InfrastructureLayerProjectNotFoundError(LookupError):
@@ -115,55 +102,6 @@ class InfrastructureMetricsSummary:
     ]
 
 
-@dataclass(frozen=True, slots=True)
-class InfrastructureFeature:
-    id: uuid.UUID
-    origin: InfrastructureOrigin
-    geometry: dict[str, object]
-    properties: dict[str, object]
-    type: Literal["Feature"] = field(init=False, default="Feature")
-
-
-@dataclass(frozen=True, slots=True)
-class InfrastructureQueryResult:
-    project_id: uuid.UUID
-    run_id: uuid.UUID
-    query_bbox: tuple[float, float, float, float]
-    geojson_crs: Literal["EPSG:4326"]
-    working_srid: int
-    limit: int
-    truncated: bool
-    features: tuple[InfrastructureFeature, ...]
-    type: Literal["FeatureCollection"] = field(
-        init=False,
-        default="FeatureCollection",
-    )
-
-
-@dataclass(frozen=True, slots=True)
-class InfrastructureDemandFeature:
-    id: uuid.UUID
-    geometry: dict[str, object]
-    properties: dict[str, object]
-    type: Literal["Feature"] = field(init=False, default="Feature")
-
-
-@dataclass(frozen=True, slots=True)
-class InfrastructureDemandQueryResult:
-    project_id: uuid.UUID
-    run_id: uuid.UUID
-    query_bbox: tuple[float, float, float, float]
-    geojson_crs: Literal["EPSG:4326"]
-    working_srid: int
-    limit: int
-    truncated: bool
-    features: tuple[InfrastructureDemandFeature, ...]
-    type: Literal["FeatureCollection"] = field(
-        init=False,
-        default="FeatureCollection",
-    )
-
-
 class InfrastructureLayerQueryRepository(Protocol):
     """Read-only port for one run's persisted S10 presentation state."""
 
@@ -182,34 +120,12 @@ class InfrastructureLayerQueryRepository(Protocol):
         run_id: uuid.UUID,
     ) -> InfrastructureRunContext | None: ...
 
-    def read_model_exists(self, *, run_id: uuid.UUID) -> bool: ...
-
     def get_metrics(
         self,
         *,
         project_id: uuid.UUID,
         run_id: uuid.UUID,
     ) -> InfrastructureMetricsSummary | None: ...
-
-    def list_facilities(
-        self,
-        *,
-        run_id: uuid.UUID,
-        working_srid: int,
-        bbox: SourceLayerBbox,
-        limit: int,
-        origin: InfrastructureOrigin | None = None,
-    ) -> list[InfrastructureFeature]: ...
-
-    def list_demand_blocks(
-        self,
-        *,
-        run_id: uuid.UUID,
-        working_srid: int,
-        bbox: SourceLayerBbox,
-        limit: int,
-    ) -> list[InfrastructureDemandFeature]: ...
-
 
 class InfrastructureLayerQueryService:
     """Validate bounded infrastructure reads and keep PostGIS SQL in an adapter."""
@@ -240,78 +156,6 @@ class InfrastructureLayerQueryService:
         if metrics is None:
             raise InfrastructureReadModelNotReadyError(project_id, run_id)
         return metrics
-
-    def get_facilities(
-        self,
-        *,
-        project_id: uuid.UUID,
-        run_id: uuid.UUID,
-        bbox_text: str,
-        limit: int = DEFAULT_INFRASTRUCTURE_LAYER_LIMIT,
-        origin: InfrastructureOrigin | None = None,
-    ) -> InfrastructureQueryResult:
-        bbox = parse_viewport(
-            bbox_text, limit, maximum=MAX_INFRASTRUCTURE_LAYER_LIMIT,
-            error_type=InfrastructureLayerQueryError,
-        )
-        if origin not in (None, "existing", "generated"):
-            raise InfrastructureLayerQueryError(
-                "origin must be existing or generated"
-            )
-        context = self._require_run(project_id=project_id, run_id=run_id)
-
-        features = self._repository.list_facilities(
-            run_id=run_id,
-            working_srid=context.working_srid,
-            bbox=bbox,
-            limit=limit + 1,
-            origin=origin,
-        )
-        truncated = len(features) > limit
-        return InfrastructureQueryResult(
-            project_id=project_id,
-            run_id=run_id,
-            query_bbox=bbox.tuple,
-            geojson_crs=GEOJSON_CRS,
-            working_srid=context.working_srid,
-            limit=limit,
-            truncated=truncated,
-            features=tuple(features[:limit]),
-        )
-
-    def get_demand_blocks(
-        self,
-        *,
-        project_id: uuid.UUID,
-        run_id: uuid.UUID,
-        bbox_text: str,
-        limit: int = DEFAULT_INFRASTRUCTURE_LAYER_LIMIT,
-    ) -> InfrastructureDemandQueryResult:
-        bbox = parse_viewport(
-            bbox_text, limit, maximum=MAX_INFRASTRUCTURE_LAYER_LIMIT,
-            error_type=InfrastructureLayerQueryError,
-        )
-        context = self._require_run(project_id=project_id, run_id=run_id)
-        if not self._repository.read_model_exists(run_id=run_id):
-            raise InfrastructureReadModelNotReadyError(project_id, run_id)
-
-        features = self._repository.list_demand_blocks(
-            run_id=run_id,
-            working_srid=context.working_srid,
-            bbox=bbox,
-            limit=limit + 1,
-        )
-        truncated = len(features) > limit
-        return InfrastructureDemandQueryResult(
-            project_id=project_id,
-            run_id=run_id,
-            query_bbox=bbox.tuple,
-            geojson_crs=GEOJSON_CRS,
-            working_srid=context.working_srid,
-            limit=limit,
-            truncated=truncated,
-            features=tuple(features[:limit]),
-        )
 
     def _require_run(
         self,

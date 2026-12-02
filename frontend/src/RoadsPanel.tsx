@@ -8,7 +8,7 @@ import type { Map as MapLibreMap } from 'maplibre-gl'
 import {
   EMPTY_FEATURE_COLLECTION,
   mapViewportBounds,
-  type LayerRunSummary,
+  type MapRunSummary,
 } from './sourceLayers'
 
 const VIEWPORT_LIMIT = 1500
@@ -22,10 +22,6 @@ const ROAD_LEGEND = [
 ] as const
 
 type LoadStatus = 'idle' | 'loading' | 'ready' | 'error'
-
-type RoadRunSummary = LayerRunSummary & {
-  generated_road_count: number
-}
 
 type RoadGraphDiagnostics = {
   run_id: string
@@ -45,6 +41,7 @@ type RoadsPanelProps = {
   map: MapLibreMap | null
   projectId: string | null
   pinnedRunId: string | null
+  runs: readonly MapRunSummary[]
   onMapRunChange: (runId: string | null) => void
 }
 
@@ -52,7 +49,7 @@ function ensureRoadLayers(map: MapLibreMap): void {
   installCatalogGeoJson(map, 'generated.roads')
 }
 
-function formatRun(run: RoadRunSummary): string {
+function formatRun(run: MapRunSummary): string {
   return `${run.id.slice(0, 8)} · ${run.status} · ${run.generated_road_count} edges`
 }
 
@@ -66,11 +63,11 @@ export function RoadsPanel({
   map,
   projectId,
   pinnedRunId,
+  runs,
   onMapRunChange,
 }: RoadsPanelProps) {
   const abortRef = useRef<AbortController | null>(null)
   const diagnosticsAbortRef = useRef<AbortController | null>(null)
-  const [runs, setRuns] = useState<RoadRunSummary[]>([])
   const selectedRunId = resolveMapRunId(runs, pinnedRunId)
   const [generatedVisible, setGeneratedVisible] = useLayerVisibility('generated.roads')
   const [generatedCount, setGeneratedCount] = useState(0)
@@ -105,38 +102,6 @@ export function RoadsPanel({
       generatedVisible ? 'visible' : 'none',
     )
   }, [generatedVisible, map])
-
-  useEffect(() => {
-    if (!projectId) {
-      setRuns([])
-      setDiagnostics(null)
-      return
-    }
-
-    const controller = new AbortController()
-    void fetch(`${apiBase}/projects/${encodeURIComponent(projectId)}/road-runs`, {
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        if (!response.ok) {
-          throw new Error(`road runs: HTTP ${response.status} ${await response.text()}`)
-        }
-        return (await response.json()) as RoadRunSummary[]
-      })
-      .then((nextRuns) => {
-        if (controller.signal.aborted) return
-        setRuns(nextRuns)
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return
-        setRuns([])
-        setDiagnostics(null)
-        setLoadStatus('error')
-        setLoadMessage(error instanceof Error ? error.message : String(error))
-      })
-
-    return () => controller.abort()
-  }, [apiBase, projectId, pinnedRunId])
 
   useEffect(() => {
     diagnosticsAbortRef.current?.abort()

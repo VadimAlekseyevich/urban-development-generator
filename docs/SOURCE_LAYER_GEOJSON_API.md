@@ -5,7 +5,7 @@ PostGIS query details in FastAPI controllers.
 
 ## Endpoint
 
-`GET /api/v1/projects/{project_id}/dataset-versions/{dataset_version_id}/source-layers/{layer}/geojson`
+`GET /api/v1/projects/{project_id}/vector-layers/source.{layer}/geojson?dataset_version_id={dataset_version_id}`
 
 Supported `layer` values are `roads`, `buildings`, `landuse`, `water`,
 `facilities`, and `constraints`.
@@ -27,7 +27,7 @@ CRS, filters there, and transforms only returned geometries to EPSG:4326 for
 GeoJSON serialization.
 
 This keeps metric source data authoritative while making the HTTP contract
-directly consumable by web maps. The response includes both `geojson_crs` and
+directly consumable by web maps. The response includes both `presentation_crs` and
 `working_srid` explicitly.
 
 ## Spatial and limit policy
@@ -38,9 +38,8 @@ geometry index through an envelope overlap predicate plus exact
 `ST_Intersects`.
 
 The application service requests `limit + 1` rows. It returns at most `limit`
-features and sets `truncated=true` when more matching rows exist. T13 does not
-introduce unbounded reads or cursor pagination; map clients should narrow the
-viewport when a response is truncated.
+features and sets `truncated=true` when more matching rows exist. Clients can
+narrow the viewport or continue through the shared API with `next_after`.
 
 Rows are ordered by canonical feature UUID for deterministic bounded reads.
 

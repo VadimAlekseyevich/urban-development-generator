@@ -46,12 +46,12 @@ run-level read-model and are joined by stable source identity in the client.
 
 - `GET /api/v1/projects/{project_id}/infrastructure-runs`
   lists project runs with existing/generated facility counts.
-- `GET /api/v1/projects/{project_id}/infrastructure-runs/{run_id}/facilities/geojson`
-  returns a bounded EPSG:4326 FeatureCollection for a required viewport bbox. Optional
-  `origin=existing|generated` gives each origin its own bound.
+- `GET /api/v1/projects/{project_id}/vector-layers/{run.existing_facilities|generated.facilities}/geojson?run_id={run_id}`
+  returns a bounded EPSG:4326 FeatureCollection for a required viewport bbox.
+  Choose the layer ID for the desired origin.
 - `GET /api/v1/projects/{project_id}/infrastructure-runs/{run_id}/metrics`
   returns the persisted S10 T11 raw metrics, diagnostics and facility reachability summaries.
-- `GET /api/v1/projects/{project_id}/infrastructure-runs/{run_id}/demand/geojson`
+- `GET /api/v1/projects/{project_id}/vector-layers/generated.infrastructure_demand/geojson?run_id={run_id}`
   returns bounded generated-block geometry with persisted final demand/coverage properties.
 
 The two read-model endpoints return HTTP 409 when the run exists but its S10 presentation
@@ -59,7 +59,7 @@ read-model has not yet been materialized. A run/project mismatch remains HTTP 40
 
 Spatial endpoints accept `bbox=west,south,east,north` in EPSG:4326, transform the envelope to the
 run working SRID for PostGIS filtering, and transform output geometry back to EPSG:4326. Default
-limit is 1500 and hard API limit is 5000.
+API limit is 1000 by default and capped at 5000. The map requests 1500.
 
 ## Frontend contract
 

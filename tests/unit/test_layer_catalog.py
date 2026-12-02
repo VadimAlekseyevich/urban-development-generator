@@ -80,7 +80,7 @@ def test_canonical_catalog_is_deterministic_bound_and_separates_owner_from_kind(
     assert source.owner == _owner(LayerOwnerScope.DATASET_VERSION)
     assert source.definition.source_kind is LayerSourceKind.SOURCE
     assert source.path.endswith(
-        f"/dataset-versions/{VERSION_ID}/source-layers/roads/geojson"
+        f"/vector-layers/source.roads/geojson?dataset_version_id={VERSION_ID}"
     )
     run = a.get("generated.roads")
     assert run is not None
@@ -91,9 +91,11 @@ def test_canonical_catalog_is_deterministic_bound_and_separates_owner_from_kind(
     assert existing is not None
     assert existing.owner.scope is LayerOwnerScope.RUN
     assert existing.definition.source_kind is LayerSourceKind.SOURCE
-    assert existing.path.endswith("?origin=existing")
+    assert existing.path.endswith(f"/vector-layers/run.existing_facilities/geojson?run_id={RUN_ID}")
     assert a.get("generated.facilities") is not None
-    assert a.get("generated.facilities").path.endswith("?origin=generated")
+    assert a.get("generated.facilities").path.endswith(
+        f"/vector-layers/generated.facilities/geojson?run_id={RUN_ID}"
+    )
 
     validation = a.get("validation.violations")
     assert validation is not None
@@ -313,15 +315,13 @@ def test_registry_points_only_to_existing_project_scoped_api_routes() -> None:
         if definition.owner_scope is LayerOwnerScope.DATASET_VERSION:
             source_name = definition.layer_id.removeprefix("source.")
             assert source_name in supported_source_layers
-            # The source router uses one validated {layer} path parameter
-            # rather than six literal paths for the six catalog categories.
-            declared_path = declared_path.replace(
-                f"/source-layers/{source_name}/geojson",
-                "/source-layers/{layer}/geojson",
-            )
         if "/vector-layers/" in declared_path:
             assert f"/vector-layers/{definition.layer_id}/geojson" in declared_path
-            assert urlsplit(definition.path_template).query == "run_id={run_id}"
+            owner = (
+                "dataset_version_id"
+                if definition.owner_scope is LayerOwnerScope.DATASET_VERSION else "run_id"
+            )
+            assert urlsplit(definition.path_template).query == f"{owner}={{{owner}}}"
             declared_path = declared_path.replace(
                 f"/vector-layers/{definition.layer_id}/geojson",
                 "/vector-layers/{layer_id}/geojson",

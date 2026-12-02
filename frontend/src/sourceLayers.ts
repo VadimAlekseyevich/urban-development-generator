@@ -37,25 +37,12 @@ export type LayerRunSummary = {
   finished_at: string | null
 }
 
-export type RunLayerResponse = GeoJsonFeatureCollection & {
-  project_id: string
-  run_id: string
-  query_bbox: Bounds
-  geojson_crs: 'EPSG:4326'
-  working_srid: number
-  limit: number
-  truncated: boolean
-}
-
-export type SourceLayerResponse = GeoJsonFeatureCollection & {
-  project_id: string
-  dataset_version_id: string
-  layer: SourceLayerApiName
-  query_bbox: [number, number, number, number]
-  geojson_crs: 'EPSG:4326'
-  working_srid: number
-  limit: number
-  truncated: boolean
+export type MapRunSummary = LayerRunSummary & {
+  zone_count: number
+  generated_road_count: number
+  generated_block_count: number
+  generated_parcel_count: number
+  generated_building_count: number
 }
 
 export type ProjectBoundaryResponse = {

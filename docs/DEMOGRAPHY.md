@@ -129,7 +129,7 @@ GenerationRun.metrics_json.demography. Запись требует соотве�
 и не изменяет успешные запуски. API v1:
 - GET /projects/{project_id}/demography-runs
 - GET /projects/{project_id}/demography-runs/{run_id}/metrics
-- GET /projects/{project_id}/demography-runs/{run_id}/blocks/geojson
+- GET /projects/{project_id}/vector-layers/generated.demography/geojson?run_id={run_id}
 
 GeoJSON ограничен bbox/limit, карта отображает население, плотность, рабочие
 места и возрастные группы в инспекторе. Нулевые результаты конечны.

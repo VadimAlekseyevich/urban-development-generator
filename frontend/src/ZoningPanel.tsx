@@ -8,7 +8,7 @@ import type { Map as MapLibreMap } from 'maplibre-gl'
 import {
   EMPTY_FEATURE_COLLECTION,
   mapViewportBounds,
-  type LayerRunSummary,
+  type MapRunSummary,
 } from './sourceLayers'
 
 const VIEWPORT_LIMIT = 1500
@@ -25,15 +25,12 @@ const ZONE_LEGEND = [
 
 type LoadStatus = 'idle' | 'loading' | 'ready' | 'error'
 
-type ZoningRunSummary = LayerRunSummary & {
-  zone_count: number
-}
-
 type ZoningPanelProps = {
   apiBase: string
   map: MapLibreMap | null
   projectId: string | null
   pinnedRunId: string | null
+  runs: readonly MapRunSummary[]
   onMapRunChange: (runId: string | null) => void
 }
 
@@ -41,7 +38,7 @@ function ensureZoningLayers(map: MapLibreMap): void {
   installCatalogGeoJson(map, 'generated.zones')
 }
 
-function formatRun(run: ZoningRunSummary): string {
+function formatRun(run: MapRunSummary): string {
   return `${run.id.slice(0, 8)} · ${run.status} · ${run.zone_count} zones`
 }
 
@@ -50,10 +47,10 @@ export function ZoningPanel({
   map,
   projectId,
   pinnedRunId,
+  runs,
   onMapRunChange,
 }: ZoningPanelProps) {
   const abortRef = useRef<AbortController | null>(null)
-  const [runs, setRuns] = useState<ZoningRunSummary[]>([])
   const selectedRunId = resolveMapRunId(runs, pinnedRunId)
   const [generatedVisible, setGeneratedVisible] = useLayerVisibility('generated.zones')
   const [generatedOpacity, setGeneratedOpacity] = useState(48)
@@ -86,36 +83,6 @@ export function ZoningPanel({
     map.setLayoutProperty(GENERATED_LINE_ID, 'visibility', visibility)
     map.setPaintProperty(GENERATED_FILL_ID, 'fill-opacity', generatedOpacity / 100)
   }, [generatedOpacity, generatedVisible, map])
-
-  useEffect(() => {
-    if (!projectId) {
-      setRuns([])
-      return
-    }
-
-    const controller = new AbortController()
-    void fetch(`${apiBase}/projects/${encodeURIComponent(projectId)}/zoning-runs`, {
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        if (!response.ok) {
-          throw new Error(`zoning runs: HTTP ${response.status} ${await response.text()}`)
-        }
-        return (await response.json()) as ZoningRunSummary[]
-      })
-      .then((nextRuns) => {
-        if (controller.signal.aborted) return
-        setRuns(nextRuns)
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return
-        setRuns([])
-        setLoadStatus('error')
-        setLoadMessage(error instanceof Error ? error.message : String(error))
-      })
-
-    return () => controller.abort()
-  }, [apiBase, projectId, pinnedRunId])
 
   const loadViewport = useCallback(async () => {
     if (!map || !projectId) {

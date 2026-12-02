@@ -31,28 +31,27 @@ type DefinitionArgs = Omit<LayerDescriptor, 'definitionVersion' | 'styleKey' | '
 function define(args: DefinitionArgs): LayerDescriptor {
   return Object.freeze({ ...args, definitionVersion: '1', styleKey: args.id, legendKey: args.id })
 }
-const SOURCE_PREFIX = '/projects/{project_id}/dataset-versions/{dataset_version_id}/source-layers/'
 const RUN_PREFIX = '/projects/{project_id}/'
 
 /** Canonical backend definition order (and its render z order); no inferred data readiness. */
 export const LAYER_REGISTRY = Object.freeze([
   define({ id: 'analysis.suitability', ownerScope: 'artifact', sourceKind: 'analysis', geometryKind: 'raster', deliveryKind: 'artifact_image', route: '/suitability-artifacts/{artifact_id}/preview.png', sourceId: 'suitability-preview', zIndex: 5, defaultVisible: false, defaultOpacity: 0.65, maxFeatures: null }),
   define({ id: 'project.boundary', ownerScope: 'project', sourceKind: 'source', geometryKind: 'polygon', deliveryKind: 'project_geojson', route: '/projects/{project_id}/boundary/geojson', sourceId: 'source-boundary', zIndex: 10, defaultVisible: true, defaultOpacity: 1, maxFeatures: null }),
-  define({ id: 'source.landuse', ownerScope: 'dataset_version', sourceKind: 'source', geometryKind: 'polygon', deliveryKind: 'bbox_geojson', route: SOURCE_PREFIX + 'landuse/geojson', sourceId: 'source-landuse', zIndex: 20, defaultVisible: true, defaultOpacity: 0.45, maxFeatures: 5000 }),
-  define({ id: 'source.water', ownerScope: 'dataset_version', sourceKind: 'source', geometryKind: 'mixed', deliveryKind: 'bbox_geojson', route: SOURCE_PREFIX + 'water/geojson', sourceId: 'source-water', zIndex: 30, defaultVisible: true, defaultOpacity: 0.8, maxFeatures: 5000 }),
-  define({ id: 'source.constraints', ownerScope: 'dataset_version', sourceKind: 'source', geometryKind: 'mixed', deliveryKind: 'bbox_geojson', route: SOURCE_PREFIX + 'constraints/geojson', sourceId: 'source-constraints', zIndex: 35, defaultVisible: false, defaultOpacity: 1, maxFeatures: 5000 }),
-  define({ id: 'source.facilities', ownerScope: 'dataset_version', sourceKind: 'source', geometryKind: 'mixed', deliveryKind: 'bbox_geojson', route: SOURCE_PREFIX + 'facilities/geojson', sourceId: 'source-facilities', zIndex: 40, defaultVisible: false, defaultOpacity: 1, maxFeatures: 5000 }),
-  define({ id: 'source.buildings', ownerScope: 'dataset_version', sourceKind: 'source', geometryKind: 'polygon', deliveryKind: 'bbox_geojson', route: SOURCE_PREFIX + 'buildings/geojson', sourceId: 'source-buildings', zIndex: 50, defaultVisible: true, defaultOpacity: 0.8, maxFeatures: 5000 }),
-  define({ id: 'source.roads', ownerScope: 'dataset_version', sourceKind: 'source', geometryKind: 'line', deliveryKind: 'bbox_geojson', route: SOURCE_PREFIX + 'roads/geojson', sourceId: 'source-roads', zIndex: 60, defaultVisible: true, defaultOpacity: 1, maxFeatures: 5000 }),
+  define({ id: 'source.landuse', ownerScope: 'dataset_version', sourceKind: 'source', geometryKind: 'polygon', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'vector-layers/source.landuse/geojson?dataset_version_id={dataset_version_id}', sourceId: 'source-landuse', zIndex: 20, defaultVisible: true, defaultOpacity: 0.45, maxFeatures: 5000 }),
+  define({ id: 'source.water', ownerScope: 'dataset_version', sourceKind: 'source', geometryKind: 'mixed', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'vector-layers/source.water/geojson?dataset_version_id={dataset_version_id}', sourceId: 'source-water', zIndex: 30, defaultVisible: true, defaultOpacity: 0.8, maxFeatures: 5000 }),
+  define({ id: 'source.constraints', ownerScope: 'dataset_version', sourceKind: 'source', geometryKind: 'mixed', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'vector-layers/source.constraints/geojson?dataset_version_id={dataset_version_id}', sourceId: 'source-constraints', zIndex: 35, defaultVisible: false, defaultOpacity: 1, maxFeatures: 5000 }),
+  define({ id: 'source.facilities', ownerScope: 'dataset_version', sourceKind: 'source', geometryKind: 'mixed', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'vector-layers/source.facilities/geojson?dataset_version_id={dataset_version_id}', sourceId: 'source-facilities', zIndex: 40, defaultVisible: false, defaultOpacity: 1, maxFeatures: 5000 }),
+  define({ id: 'source.buildings', ownerScope: 'dataset_version', sourceKind: 'source', geometryKind: 'polygon', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'vector-layers/source.buildings/geojson?dataset_version_id={dataset_version_id}', sourceId: 'source-buildings', zIndex: 50, defaultVisible: true, defaultOpacity: 0.8, maxFeatures: 5000 }),
+  define({ id: 'source.roads', ownerScope: 'dataset_version', sourceKind: 'source', geometryKind: 'line', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'vector-layers/source.roads/geojson?dataset_version_id={dataset_version_id}', sourceId: 'source-roads', zIndex: 60, defaultVisible: true, defaultOpacity: 1, maxFeatures: 5000 }),
   define({ id: 'generated.zones', ownerScope: 'run', sourceKind: 'generated', geometryKind: 'polygon', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'vector-layers/generated.zones/geojson?run_id={run_id}', sourceId: 'zoning-generated-source', zIndex: 100, defaultVisible: true, defaultOpacity: 0.48, maxFeatures: 5000 }),
-  define({ id: 'generated.demography', ownerScope: 'run', sourceKind: 'generated', geometryKind: 'polygon', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'demography-runs/{run_id}/blocks/geojson', sourceId: 'demography-blocks-ui-source', zIndex: 110, defaultVisible: false, defaultOpacity: 0.55, maxFeatures: 5000 }),
+  define({ id: 'generated.demography', ownerScope: 'run', sourceKind: 'generated', geometryKind: 'polygon', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'vector-layers/generated.demography/geojson?run_id={run_id}', sourceId: 'demography-blocks-ui-source', zIndex: 110, defaultVisible: false, defaultOpacity: 0.55, maxFeatures: 5000 }),
   define({ id: 'generated.blocks', ownerScope: 'run', sourceKind: 'generated', geometryKind: 'polygon', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'vector-layers/generated.blocks/geojson?run_id={run_id}', sourceId: 'blocks-ui-source', zIndex: 120, defaultVisible: true, defaultOpacity: 0.4, maxFeatures: 5000 }),
   define({ id: 'generated.parcels', ownerScope: 'run', sourceKind: 'generated', geometryKind: 'polygon', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'vector-layers/generated.parcels/geojson?run_id={run_id}', sourceId: 'parcels-ui-source', zIndex: 130, defaultVisible: true, defaultOpacity: 0.3, maxFeatures: 5000 }),
   define({ id: 'generated.buildings', ownerScope: 'run', sourceKind: 'generated', geometryKind: 'polygon', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'vector-layers/generated.buildings/geojson?run_id={run_id}', sourceId: 'generated-buildings-ui-source', zIndex: 140, defaultVisible: true, defaultOpacity: 0.8, maxFeatures: 5000 }),
   define({ id: 'generated.roads', ownerScope: 'run', sourceKind: 'generated', geometryKind: 'line', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'vector-layers/generated.roads/geojson?run_id={run_id}', sourceId: 'roads-ui-generated-source', zIndex: 150, defaultVisible: true, defaultOpacity: 1, maxFeatures: 5000 }),
-  define({ id: 'run.existing_facilities', ownerScope: 'run', sourceKind: 'source', geometryKind: 'mixed', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'infrastructure-runs/{run_id}/facilities/geojson?origin=existing', sourceId: 'infrastructure-ui-source', zIndex: 160, defaultVisible: true, defaultOpacity: 1, maxFeatures: 5000 }),
-  define({ id: 'generated.facilities', ownerScope: 'run', sourceKind: 'generated', geometryKind: 'mixed', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'infrastructure-runs/{run_id}/facilities/geojson?origin=generated', sourceId: 'infrastructure-ui-source', zIndex: 170, defaultVisible: true, defaultOpacity: 1, maxFeatures: 5000 }),
-  define({ id: 'generated.infrastructure_demand', ownerScope: 'run', sourceKind: 'generated', geometryKind: 'polygon', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'infrastructure-runs/{run_id}/demand/geojson', sourceId: 'infrastructure-demand-ui-source', zIndex: 180, defaultVisible: false, defaultOpacity: 0.55, maxFeatures: 5000 }),
+  define({ id: 'run.existing_facilities', ownerScope: 'run', sourceKind: 'source', geometryKind: 'mixed', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'vector-layers/run.existing_facilities/geojson?run_id={run_id}', sourceId: 'infrastructure-ui-source', zIndex: 160, defaultVisible: true, defaultOpacity: 1, maxFeatures: 5000 }),
+  define({ id: 'generated.facilities', ownerScope: 'run', sourceKind: 'generated', geometryKind: 'mixed', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'vector-layers/generated.facilities/geojson?run_id={run_id}', sourceId: 'infrastructure-ui-source', zIndex: 170, defaultVisible: true, defaultOpacity: 1, maxFeatures: 5000 }),
+  define({ id: 'generated.infrastructure_demand', ownerScope: 'run', sourceKind: 'generated', geometryKind: 'polygon', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'vector-layers/generated.infrastructure_demand/geojson?run_id={run_id}', sourceId: 'infrastructure-demand-ui-source', zIndex: 180, defaultVisible: false, defaultOpacity: 0.55, maxFeatures: 5000 }),
   define({ id: 'validation.violations', ownerScope: 'run', sourceKind: 'validation', geometryKind: 'mixed', deliveryKind: 'bbox_geojson', route: RUN_PREFIX + 'validation-runs/{run_id}/violations/geojson', sourceId: 'validation-violations', zIndex: 200, defaultVisible: true, defaultOpacity: 1, maxFeatures: 1000 }),
 ] satisfies readonly LayerDescriptor[])
 
@@ -148,9 +147,6 @@ export function rasterMetadataUrl(apiBase: string, instance: LayerInstance): str
   if (instance.definition.id !== 'analysis.suitability') throw new Error('Not a raster artifact')
   return apiPath(apiBase, instance).replace(/\/preview\.png$/, '')
 }
-function appendParams(path: string, params: URLSearchParams): string {
-  return path + (path.includes('?') ? '&' : '?') + params.toString()
-}
 function bboxValue(bounds: readonly [number, number, number, number]): string {
   const [west, south, east, north] = bounds
   if (!bounds.every(Number.isFinite) || west < -180 || east > 180
@@ -158,19 +154,6 @@ function bboxValue(bounds: readonly [number, number, number, number]): string {
     throw new Error('bbox must be a valid EPSG:4326 viewport')
   }
   return bounds.join(',')
-}
-/** Specialized GeoJSON paths, including canonical non-UUID validation indices. */
-export function legacyBboxUrl(
-  apiBase: string, instance: LayerInstance,
-  bounds: readonly [number, number, number, number], limit = 1500,
-): string {
-  if (instance.definition.deliveryKind !== 'bbox_geojson') throw new Error('Not a bbox layer')
-  if (!Number.isInteger(limit) || limit < 1 || limit > (instance.definition.maxFeatures ?? 0)) {
-    throw new Error('Invalid layer feature limit')
-  }
-  return appendParams(apiPath(apiBase, instance), new URLSearchParams({
-    bbox: bboxValue(bounds), limit: String(limit),
-  }))
 }
 export const UUID_VECTOR_IDS: ReadonlySet<string> = new Set(
   LAYER_REGISTRY.filter((d) => d.deliveryKind === 'bbox_geojson'
@@ -180,15 +163,6 @@ function requireTableVector(instance: LayerInstance): void {
   if (!UUID_VECTOR_IDS.has(instance.definition.id)) {
     throw new Error('Layer has no table-backed UUID vector read model')
   }
-}
-function ownerQuery(instance: LayerInstance): string {
-  if (instance.owner.scope === 'dataset_version' && instance.owner.datasetVersionId) {
-    return `dataset_version_id=${encodeURIComponent(instance.owner.datasetVersionId)}`
-  }
-  if (instance.owner.scope === 'run' && instance.owner.runId) {
-    return `run_id=${encodeURIComponent(instance.owner.runId)}`
-  }
-  throw new Error('Table vector requires an exact version/run owner')
 }
 export function boundedVectorUrl(
   apiBase: string, instance: LayerInstance,
@@ -202,17 +176,28 @@ export function boundedVectorUrl(
     presentation_srid: '4326', simplify_m: '0',
   })
   if (after) params.set('after', normalizedUuid(after, 'after') ?? '')
-  return `${apiBase.replace(/\/$/, '')}/projects/${encodeURIComponent(instance.owner.projectId!)}/vector-layers/${encodeURIComponent(instance.definition.id)}/geojson?${ownerQuery(instance)}&${params.toString()}`
+  return `${apiPath(apiBase, instance)}&${params}`
+}
+
+export type VectorViewport = GeoJsonFeatureCollection & { truncated: boolean }
+
+export async function fetchVectorViewport(
+  apiBase: string, instance: LayerInstance, bounds: readonly [number, number, number, number],
+  limit: number, signal: AbortSignal,
+): Promise<VectorViewport> {
+  const response = await fetch(boundedVectorUrl(apiBase, instance, bounds, limit), { signal })
+  if (!response.ok) {
+    throw new Error(`${instance.definition.id}: HTTP ${response.status} ${await response.text()}`)
+  }
+  return response.json()
 }
 
 export async function fetchRunViewport(
   apiBase: string, projectId: string, runId: string, layer: LayerId,
   bounds: readonly [number, number, number, number], limit: number, signal: AbortSignal,
-): Promise<GeoJsonFeatureCollection & { truncated: boolean }> {
+): Promise<VectorViewport> {
   const instance = layerInstancesForContext({ projectId, runId })
     .find((item) => item.definition.id === layer)
   if (!instance) throw new Error(`У слоя ${layer} нет выбранного запуска`)
-  const response = await fetch(boundedVectorUrl(apiBase, instance, bounds, limit), { signal })
-  if (!response.ok) throw new Error(`${layer}: HTTP ${response.status} ${await response.text()}`)
-  return response.json()
+  return fetchVectorViewport(apiBase, instance, bounds, limit, signal)
 }

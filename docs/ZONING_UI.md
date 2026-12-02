@@ -8,7 +8,7 @@ by `run_id`.
 
 Two read endpoints are added:
 
-- `GET /api/v1/projects/{project_id}/zoning-runs`
+- `GET /api/v1/projects/{project_id}/map-runs`
 - `GET /api/v1/projects/{project_id}/vector-layers/generated.zones/geojson?run_id={run_id}&bbox=...&limit=...`
 
 The run list is project-scoped and includes the persisted generated-zone count. The zone endpoint

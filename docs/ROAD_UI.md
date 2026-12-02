@@ -4,10 +4,10 @@ S06-T16 exposes persisted generated roads next to canonical source roads without
 
 ## Read API
 
-- `GET /api/v1/projects/{project_id}/road-runs` lists generation runs and persisted generated-road edge counts.
+- `GET /api/v1/projects/{project_id}/map-runs` lists generation runs and persisted generated-road edge counts.
 - `GET /api/v1/projects/{project_id}/vector-layers/generated.roads/geojson?run_id={run_id}&bbox=west,south,east,north&limit=N` returns bounded generated-road GeoJSON in EPSG:4326.
 - `GET /api/v1/projects/{project_id}/road-runs/{run_id}/diagnostics` returns run-wide diagnostics derived from persisted generated edge provenance.
-- Existing/fixed roads continue to use the canonical source-layer endpoint: `.../source-layers/roads/geojson`.
+- Existing/fixed roads continue to use the canonical source-layer endpoint: `.../vector-layers/source.roads/geojson?dataset_version_id={dataset_version_id}`.
 
 The generated-road feature properties expose the persistence contract from S06-T15, including `road_class`, `origin`, edge/road identifiers, node identifiers, length, classification reason/strategy, and source-road references.
 

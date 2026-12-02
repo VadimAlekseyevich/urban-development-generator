@@ -30,7 +30,7 @@ The project boundary is read from `Project.boundary` through
 Dataset-version source layers use the S03-T13 viewport endpoint:
 
 ```text
-GET /api/v1/projects/{project_id}/dataset-versions/{dataset_version_id}/source-layers/{layer}/geojson?bbox=west,south,east,north&limit=1500
+GET /api/v1/projects/{project_id}/vector-layers/source.{layer}/geojson?dataset_version_id={dataset_version_id}&bbox=west,south,east,north&limit=1500
 ```
 
 Viewport requests remain bounded. The UI shows `count+` and a warning when the API reports `truncated=true`; zooming in narrows the query instead of requesting an unbounded export.

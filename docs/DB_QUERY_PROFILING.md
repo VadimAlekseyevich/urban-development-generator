@@ -32,7 +32,7 @@ Six scenarios are covered:
 
 | Scenario | Production SQL origin | Data / selectivity |
 | --- | --- | --- |
-| `source_roads_narrow` | `SqlAlchemySourceLayerQueryRepository.list_features` | Narrow WGS84 viewport, one immutable version |
+| `source_roads_narrow` | `SqlAlchemyVectorLayerRepository.list_owned_features` | Narrow WGS84 viewport, one immutable version |
 | `source_roads_wide` | Same | Wider viewport, `LIMIT 101` |
 | `generated_roads_narrow` | `SqlAlchemyVectorLayerRepository.list_owned_features` | Narrow viewport, one run |
 | `generated_roads_wide` | Same | Wide viewport, `LIMIT 101` |

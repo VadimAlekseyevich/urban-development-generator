@@ -8,15 +8,12 @@ from sqlalchemy.orm import Session
 
 from backend.app.application.demography_layers import (
     DemographyAgeGroupMetric,
-    DemographyFeature,
     DemographyMetricsSummary,
     DemographyRunContext,
     DemographyRunSummary,
 )
-from backend.app.application.source_layers import SourceLayerBbox
 from backend.app.db.geojson import json_object_or_empty
 from backend.app.db.layer_queries import project_exists
-from backend.app.db.vector_layer_query_repository import SqlAlchemyVectorLayerRepository
 from backend.app.models.generation_run import GenerationRun
 
 
@@ -177,40 +174,3 @@ class SqlAlchemyDemographyLayerQueryRepository:
             jobs_estimate=_float(payload, "jobs_estimate"),
             age_groups=_age_groups(payload),
         )
-
-    def list_blocks(
-        self,
-        *,
-        run_id: uuid.UUID,
-        working_srid: int,
-        bbox: SourceLayerBbox,
-        limit: int,
-    ) -> list[DemographyFeature]:
-        rows = SqlAlchemyVectorLayerRepository(self._session).list_owned_features(
-            layer_id="generated.demography", owner_id=run_id,
-            working_srid=working_srid, bbox=bbox, limit=limit,
-        )
-        result: list[DemographyFeature] = []
-        for row in rows:
-            demography = row.properties
-            properties: dict[str, object] = {
-                name: demography[name] for name in (
-                    "block_key", "zone_id", "zone_class", "area_m2",
-                )
-            }
-            properties.update({
-                "population": _int(demography, "population"),
-                "population_density_per_km2": _float(demography, "population_density_per_km2"),
-                "jobs_estimate": _float(demography, "jobs_estimate"),
-                "age_groups": [
-                    {
-                        "code": item.code, "min_age": item.min_age, "max_age": item.max_age,
-                        "residents": item.residents, "share": item.share,
-                    }
-                    for item in _age_groups(demography)
-                ],
-            })
-            result.append(DemographyFeature(
-                id=row.id, geometry=row.geometry, properties=properties,
-            ))
-        return result

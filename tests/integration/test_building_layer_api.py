@@ -178,7 +178,7 @@ def test_building_runs_and_geojson_are_project_scoped() -> None:
     )
 
     client = TestClient(app)
-    runs_response = client.get(f"/api/v1/projects/{project_id}/building-runs")
+    runs_response = client.get(f"/api/v1/projects/{project_id}/map-runs")
     assert runs_response.status_code == 200
     runs = runs_response.json()
     assert {item["id"] for item in runs} == {str(run_id), str(empty_run_id)}
@@ -222,7 +222,7 @@ def test_building_runs_and_geojson_are_project_scoped() -> None:
     assert mismatch.status_code == 404
 
     missing_project = client.get(
-        f"/api/v1/projects/{uuid.uuid4()}/building-runs"
+        f"/api/v1/projects/{uuid.uuid4()}/map-runs"
     )
     assert missing_project.status_code == 404
 

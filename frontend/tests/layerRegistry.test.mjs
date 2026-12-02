@@ -9,7 +9,6 @@ import {
   catalogReadUrl,
   layerDefinition,
   layerInstancesForContext,
-  legacyBboxUrl,
   rasterMetadataUrl,
 } from '../src/layerRegistry.ts'
 import { MAP_LAYER_STYLES, SOURCE_MAP_LEGEND } from '../src/layerStyles.ts'
@@ -94,22 +93,6 @@ test('exact owner binding is stable, requires project for dataset/run, and never
   assert.throws(() => layerInstancesForContext({ projectId, runId: 'invalid' }), /must be a UUID/)
 })
 
-test('legacy bbox routes retain owner and existing-facility discriminator', () => {
-  const url = new URL(legacyBboxUrl('http://localhost:8000/api/v1', entry('source.roads'), bounds))
-  assert.equal(url.pathname,
-    `/api/v1/projects/${projectId}/dataset-versions/${datasetVersionId}/source-layers/roads/geojson`)
-  assert.equal(url.searchParams.get('bbox'), '37,55,38,56')
-  assert.equal(url.searchParams.get('limit'), '1500')
-  const existingUrl = new URL(legacyBboxUrl('http://localhost:8000/api/v1', entry('run.existing_facilities'), bounds))
-  assert.equal(existingUrl.searchParams.get('origin'), 'existing')
-  assert.equal(existingUrl.searchParams.get('bbox'), '37,55,38,56')
-  assert.equal(new URL(legacyBboxUrl('http://localhost:8000/api/v1', entry('validation.violations'), bounds, 1000))
-    .pathname, `/api/v1/projects/${projectId}/validation-runs/${runId}/violations/geojson`)
-  assert.throws(() => legacyBboxUrl('/api/v1', entry('validation.violations'), bounds, 1001), /limit/)
-  assert.throws(() => legacyBboxUrl('/api/v1', entry('source.roads'), [-181, 0, 1, 1]), /bbox/)
-  assert.throws(() => legacyBboxUrl('/api/v1', entry('project.boundary'), bounds), /Not a bbox/)
-})
-
 test('generic bbox preserves exact owner identity and rejects non-UUID layers', () => {
   const road = entry('generated.roads')
   const bboxUrl = new URL(boundedVectorUrl('http://localhost/api/v1', road, bounds, 10))
@@ -120,6 +103,12 @@ test('generic bbox preserves exact owner identity and rejects non-UUID layers', 
   const sourceUrl = new URL(boundedVectorUrl('http://localhost/api/v1', entry('source.roads'), bounds))
   assert.equal(sourceUrl.searchParams.get('dataset_version_id'), datasetVersionId)
   assert.equal(sourceUrl.searchParams.has('run_id'), false)
+  assert.equal(sourceUrl.pathname, `/api/v1/projects/${projectId}/vector-layers/source.roads/geojson`)
+  const existing = new URL(boundedVectorUrl('http://localhost/api/v1', entry('run.existing_facilities'), bounds))
+  assert.equal(existing.pathname, `/api/v1/projects/${projectId}/vector-layers/run.existing_facilities/geojson`)
+  assert.equal(existing.searchParams.get('run_id'), runId)
+  assert.throws(() => boundedVectorUrl('/api/v1', entry('source.roads'), [-181, 0, 1, 1]), /bbox/)
+  assert.throws(() => boundedVectorUrl('/api/v1', entry('source.roads'), bounds, 5001), /limit/)
   for (const unsupported of ['project.boundary', 'analysis.suitability', 'validation.violations']) {
     assert.throws(() => boundedVectorUrl('/api/v1', entry(unsupported), bounds), /UUID vector/)
   }

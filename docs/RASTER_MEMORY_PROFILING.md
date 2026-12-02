@@ -60,8 +60,7 @@ memory SLO; those belong to S14-T07.
    `config.max_cells` **before** running any factor, so a submitted grid
    larger than the domain cap cannot allocate full-grid factor arrays
    merely to be rejected by the aggregator afterward.
-4. **Preview/inspection:** `RasterInspector` reads only metadata.
-   `SuitabilityLayerService.render_preview` reads bounded resampled
+4. **Preview:** `SuitabilityLayerService.render_preview` reads bounded resampled
    output arrays using `out_shape` and enforces the configured preview
    dimension 128–4096, with default 2048. It necessarily holds the
    bounded PNG preview arrays in memory, not the source-resolution raster.

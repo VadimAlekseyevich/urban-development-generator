@@ -14,7 +14,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, cast
 
-from sqlalchemy import Table, case, func, select
+from sqlalchemy import Table, case, func, literal, select
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -188,28 +188,24 @@ class SqlAlchemyVectorLayerRepository:
             return VectorLayerContext(working_srid=srid) if srid is not None else None
         if owner.scope is not LayerOwnerScope.RUN:
             return None
+        ready: ColumnElement[bool] = literal(True)
+        layer_id = entry.definition.layer_id
+        if layer_id == "generated.demography":
+            ready = func.jsonb_typeof(GenerationRun.metrics_json["demography"]) == "object"
+        elif layer_id == "generated.infrastructure_demand":
+            version = GenerationRun.metrics_json["infrastructure"]["read_model_version"]
+            ready = func.jsonb_typeof(version) == "string"
         row = self._session.execute(
-            select(GenerationRun.working_srid, GenerationRun.metrics_json).where(
+            select(GenerationRun.working_srid, ready.label("ready")).where(
                 GenerationRun.id == owner.run_id,
                 GenerationRun.project_id == owner.project_id,
             )
         ).mappings().one_or_none()
         if row is None:
             return None
-        metrics = json_object_or_empty(row["metrics_json"])
-        layer_id = entry.definition.layer_id
-        ready = True
-        if layer_id == "generated.demography":
-            ready = isinstance(metrics.get("demography"), dict)
-        elif layer_id == "generated.infrastructure_demand":
-            payload = metrics.get("infrastructure")
-            ready = (
-                isinstance(payload, dict)
-                and isinstance(payload.get("read_model_version"), str)
-            )
         return VectorLayerContext(
             working_srid=row["working_srid"],
-            read_model_ready=ready,
+            read_model_ready=row["ready"] is True,
         )
 
     def list_features(

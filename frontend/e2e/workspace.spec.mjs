@@ -54,7 +54,7 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
 
   // Reload exercises permalink restoration and refreshes the project boundary.
   const roadResponse = page.waitForResponse((response) =>
-    response.url().includes('/source-layers/roads/geojson') &&
+    response.url().includes('/vector-layers/source.roads/geojson') &&
     response.url().includes(fixture.version_id) && response.status() === 200,
   )
   await page.reload()
@@ -141,7 +141,8 @@ test('create → ready fixture → run → inspect → compare → CSV export', 
   const landuseInput = inputs.getByRole('checkbox', { name: /landuse.*ready/ })
   await roadsInput.check()
   const landuseResponse = page.waitForResponse(response => response.ok() &&
-    response.url().includes(fixture.landuse_version_id + '/source-layers/landuse/geojson'))
+    response.url().includes('/vector-layers/source.landuse/geojson') &&
+    new URL(response.url()).searchParams.get('dataset_version_id') === fixture.landuse_version_id)
   await landuseInput.check()
   await landuseResponse
   await expect(inputs.locator('legend')).toContainText('2/32')

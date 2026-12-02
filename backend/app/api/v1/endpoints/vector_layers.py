@@ -1,11 +1,13 @@
 """S13-T02 owner-qualified bounded vector API (GeoJSON RFC 7946)."""
 
 import uuid
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel
 
-from backend.app.api.dependencies import VectorLayerQueryServiceDep
+from backend.app.api.dependencies import DbSession, VectorLayerQueryServiceDep
 from backend.app.application.vector_layers import (
     DEFAULT_VECTOR_LIMIT,
     MAX_SIMPLIFY_METRES,
@@ -15,9 +17,33 @@ from backend.app.application.vector_layers import (
     VectorLayerQueryError,
     VectorPage,
 )
+from backend.app.db.layer_queries import map_run_rows, project_exists
 from backend.app.schemas.vector_layer import VectorPageResponse
 
 router = APIRouter(tags=["vector-layers"])
+
+
+class MapRunSummary(BaseModel):
+    id: uuid.UUID
+    project_id: uuid.UUID
+    status: str
+    mode: str
+    seed: int
+    working_srid: int
+    zone_count: int
+    generated_road_count: int
+    generated_block_count: int
+    generated_parcel_count: int
+    generated_building_count: int
+    created_at: datetime
+    finished_at: datetime | None
+
+
+@router.get("/projects/{project_id}/map-runs")
+def list_map_runs(project_id: uuid.UUID, db: DbSession) -> list[MapRunSummary]:
+    if not project_exists(db, project_id):
+        raise HTTPException(status_code=404, detail="Project not found")
+    return [MapRunSummary.model_validate(row) for row in map_run_rows(db, project_id)]
 
 
 @router.get(

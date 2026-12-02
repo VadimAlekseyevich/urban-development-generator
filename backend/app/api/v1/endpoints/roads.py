@@ -4,30 +4,13 @@ from fastapi import APIRouter, HTTPException, status
 
 from backend.app.api.dependencies import RoadLayerQueryServiceDep
 from backend.app.application.road_layers import (
-    RoadLayerProjectNotFoundError,
     RoadLayerRunNotFoundError,
 )
 from backend.app.schemas.road_layer import (
     RoadGraphDiagnosticsResponse,
-    RoadRunSummaryResponse,
 )
 
 router = APIRouter(tags=["roads"])
-
-
-@router.get(
-    "/projects/{project_id}/road-runs",
-    response_model=list[RoadRunSummaryResponse],
-)
-def list_road_runs(
-    project_id: uuid.UUID,
-    service: RoadLayerQueryServiceDep,
-) -> list[RoadRunSummaryResponse]:
-    try:
-        runs = service.list_runs(project_id=project_id)
-    except RoadLayerProjectNotFoundError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    return [RoadRunSummaryResponse.model_validate(run) for run in runs]
 
 
 @router.get(

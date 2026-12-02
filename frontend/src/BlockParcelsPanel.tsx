@@ -23,7 +23,7 @@ import {
   type GeoJsonFeature,
   mapViewportBounds,
   mapGeoJsonFeature,
-  type LayerRunSummary,
+  type MapRunSummary,
 } from './sourceLayers'
 
 const VIEWPORT_LIMIT = 1500
@@ -37,11 +37,6 @@ const PARCEL_LINE_ID = 'parcels-ui-line'
 type LoadStatus = 'idle' | 'loading' | 'ready' | 'error'
 type FeatureKind = 'block' | 'parcel'
 
-type BlockParcelRunSummary = LayerRunSummary & {
-  generated_block_count: number
-  generated_parcel_count: number
-}
-
 type SelectedFeature = {
   kind: FeatureKind
   feature: GeoJsonFeature
@@ -52,6 +47,7 @@ type BlockParcelsPanelProps = {
   map: MapLibreMap | null
   projectId: string | null
   pinnedRunId: string | null
+  runs: readonly MapRunSummary[]
   onMapRunChange: (runId: string | null) => void
 }
 
@@ -60,7 +56,7 @@ function ensureLayers(map: MapLibreMap): void {
   installCatalogGeoJson(map, 'generated.parcels')
 }
 
-function formatRun(run: BlockParcelRunSummary): string {
+function formatRun(run: MapRunSummary): string {
   return (
     `${run.id.slice(0, 8)} · ${run.status} · ` +
     `${run.generated_block_count} blocks · ${run.generated_parcel_count} parcels`
@@ -132,10 +128,10 @@ export function BlockParcelsPanel({
   map,
   projectId,
   pinnedRunId,
+  runs,
   onMapRunChange,
 }: BlockParcelsPanelProps) {
   const abortRef = useRef<AbortController | null>(null)
-  const [runs, setRuns] = useState<BlockParcelRunSummary[]>([])
   const selectedRunId = resolveMapRunId(runs, pinnedRunId)
   const [blocksVisible, setBlocksVisible] = useLayerVisibility('generated.blocks')
   const [parcelsVisible, setParcelsVisible] = useLayerVisibility('generated.parcels')
@@ -206,46 +202,11 @@ export function BlockParcelsPanel({
   }, [blocksVisible, map, parcelsVisible])
 
   useEffect(() => {
-    if (!projectId) {
-      setRuns([])
-      setSelected(null)
-      setBlockCount(0)
-      setParcelCount(0)
-      if (map) {
-        ensureLayers(map)
-        setSourceData(map, BLOCK_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
-        setSourceData(map, PARCEL_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
-      }
-      return
-    }
-
-    const controller = new AbortController()
-    void fetch(
-      `${apiBase}/projects/${encodeURIComponent(projectId)}/block-runs`,
-      { signal: controller.signal },
-    )
-      .then(async (response) => {
-        if (!response.ok) {
-          throw new Error(
-            `block runs: HTTP ${response.status} ${await response.text()}`,
-          )
-        }
-        return (await response.json()) as BlockParcelRunSummary[]
-      })
-      .then((nextRuns) => {
-        if (controller.signal.aborted) return
-        setRuns(nextRuns)
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return
-        setRuns([])
-        setSelected(null)
-        setLoadStatus('error')
-        setLoadMessage(error instanceof Error ? error.message : String(error))
-      })
-
-    return () => controller.abort()
-  }, [apiBase, map, projectId, pinnedRunId])
+    setBlockCount(0)
+    setParcelCount(0)
+    setBlocksTruncated(false)
+    setParcelsTruncated(false)
+  }, [projectId, pinnedRunId])
 
   const loadViewport = useCallback(async () => {
     if (!map || !projectId || !selectedRunId) {

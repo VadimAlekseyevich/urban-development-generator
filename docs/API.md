@@ -69,7 +69,7 @@ production generation runtime. Для real-data E2E дополнительно �
 
 S08-T13 добавляет read-only delivery persisted зданий конкретного run:
 
-- `GET /projects/{project_id}/building-runs` — generation runs проекта с количеством generated buildings;
+- `GET /projects/{project_id}/map-runs` — generation runs проекта с количеством generated buildings;
 - `GET /projects/{project_id}/vector-layers/generated.buildings/geojson?run_id={run_id}&bbox=west,south,east,north&limit=1500` — bounded viewport GeoJSON.
 
 `bbox` задаётся в EPSG:4326, а spatial filtering выполняется в `GenerationRun.working_srid`.
@@ -83,9 +83,9 @@ viewport достиг limit и клиенту следует приблизит�
 S10-T12 exposes only persisted, run-scoped infrastructure presentation data:
 
 - `GET /projects/{project_id}/infrastructure-runs`;
-- `GET /projects/{project_id}/infrastructure-runs/{run_id}/facilities/geojson?bbox=...&limit=1500&origin=existing|generated`;
+- `GET /projects/{project_id}/vector-layers/{run.existing_facilities|generated.facilities}/geojson?run_id={run_id}&bbox=...&limit=1500`;
 - `GET /projects/{project_id}/infrastructure-runs/{run_id}/metrics`;
-- `GET /projects/{project_id}/infrastructure-runs/{run_id}/demand/geojson?bbox=...&limit=1500`.
+- `GET /projects/{project_id}/vector-layers/generated.infrastructure_demand/geojson?run_id={run_id}&bbox=...&limit=1500`.
 
 Facility and demand GeoJSON are bounded viewport reads in EPSG:4326 with filtering in the run
 working CRS. `metrics` and `demand/geojson` return HTTP 409 when the run exists but the
@@ -192,9 +192,10 @@ supported; single boundary, raster artifact and integer-indexed canonical
 validation report retain specialized APIs. 404 indicates unknown
 catalog/foreign owner, 409 absent published derived run read model, 422
 invalid scope/viewport/policy. Source and successful-run state is never
-mutated. The coursework map reads generated roads, zones, blocks, parcels
-and buildings through this route. Their per-layer GeoJSON endpoints were
-retired; run summaries and road diagnostics still use their own endpoints.
+mutated. The coursework map reads all 15 tabular layers through this route.
+`GET /projects/{project_id}/map-runs` serves the shared run list and total
+counts for zones, roads, blocks, parcels and buildings. Road diagnostics and
+demography and infrastructure metrics have their own endpoints.
 See `docs/BOUNDED_VECTOR_API.md`.
 
 ## Map transport

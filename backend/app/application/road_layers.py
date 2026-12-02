@@ -3,19 +3,7 @@ from __future__ import annotations
 import uuid
 from collections import Counter
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Protocol
-
-DEFAULT_ROAD_LAYER_LIMIT = 1000
-MAX_ROAD_LAYER_LIMIT = 5000
-
-
-class RoadLayerProjectNotFoundError(LookupError):
-    """Raised when road runs are requested for an unknown project."""
-
-    def __init__(self, project_id: uuid.UUID) -> None:
-        self.project_id = project_id
-        super().__init__(f"project {project_id} was not found")
 
 
 class RoadLayerRunNotFoundError(LookupError):
@@ -25,19 +13,6 @@ class RoadLayerRunNotFoundError(LookupError):
         self.project_id = project_id
         self.run_id = run_id
         super().__init__(f"road run {run_id} was not found in project {project_id}")
-
-
-@dataclass(frozen=True, slots=True)
-class RoadRunSummary:
-    id: uuid.UUID
-    project_id: uuid.UUID
-    status: str
-    mode: str
-    seed: int
-    working_srid: int
-    generated_road_count: int
-    created_at: datetime
-    finished_at: datetime | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,12 +49,6 @@ class RoadGraphDiagnostics:
 
 class RoadLayerQueryRepository(Protocol):
     """Read-only persistence port for generated-road map reads and diagnostics."""
-
-    def project_exists(self, *, project_id: uuid.UUID) -> bool:
-        ...
-
-    def list_runs(self, *, project_id: uuid.UUID) -> list[RoadRunSummary]:
-        ...
 
     def get_run_context(
         self,
@@ -159,11 +128,6 @@ class RoadLayerQueryService:
 
     def __init__(self, repository: RoadLayerQueryRepository) -> None:
         self._repository = repository
-
-    def list_runs(self, *, project_id: uuid.UUID) -> tuple[RoadRunSummary, ...]:
-        if not self._repository.project_exists(project_id=project_id):
-            raise RoadLayerProjectNotFoundError(project_id)
-        return tuple(self._repository.list_runs(project_id=project_id))
 
     def get_diagnostics(
         self,

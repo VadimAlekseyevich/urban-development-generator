@@ -15,6 +15,7 @@ import type {
   MapMouseEvent,
 } from 'maplibre-gl'
 
+import { fetchRunViewport, type LayerId } from './layerRegistry'
 import {
   EMPTY_FEATURE_COLLECTION,
   printableProperty,
@@ -22,10 +23,9 @@ import {
   numberProperty,
   type GeoJsonFeature,
   type GeoJsonGeometry,
-  mapViewportBbox,
+  mapViewportBounds,
   mapGeoJsonFeature,
   type LayerRunSummary,
-  type RunLayerResponse,
 } from './sourceLayers'
 
 const VIEWPORT_LIMIT = 1500
@@ -584,69 +584,20 @@ export function InfrastructurePanel({
     viewportAbortRef.current?.abort()
     const controller = new AbortController()
     viewportAbortRef.current = controller
-    const bbox = mapViewportBbox(map)
+    const bounds = mapViewportBounds(map)
     setViewportStatus('loading')
     setViewportMessage('Загружаю infrastructure viewport…')
 
-    const runBase =
-      apiBase +
-      '/projects/' +
-      encodeURIComponent(projectId) +
-      '/infrastructure-runs/' +
-      encodeURIComponent(runId)
-    const facilitiesBase =
-      runBase +
-      '/facilities/geojson?bbox=' +
-      encodeURIComponent(bbox) +
-      '&limit=' +
-      String(VIEWPORT_LIMIT)
-
-    const fetchOrigin = async (
-      origin: Origin,
-    ): Promise<RunLayerResponse> => {
-      const response = await fetch(
-        facilitiesBase + '&origin=' + encodeURIComponent(origin),
-        { signal: controller.signal },
-      )
-      if (!response.ok) {
-        throw new Error(
-          'HTTP ' + response.status + ' ' + (await response.text()),
-        )
-      }
-      return (await response.json()) as RunLayerResponse
-    }
-
-    const fetchDemand = async (): Promise<RunLayerResponse> => {
-      const response = await fetch(
-        runBase +
-          '/demand/geojson?bbox=' +
-          encodeURIComponent(bbox) +
-          '&limit=' +
-          String(VIEWPORT_LIMIT),
-        { signal: controller.signal },
-      )
-      if (!response.ok) {
-        throw new Error(
-          'HTTP ' + response.status + ' ' + (await response.text()),
-        )
-      }
-      return (await response.json()) as RunLayerResponse
-    }
-
-    const requests: Array<{
-      key: ViewportLayerKey
-      promise: Promise<RunLayerResponse>
-    }> = []
-
-    if (existingVisible) {
-      requests.push({ key: 'existing', promise: fetchOrigin('existing') })
-    }
-    if (generatedVisible) {
-      requests.push({ key: 'generated', promise: fetchOrigin('generated') })
-    }
-    if (demandVisible && readModelReady) {
-      requests.push({ key: 'demand', promise: fetchDemand() })
-    }
+    const layers: [ViewportLayerKey, LayerId, boolean][] = [
+      ['existing', 'run.existing_facilities', existingVisible],
+      ['generated', 'generated.facilities', generatedVisible],
+      ['demand', 'generated.infrastructure_demand', demandVisible && readModelReady],
+    ]
+    const requests = layers.flatMap(([key, layer, visible]) => visible ? [{
+      key,
+      promise: fetchRunViewport(apiBase, projectId, runId, layer, bounds, VIEWPORT_LIMIT,
+        controller.signal),
+    }] : [])
 
     if (requests.length === 0) {
       setSourceData(map, FACILITY_SOURCE_ID, EMPTY_FEATURE_COLLECTION)
@@ -690,7 +641,10 @@ export function InfrastructurePanel({
         error: null,
       }
       if (key === 'existing') {
-        existingFeatures = result.value.features
+        existingFeatures = result.value.features.map((feature) => {
+          const { attributes, ...properties } = feature.properties
+          return { ...feature, properties: { ...(attributes as Record<string, unknown>), ...properties } }
+        })
       } else if (key === 'generated') {
         generatedFeatures = result.value.features
       } else {

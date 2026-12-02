@@ -164,12 +164,8 @@ def test_source_geojson_keyset_is_bounded_project_version_scoped_and_render_only
     assert len(whole_data["features"]) == 3
     assert whole_data["truncated"] is False
     assert whole_data["next_after"] is None
-    legacy = client.get(
-        f"/api/v1/projects/{project}/dataset-versions/{version}/source-layers/roads/geojson",
-        params={"bbox": BBOX, "limit": 5},
-    )
-    assert legacy.status_code == 200, legacy.text
-    assert legacy.json()["features"] == whole_data["features"]
+
+
     ids = [item["id"] for item in whole_data["features"]]
     assert ids == sorted(ids)
     assert {
